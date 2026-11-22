@@ -39,7 +39,7 @@ import dayjs from 'dayjs'
 import { isMacPlatform } from '../lib/shortcuts'
 import { api, type Document, type FileFormat } from '../lib/workspace'
 import { pushMessage } from '../lib/messages'
-import { aiApi } from '../lib/ai'
+import { aiApi, aiProviderReady } from '../lib/ai'
 import { MODULE_CONTEXT } from '../modules/context'
 import { useRegisterPanelTools, type PanelToolItem } from '../modules/panelTools'
 import type {
@@ -56,7 +56,8 @@ import RichMarkdownEditor from './RichMarkdownEditor.vue'
 import PreviousJournalButton from './PreviousJournalButton.vue'
 import JournalTemplateButton from './JournalTemplateButton.vue'
 import GitDraftPopover from './GitDraftPopover.vue'
-import PolishDiffDialog from './PolishDiffDialog.vue'
+import PolishGenerationDialog from './PolishGenerationDialog.vue'
+import { DEFAULT_POLISH_PROMPT } from '../lib/polishPresets'
 import { DEFAULT_EDITOR_SETTINGS, type EditorSettings } from '../lib/settingsDraft'
 import type { GitRepository } from '../lib/useGit'
 
@@ -64,7 +65,6 @@ const moduleContext = inject(MODULE_CONTEXT, null)
 const moduleToolsMode = computed(() => moduleContext?.moduleToolsMode?.value ?? 'floating')
 const previousJournalButton = ref<InstanceType<typeof PreviousJournalButton>>()
 const journalTemplateButton = ref<InstanceType<typeof JournalTemplateButton>>()
-const polishAnchor = ref<HTMLElement>()
 const gitDraftAnchor = ref<HTMLElement>()
 
 const props = withDefaults(
@@ -97,8 +97,32 @@ const props = withDefaults(
 )
 const resolvedGitRepositories = computed(() => props.gitRepositories ?? moduleContext?.git?.settings.value.repositories)
 const resolvedAiAvailable = computed(
-  () => props.aiAvailable ?? (moduleContext?.ai ? Boolean(moduleContext.ai.defaultProvider.value) : true),
+  () => props.aiAvailable ?? (moduleContext?.ai ? availablePolishProviders.value.length > 0 : true),
 )
+const defaultPolishProviderId = computed(() => moduleContext?.ai.defaultProvider.value?.id ?? '')
+const availablePolishProviders = computed(() => {
+  const ai = moduleContext?.ai
+  if (!ai) return []
+  const defaultId = ai.settings.value.defaultProviderId
+  return ai.settings.value.providers
+    .filter((provider) => provider.name.trim() && (aiProviderReady(provider) || provider.id === defaultId))
+    .map((provider) => ({
+      value: provider.id,
+      label: provider.id === defaultId ? `${provider.name}（默认）` : provider.name,
+    }))
+})
+const polishProviderId = ref('')
+const resolvedAiProviderName = computed(() => {
+  if (availablePolishProviders.value.length > 0) {
+    const selected = moduleContext?.ai.settings.value.providers.find(
+      (provider) => provider.id === polishProviderId.value,
+    )
+    if (selected?.name) return selected.name
+  }
+  return moduleContext?.ai.defaultProvider.value?.name || (resolvedAiAvailable.value ? '默认 AI' : '')
+})
+const resolvedPolishPreference = computed(() => moduleContext?.ai.settings.value.generationPreference?.trim() || '')
+const resolvedPolishDefaultPrompt = computed(() => resolvedPolishPreference.value || DEFAULT_POLISH_PROMPT)
 const emit = defineEmits<{
   edit: [content: string, forceHistory?: boolean]
   undo: []
@@ -157,7 +181,7 @@ watch(
       replaceSelection,
       selectedText: () => editor.getSelectedMarkdown(),
       polish: async (prompt) => {
-        await runPolish(prompt)
+        openPolishDialog(prompt)
       },
     })
     onCleanup(unregister)
@@ -200,7 +224,7 @@ watch(
         return props.content.slice(start, end)
       },
       polish: async (prompt) => {
-        await runPolish(prompt)
+        openPolishDialog(prompt)
       },
     })
     onCleanup(unregister)
@@ -226,45 +250,41 @@ const moreTrigger = ref<HTMLButtonElement>()
 const moreMenu = ref<HTMLDivElement>()
 const moreMenuId = useId()
 const moreMenuStyle = ref<CSSProperties>({ position: 'fixed', visibility: 'hidden' })
-const polishing = ref(false)
-const polishOpened = ref(false)
-const polishTrigger = ref<HTMLButtonElement>()
-const polishMenu = ref<HTMLDivElement>()
-const polishMenuId = useId()
-const polishMenuStyle = ref<CSSProperties>({ position: 'fixed', visibility: 'hidden' })
-const currentPolishId = ref<string | null>(null)
+const polishDialogOpen = ref(false)
+const polishConfiguring = ref(true)
+const polishStarting = ref(false)
+const polishing = computed(() => polishStarting.value)
+const polishElapsedSeconds = ref(0)
+const polishSessionPrompt = ref('')
+const polishResult = ref('')
+const polishError = ref('')
+let currentPolishId: string | null = null
+let polishRevision = 0
+let polishProgressTimer: ReturnType<typeof setInterval> | undefined
+let polishProgressStartedAt = 0
 const gitDraftOpened = ref(false)
 const gitDraftTrigger = ref<HTMLButtonElement>()
-interface PendingPolishState {
-  original: string
-  polished: string
+interface PolishSessionState {
+  date: string
+  filePath?: string
+  format: FileFormat
+  originalText: string
   isSelection: boolean
   selectionRange?: { start: number; end: number }
-  optionLabel?: string
 }
-const pendingPolish = ref<PendingPolishState | null>(null)
+const polishSession = ref<PolishSessionState | null>(null)
+const polishBlockedReason = computed(() => {
+  if (!polishDialogOpen.value) return ''
+  if (moduleContext?.ai) {
+    if (availablePolishProviders.value.length === 0) return '请先在「设置 → 模型配置」中配置并接入 AI。'
+    if (!polishProviderId.value) return '请选择本次润色使用的 AI。'
+  } else if (!resolvedAiAvailable.value) {
+    return '请先在「设置 → 模型配置」中配置并选择默认 AI。'
+  }
+  if (!polishSession.value?.originalText.trim()) return '当前没有可润色的内容。'
+  return ''
+})
 const hasSelectedText = ref(false)
-const polishOptions = [
-  { id: 'default', label: '智能润色', desc: '根据设置偏好优化行文表达', prompt: '' },
-  {
-    id: 'concise',
-    label: '精炼简短',
-    desc: '提炼核心要点，删除冗余叙述',
-    prompt: '精简精炼，删除冗余套话，突出核心产出与重点进展，保持原有事实。',
-  },
-  {
-    id: 'detailed',
-    label: '丰富细节',
-    desc: '扩充技术背景与协作细节',
-    prompt: '扩充技术与协作细节，清晰阐明背景、动作与业务价值，不编造未提及的事实。',
-  },
-  {
-    id: 'fix',
-    label: '纠错规范',
-    desc: '修正错别字与语病，保持原意',
-    prompt: '仅修正错别字、标点符号与语句不通顺之处，绝对保留原文结构与语句原意。',
-  },
-]
 type ToolbarAction = MarkdownToolbarAction | 'undo' | 'redo'
 const toolbarState = ref<MarkdownToolbarState>({
   active: {},
@@ -506,10 +526,13 @@ watch(
   { flush: 'post' },
 )
 onBeforeUnmount(() => {
-  if (currentPolishId.value) {
-    void aiApi.cancel(currentPolishId.value).catch(() => {})
+  polishRevision++
+  if (currentPolishId) {
+    void aiApi.cancel(currentPolishId).catch(() => {})
+    currentPolishId = null
   }
-  pendingPolish.value = null
+  stopPolishProgress()
+  polishSession.value = null
   clearTimeout(justSavedTimer)
   scrollObserver?.disconnect()
   toolbarObserver?.disconnect()
@@ -719,7 +742,6 @@ function closeActionPopover(restoreFocus = false) {
 function closePopovers() {
   closeMore()
   closeActionPopover()
-  closePolishMenu()
   gitDraftOpened.value = false
 }
 async function openActionPopover(kind: 'heading' | 'table', last = false) {
@@ -842,101 +864,21 @@ function updateSelectedTextState() {
     hasSelectedText.value = false
   }
 }
-function closePolishMenu() {
-  polishOpened.value = false
-}
-async function openPolishMenu(anchorElement?: HTMLElement) {
-  const triggerEl = anchorElement ?? polishTrigger.value
-  if (props.disabled || !triggerEl) return
-  polishAnchor.value = triggerEl
-  closePopovers()
-  updateSelectedTextState()
-  polishMenuStyle.value = { position: 'fixed', visibility: 'hidden' }
-  polishOpened.value = true
-  await nextTick()
-  if (!polishOpened.value || !polishMenu.value) return
-  const anchor = triggerEl.getBoundingClientRect()
-  const viewport = { width: document.documentElement.clientWidth, height: window.innerHeight }
-  const desiredAnchor = { ...anchor, top: anchor.top, bottom: anchor.bottom, left: anchor.left, width: 230 }
-  const width = selectMenuPosition(desiredAnchor, viewport, 0).width
-  polishMenu.value.style.width = `${width}px`
-  const position = selectMenuPosition(desiredAnchor, viewport, polishMenu.value.scrollHeight)
-  polishMenuStyle.value = {
-    position: 'fixed',
-    visibility: 'visible',
-    left: `${position.left}px`,
-    top: `${position.top}px`,
-    width: `${position.width}px`,
-    maxHeight: `${position.maxHeight}px`,
+function stopPolishProgress() {
+  if (polishProgressTimer !== undefined) {
+    clearInterval(polishProgressTimer)
+    polishProgressTimer = undefined
   }
-  await nextTick()
-  if (!polishOpened.value || !polishMenu.value) return
-  const options = polishMenu.value.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')
-  options[0]?.focus({ preventScroll: true })
 }
-function togglePolishMenu(anchorElement?: HTMLElement) {
-  if (polishOpened.value) closePolishMenu()
-  else void openPolishMenu(anchorElement)
+function startPolishProgress() {
+  stopPolishProgress()
+  polishProgressStartedAt = Date.now()
+  polishElapsedSeconds.value = 0
+  polishProgressTimer = setInterval(() => {
+    polishElapsedSeconds.value = Math.floor((Date.now() - polishProgressStartedAt) / 1000)
+  }, 1000)
 }
-function onPolishButtonClick(anchorElement?: HTMLElement) {
-  if (polishing.value) {
-    void cancelPolishAction()
-    return
-  }
-  togglePolishMenu(anchorElement)
-}
-function onGitDraftButtonClick(anchorElement?: HTMLElement) {
-  if (props.disabled) return
-  gitDraftAnchor.value = anchorElement ?? gitDraftTrigger.value
-  if (props.generatingGitDraft) {
-    const next = !gitDraftOpened.value
-    closePopovers()
-    gitDraftOpened.value = next
-    return
-  }
-  const next = !gitDraftOpened.value
-  closePopovers()
-  gitDraftOpened.value = next
-}
-function selectPolishOption(prompt?: string) {
-  closePolishMenu()
-  void runPolish(prompt)
-}
-function onPolishKeydown(event: KeyboardEvent) {
-  if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return
-  if (event.key === 'Escape' || event.key === 'Tab') {
-    event.preventDefault()
-    closePolishMenu()
-    polishTrigger.value?.focus({ preventScroll: true })
-    return
-  }
-  const keys = ['ArrowDown', 'ArrowUp', 'Home', 'End']
-  if (!keys.includes(event.key)) return
-  event.preventDefault()
-  const options = Array.from(polishMenu.value?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? [])
-  if (!options.length) return
-  const current = options.indexOf(document.activeElement as HTMLButtonElement)
-  const next =
-    event.key === 'Home'
-      ? 0
-      : event.key === 'End'
-        ? options.length - 1
-        : (current + (event.key === 'ArrowUp' ? -1 : 1) + options.length) % options.length
-  options[next]?.focus({ preventScroll: true })
-}
-async function cancelPolishAction() {
-  if (!polishing.value) return
-  if (currentPolishId.value) {
-    await aiApi.cancel(currentPolishId.value).catch(() => {})
-  }
-  polishing.value = false
-  currentPolishId.value = null
-  pushMessage({ tone: 'info', text: '已取消 AI 润色' })
-}
-async function runPolish(prompt?: string) {
-  if (props.disabled || polishing.value) return
-  closePolishMenu()
-
+function capturePolishTarget() {
   let targetText = ''
   let isSelection = false
   let selRange: { start: number; end: number } | undefined
@@ -961,62 +903,175 @@ async function runPolish(prompt?: string) {
     targetText = props.content
   }
 
-  const trimmed = targetText.trim()
-  if (!trimmed) {
+  return {
+    targetText: targetText.trim(),
+    isSelection,
+    selectionRange: selRange,
+  }
+}
+function openPolishDialog(initialPrompt?: string) {
+  if (props.disabled || polishing.value) return
+  closePopovers()
+  updateSelectedTextState()
+
+  const { targetText, isSelection, selectionRange } = capturePolishTarget()
+  if (!targetText) {
     pushMessage({ tone: 'info', text: '内容为空，无需润色' })
     return
   }
 
-  const requestId = String(Date.now())
-  currentPolishId.value = requestId
-  polishing.value = true
-
   const format = props.document?.format ?? 'md'
+  const existing = polishSession.value
+  const canResume =
+    !initialPrompt &&
+    existing &&
+    existing.date === props.date &&
+    existing.filePath === props.filePath &&
+    existing.format === format &&
+    existing.originalText === targetText &&
+    existing.isSelection === isSelection
+
+  if (canResume) {
+    existing.selectionRange = selectionRange
+    if (
+      availablePolishProviders.value.length > 0 &&
+      !availablePolishProviders.value.some((provider) => provider.value === polishProviderId.value)
+    ) {
+      polishProviderId.value = defaultPolishProviderId.value || availablePolishProviders.value[0]?.value || ''
+    }
+    polishDialogOpen.value = true
+    return
+  }
+
+  polishSession.value = {
+    date: props.date,
+    filePath: props.filePath,
+    format,
+    originalText: targetText,
+    isSelection,
+    selectionRange,
+  }
+  polishSessionPrompt.value = initialPrompt?.trim() || resolvedPolishDefaultPrompt.value
+  polishProviderId.value = defaultPolishProviderId.value || availablePolishProviders.value[0]?.value || ''
+  polishConfiguring.value = true
+  polishResult.value = ''
+  polishError.value = ''
+  polishElapsedSeconds.value = 0
+  polishDialogOpen.value = true
+}
+function onGitDraftButtonClick(anchorElement?: HTMLElement) {
+  if (props.disabled) return
+  gitDraftAnchor.value = anchorElement ?? gitDraftTrigger.value
+  if (props.generatingGitDraft) {
+    const next = !gitDraftOpened.value
+    closePopovers()
+    gitDraftOpened.value = next
+    return
+  }
+  const next = !gitDraftOpened.value
+  closePopovers()
+  gitDraftOpened.value = next
+}
+async function startPolishGeneration() {
+  if (
+    polishing.value ||
+    !polishSession.value ||
+    polishBlockedReason.value ||
+    !polishSessionPrompt.value.trim() ||
+    polishSessionPrompt.value.length > 2000
+  )
+    return
+
+  const session = polishSession.value
+  const revision = ++polishRevision
+  const requestId = String(Date.now())
+  currentPolishId = requestId
+  polishConfiguring.value = false
+  polishStarting.value = true
+  polishError.value = ''
+  polishResult.value = ''
+  startPolishProgress()
 
   try {
-    const result = await aiApi.polish(trimmed, requestId, format, prompt)
-    if (currentPolishId.value !== requestId) return
-
-    if (!result || result.trim() === trimmed) {
-      pushMessage({ tone: 'info', text: 'AI 润色未提出修改建议' })
-      return
+    const overrideProviderId =
+      polishProviderId.value && polishProviderId.value !== defaultPolishProviderId.value
+        ? polishProviderId.value
+        : undefined
+    const result = overrideProviderId
+      ? await aiApi.polish(
+          session.originalText,
+          requestId,
+          session.format,
+          polishSessionPrompt.value.trim(),
+          undefined,
+          overrideProviderId,
+        )
+      : await aiApi.polish(session.originalText, requestId, session.format, polishSessionPrompt.value.trim())
+    if (revision !== polishRevision || currentPolishId !== requestId) return
+    if (!result?.trim()) {
+      throw new Error('AI 未返回润色结果，请重试。')
     }
-
-    const optionLabel = polishOptions.find((opt) => opt.prompt === prompt)?.label ?? '智能润色'
-    pendingPolish.value = {
-      original: trimmed,
-      polished: result,
-      isSelection,
-      selectionRange: selRange,
-      optionLabel,
-    }
+    polishResult.value = result
   } catch (err: unknown) {
-    if (currentPolishId.value !== requestId) return
+    if (revision !== polishRevision || currentPolishId !== requestId) return
     const msg = err instanceof Error ? err.message : String(err)
     if (msg.includes('abort') || msg.includes('cancel')) {
+      polishDialogOpen.value = false
+      polishSession.value = null
       pushMessage({ tone: 'info', text: '已取消 AI 润色' })
     } else {
-      pushMessage({ tone: 'error', text: `AI 润色失败: ${msg}` })
+      polishError.value = msg
+      polishConfiguring.value = true
     }
   } finally {
-    if (currentPolishId.value === requestId) {
-      polishing.value = false
-      currentPolishId.value = null
+    if (currentPolishId === requestId) {
+      polishStarting.value = false
+      currentPolishId = null
+      stopPolishProgress()
     }
   }
 }
+function editPolishPrompt() {
+  if (polishing.value) return
+  polishConfiguring.value = true
+  polishError.value = ''
+}
+function closePolishDialog() {
+  polishRevision++
+  const activeId = currentPolishId
+  currentPolishId = null
+  const wasGenerating = polishStarting.value
+  polishStarting.value = false
+  stopPolishProgress()
+  polishDialogOpen.value = false
+  if (wasGenerating) {
+    polishConfiguring.value = true
+    if (activeId) {
+      void aiApi.cancel(activeId).catch(() => {})
+    }
+    pushMessage({ tone: 'info', text: '已取消 AI 润色' })
+  }
+}
+function configurePolishAi() {
+  closePolishDialog()
+  moduleContext?.actions.openAiSettings()
+}
+function applyPolishResult() {
+  if (!polishSession.value || !polishResult.value.trim()) return
+  const session = polishSession.value
+  const polished = polishResult.value
+  polishDialogOpen.value = false
+  polishSession.value = null
+  polishConfiguring.value = true
+  polishResult.value = ''
+  polishError.value = ''
 
-function applyPendingPolish() {
-  if (!pendingPolish.value) return
-  const { polished, isSelection, selectionRange } = pendingPolish.value
-  pendingPolish.value = null
-
-  if (isSelection) {
+  if (session.isSelection) {
     if (richEditor.value) {
       richEditor.value.replaceSelection(polished)
     } else if (textarea.value) {
-      const start = selectionRange?.start ?? textarea.value.selectionStart
-      const end = selectionRange?.end ?? textarea.value.selectionEnd
+      const start = session.selectionRange?.start ?? textarea.value.selectionStart
+      const end = session.selectionRange?.end ?? textarea.value.selectionEnd
       emit('edit', props.content.slice(0, start) + polished + props.content.slice(end), true)
       void nextTick(() => {
         if (textarea.value) {
@@ -1024,54 +1079,40 @@ function applyPendingPolish() {
         }
       })
     }
-    pushMessage({ tone: 'success', text: '已采纳选区润色' })
   } else {
     emit('edit', polished, true)
-    pushMessage({ tone: 'success', text: '已采纳全文润色' })
   }
-  focus()
-}
+  emit('save')
 
-function discardPendingPolish() {
-  if (!pendingPolish.value) return
-  pendingPolish.value = null
-  pushMessage({ tone: 'info', text: '已放弃本次润色' })
+  const parsedDate = dayjs(session.date)
+  const dateLabel = parsedDate.isValid() ? parsedDate.format('YYYY年M月D日') : session.date
+  pushMessage({
+    tone: 'success',
+    text: session.filePath ? '已将润色结果回填到当前文件' : `已将润色结果回填到 ${dateLabel} 日报`,
+  })
   focus()
 }
+watch([() => props.date, () => props.filePath], () => {
+  if (polishDialogOpen.value) closePolishDialog()
+  polishSession.value = null
+  polishResult.value = ''
+  polishError.value = ''
+  polishConfiguring.value = true
+})
 function onOutsidePointer(event: PointerEvent) {
   const target = event.target as Node | null
-  const polishAnchorIsHeaderMenu =
-    polishAnchor.value instanceof Element && polishAnchor.value.closest('.module-tools-button') !== null
   if (target && !moreTrigger.value?.contains(target) && !moreMenu.value?.contains(target)) closeMore()
   if (target && !actionAnchor.value?.contains(target) && !actionMenu.value?.contains(target)) closeActionPopover()
-  if (
-    target &&
-    !polishTrigger.value?.contains(target) &&
-    (polishAnchorIsHeaderMenu || !polishAnchor.value?.contains(target)) &&
-    !polishMenu.value?.contains(target)
-  )
-    closePolishMenu()
 }
 function onOutsideFocus(event: FocusEvent) {
   const target = event.target as Node | null
-  const polishAnchorIsHeaderMenu =
-    polishAnchor.value instanceof Element && polishAnchor.value.closest('.module-tools-button') !== null
   if (target && !moreTrigger.value?.contains(target) && !moreMenu.value?.contains(target)) closeMore()
   if (target && !actionAnchor.value?.contains(target) && !actionMenu.value?.contains(target)) closeActionPopover()
-  if (
-    target &&
-    !polishTrigger.value?.contains(target) &&
-    (polishAnchorIsHeaderMenu || !polishAnchor.value?.contains(target)) &&
-    !polishMenu.value?.contains(target)
-  )
-    closePolishMenu()
 }
 function onScroll(event: Event) {
   if (moreOpened.value && !(event.target instanceof Node && moreMenu.value?.contains(event.target))) closeMore()
   if (actionPopover.value && !(event.target instanceof Node && actionMenu.value?.contains(event.target)))
     closeActionPopover()
-  if (polishOpened.value && !(event.target instanceof Node && polishMenu.value?.contains(event.target)))
-    closePolishMenu()
 }
 async function copyDraft() {
   try {
@@ -1141,12 +1182,12 @@ useRegisterPanelTools(() => {
   if (hasContent.value) {
     items.push({
       id: 'ai-polish',
-      label: polishing.value ? '取消 AI 润色' : hasSelectedText.value ? 'AI 润色选区' : 'AI 润色全文',
+      label: hasSelectedText.value ? 'AI 润色选区' : 'AI 润色全文',
       icon: PhMagicWand,
       loading: polishing.value,
       disabled: props.disabled,
-      hasPopup: polishing.value ? undefined : 'menu',
-      onClick: (anchor) => onPolishButtonClick(anchor),
+      hasPopup: 'dialog',
+      onClick: () => openPolishDialog(),
     })
   }
   if (!props.filePath) {
@@ -1331,17 +1372,16 @@ useRegisterPanelTools(() => {
               />
               <button
                 v-if="hasContent"
-                ref="polishTrigger"
                 type="button"
                 class="editor-tool-button ai-polish-button"
-                :class="{ 'is-loading': polishing, 'is-active': polishOpened }"
-                :aria-label="polishing ? '正在润色中… 点击取消' : hasSelectedText ? 'AI 润色选区' : 'AI 润色全文'"
-                :title="polishing ? '正在润色中… 点击取消' : hasSelectedText ? 'AI 润色选区' : 'AI 润色全文'"
-                :aria-haspopup="polishing ? undefined : 'menu'"
-                :aria-expanded="polishing ? undefined : polishOpened"
-                :aria-controls="polishOpened ? polishMenuId : undefined"
+                :class="{ 'is-loading': polishing, 'is-active': polishDialogOpen }"
+                :aria-label="hasSelectedText ? 'AI 润色选区' : 'AI 润色全文'"
+                :title="hasSelectedText ? 'AI 润色选区' : 'AI 润色全文'"
+                aria-haspopup="dialog"
+                :aria-expanded="polishDialogOpen"
+                :aria-controls="polishDialogOpen ? 'polish-generation-dialog' : undefined"
                 :disabled="disabled"
-                @click="onPolishButtonClick()"
+                @click="openPolishDialog()"
               >
                 <PhCircleNotch v-if="polishing" class="spin" :size="15" aria-hidden="true" />
                 <PhMagicWand v-else :size="15" aria-hidden="true" />
@@ -1629,42 +1669,30 @@ useRegisterPanelTools(() => {
           </form>
         </div>
       </Transition>
-      <Transition name="select-popover">
-        <div
-          v-if="polishOpened"
-          :id="polishMenuId"
-          ref="polishMenu"
-          class="markdown-tools-menu editor-polish-menu"
-          :style="polishMenuStyle"
-          role="menu"
-          aria-label="AI 润色选项"
-          @keydown="onPolishKeydown"
-        >
-          <div class="polish-menu-header">
-            <span>{{ hasSelectedText ? '选区润色' : '全文润色' }}</span>
-          </div>
-          <button
-            v-for="opt in polishOptions"
-            :key="opt.id"
-            type="button"
-            class="polish-menu-item"
-            role="menuitem"
-            @click="selectPolishOption(opt.prompt)"
-          >
-            <span class="polish-menu-title">{{ opt.label }}</span>
-            <span class="polish-menu-desc">{{ opt.desc }}</span>
-          </button>
-        </div>
-      </Transition>
     </Teleport>
-    <PolishDiffDialog
-      :visible="!!pendingPolish"
-      :original-text="pendingPolish?.original ?? ''"
-      :polished-text="pendingPolish?.polished ?? ''"
-      :is-selection="pendingPolish?.isSelection ?? false"
-      :option-label="pendingPolish?.optionLabel"
-      @accept="applyPendingPolish"
-      @discard="discardPendingPolish"
+    <PolishGenerationDialog
+      v-model:prompt="polishSessionPrompt"
+      v-model:provider-id="polishProviderId"
+      :visible="polishDialogOpen"
+      :configuring="polishConfiguring"
+      :default-prompt="resolvedPolishDefaultPrompt"
+      :provider="resolvedAiProviderName"
+      :providers="availablePolishProviders"
+      :date="polishSession?.date ?? date"
+      :file-path="polishSession?.filePath ?? filePath"
+      :format="polishSession?.format ?? document?.format ?? 'md'"
+      :original-text="polishSession?.originalText ?? ''"
+      :is-selection="polishSession?.isSelection ?? false"
+      :generating="polishing"
+      :elapsed-seconds="polishElapsedSeconds"
+      :result="polishResult"
+      :error="polishError"
+      :blocked-reason="polishBlockedReason"
+      @close="closePolishDialog"
+      @generate="startPolishGeneration"
+      @edit="editPolishPrompt"
+      @configure="configurePolishAi"
+      @apply="applyPolishResult"
     />
     <GitDraftPopover
       :anchor="gitDraftAnchor ?? gitDraftTrigger"

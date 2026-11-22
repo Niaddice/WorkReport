@@ -662,6 +662,77 @@ describe('modular home integration', () => {
     }
   })
 
+  it('supports per-session AI provider selection and AI settings shortcut in Summary generation', async () => {
+    const date = dayjs().format('YYYYMMDD')
+    const aiSettings = {
+      providers: [
+        {
+          id: 'ai',
+          name: '默认 AI',
+          kind: 'http',
+          model: 'gpt-4.1',
+          executable: '',
+          baseUrl: 'https://example.test',
+          apiKey: '',
+        },
+        {
+          id: 'alt',
+          name: '备用 AI',
+          kind: 'http',
+          model: 'gpt-4.1-mini',
+          executable: '',
+          baseUrl: 'https://example.test',
+          apiKey: '',
+        },
+      ],
+      defaultProviderId: 'ai',
+      generationPreference: '',
+      summaryPrompt: '设置中的总结规则',
+    }
+    invoke.mockImplementation(async (command: string) => {
+      if (command === 'load_ai_settings') return aiSettings
+      if (command === 'list_entries') return [{ date, filename: `${date}.md`, format: 'md' }]
+      if (command === 'read_entry')
+        return { date, filename: `${date}.md`, format: 'md', content: '完成项目任务', revision: 'v1' }
+      if (command === 'summarize_entries') return '## 备用模型总结\n\n完成关键交付'
+      return commandResult(command)
+    })
+    const wrapper = await openDemoWorkspace()
+    try {
+      await wrapper.get('.app-rail [aria-label="总结"]').trigger('click')
+      await flushPromises()
+      await wrapper.get('.summary-run-button').trigger('click')
+      await flushPromises()
+
+      const providerSelect = wrapper
+        .findAllComponents(AppSelect)
+        .find((item) => item.props('id') === 'summary-session-provider')!
+      providerSelect.vm.$emit('update:modelValue', 'alt')
+      await flushPromises()
+
+      await wrapper.get('.summary-start-generation').trigger('click')
+      await flushPromises()
+
+      expect(invoke).toHaveBeenCalledWith('summarize_entries', {
+        content: expect.stringContaining('完成项目任务'),
+        requestId: expect.any(String),
+        prompt: aiSettings.summaryPrompt,
+        providerId: 'alt',
+        onChunk: expect.any(Object),
+      })
+      expect(wrapper.get('.summary-generation-result').text()).toContain('完成关键交付')
+      expect(invoke.mock.calls.some(([command]) => command === 'save_workspace_settings')).toBe(false)
+
+      await wrapper.get('.summary-edit-generation').trigger('click')
+      await flushPromises()
+      await wrapper.get('.summary-configure-ai').trigger('click')
+      await flushPromises()
+      expect(wrapper.find('[aria-controls="settings-panel-ai"]').attributes('aria-current')).toBe('page')
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
   it('confirms generated Excel content before filling and keeps the two temporary prompts out of saved settings', async () => {
     const configured = {
       enabled: true,
@@ -742,6 +813,117 @@ describe('modular home integration', () => {
         configured.contentPrompt,
       )
     } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('supports session AI/template quick selection, template picking and settings shortcuts in Excel generation', async () => {
+    localStorage.removeItem('work-report.excel-recent-templates')
+    const configured = {
+      enabled: true,
+      templatePath: '/templates/weekly.xlsx',
+      contentPrompt: '设置中的内容规则',
+      prompt: '设置中的填充规则',
+    }
+    invoke.mockImplementation(async (command: string) => {
+      if (command === 'load_excel_settings') return configured
+      if (command === 'load_ai_settings')
+        return {
+          providers: [
+            {
+              id: 'ai',
+              name: '默认 AI',
+              kind: 'http',
+              model: 'gpt-4.1',
+              executable: '',
+              baseUrl: 'https://example.test',
+              apiKey: '',
+            },
+            {
+              id: 'alt',
+              name: '备用 AI',
+              kind: 'http',
+              model: 'gpt-4.1-mini',
+              executable: '',
+              baseUrl: 'https://example.test',
+              apiKey: '',
+            },
+          ],
+          defaultProviderId: 'ai',
+          generationPreference: '',
+          summaryPrompt: '',
+        }
+      if (command === 'generate_excel_content') return '已整理项目周报成果。'
+      if (command === 'prepare_excel')
+        return {
+          id: 'override-preview',
+          templateName: 'monthly.xlsx',
+          outputDirectory: `${DEMO_WORKSPACE}/excel`,
+          start: dayjs().format('YYYYMMDD'),
+          end: dayjs().format('YYYYMMDD'),
+          cells: [],
+          styles: [],
+          sheets: [],
+        }
+      return commandResult(command)
+    })
+    pickDirectory.mockResolvedValueOnce('/templates/monthly.xlsx')
+    const wrapper = await openDemoWorkspace()
+    try {
+      await wrapper.get('.app-rail [aria-label="Excel报告"]').trigger('click')
+      await flushPromises()
+      await wrapper.get('.excel-generate-button').trigger('click')
+      await flushPromises()
+
+      const providerSelect = wrapper
+        .findAllComponents(AppSelect)
+        .find((item) => item.props('id') === 'excel-session-provider')!
+      providerSelect.vm.$emit('update:modelValue', 'alt')
+      await flushPromises()
+
+      await wrapper.get('.excel-pick-template').trigger('click')
+      await flushPromises()
+      const templateSelect = wrapper
+        .findAllComponents(AppSelect)
+        .find((item) => item.props('id') === 'excel-session-template')!
+      expect(templateSelect.props('modelValue')).toBe('/templates/monthly.xlsx')
+      expect(
+        (templateSelect.props('options') as Array<{ value: string; label: string }>).map((item) => item.label),
+      ).toContain('monthly.xlsx')
+
+      await wrapper.get('.excel-start-generation').trigger('click')
+      await flushPromises()
+      expect(invoke).toHaveBeenCalledWith('generate_excel_content', {
+        workspacePath: DEMO_WORKSPACE,
+        dates: [dayjs().format('YYYYMMDD')],
+        requestId: expect.any(String),
+        prompt: configured.contentPrompt,
+        providerId: 'alt',
+        templatePath: '/templates/monthly.xlsx',
+      })
+
+      await wrapper.get('.excel-confirm-content').trigger('click')
+      await flushPromises()
+      expect(invoke).toHaveBeenCalledWith('prepare_excel', {
+        workspacePath: DEMO_WORKSPACE,
+        dates: [dayjs().format('YYYYMMDD')],
+        requestId: expect.any(String),
+        prompt: configured.prompt,
+        content: '已整理项目周报成果。',
+        providerId: 'alt',
+        templatePath: '/templates/monthly.xlsx',
+      })
+      expect(invoke.mock.calls.some(([command]) => command === 'save_workspace_settings')).toBe(false)
+
+      await wrapper.get('.excel-preview-dialog .excel-preview-actions .text-action').trigger('click')
+      await flushPromises()
+      await wrapper.get('.excel-edit-content').trigger('click')
+      await flushPromises()
+      await wrapper.get('.excel-configure-ai').trigger('click')
+      await flushPromises()
+      expect(wrapper.find('[aria-controls="settings-panel-ai"]').attributes('aria-current')).toBe('page')
+    } finally {
+      localStorage.removeItem('work-report.excel-recent-templates')
       wrapper.unmount()
     }
   })
@@ -1436,116 +1618,24 @@ describe('modular home integration', () => {
     wrapper.unmount()
   })
 
-  it('flushes edits before tree rename and clears the active journal after confirmed file deletion', async () => {
-    const date = dayjs().format('YYYYMMDD')
-    const year = date.slice(0, 4)
-    let filename = `${date}.md`
-    let content = '# original\n'
-    let deleted = false
-    const events: string[] = []
-    invoke.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
+  it('hides the workspace directory rail entry and strips persisted directory modules from layouts', async () => {
+    invoke.mockImplementation(async (command: string) => {
       if (command === 'load_ui_preferences')
         return {
           skin: 'default',
           layout: { type: 'split', direction: 'row', ratio: 0.5, first: leaf('directory'), second: leaf('editor') },
         }
-      if (command === 'list_entries') return deleted ? [] : [{ date, filename, format: 'md' }]
-      if (command === 'list_workspace_files')
-        return [
-          { path: year, name: year, isDir: true, size: 0 },
-          ...(deleted
-            ? []
-            : [{ path: `${year}/${filename}`, name: filename, isDir: false, size: 20, journalDate: date }]),
-        ]
-      if (command === 'read_entry') return { date, filename, format: 'md', content, revision: content }
-      if (command === 'save_entry') {
-        events.push('save')
-        content = String(args!.content)
-        return { date, filename, format: 'md', content, revision: content }
-      }
-      if (command === 'preview_workspace_file_change') {
-        events.push('preview')
-        return { token: 'files-snapshot', fileCount: 1, directoryCount: 0, journalCount: 1, settingsChanged: false }
-      }
-      if (command === 'apply_workspace_file_change') {
-        events.push('apply')
-        const request = args!.request as { action: string; name: string }
-        if (request.action === 'rename') filename = request.name
-        else if (request.action === 'delete') deleted = true
-        return { files: cloneFileSettings(), path: `${year}/${filename}` }
-      }
       return commandResult(command)
     })
     const wrapper = await openDemoWorkspace()
     try {
-      await replaceRichMarkdown(wrapper, '# edited before rename')
-      await wrapper.get(`[data-file-path="${year}/${filename}"]`).trigger('keydown', { key: 'F2' })
-      await wrapper.get('.directory-new-node-name').setValue('重命名.md')
-      await wrapper.get('.directory-new-node-name').trigger('keydown', { key: 'Enter' })
-      await flushPromises()
-      expect(events.slice(0, 3)).toEqual(['save', 'preview', 'apply'])
-      expect(content).toContain('edited before rename')
-      expect(wrapper.get('.directory-item.is-current .directory-item-name').text()).toBe('重命名.md')
-      expect(wrapper.getComponent(RichMarkdownEditor).props('content')).toContain('edited before rename')
-      await wrapper.get(`[data-file-path="${year}/重命名.md"]`).trigger('keydown', { key: 'Delete' })
-      await flushPromises()
-      await wrapper.get('.directory-delete-confirm').trigger('click')
-      await flushPromises()
-      expect(deleted).toBe(true)
-      expect(wrapper.getComponent(JournalEditor).props('content')).toBe('')
-      expect(wrapper.findAll('.directory-item')).toHaveLength(0)
-      expect(invoke.mock.calls.some(([command]) => command === 'create_entry')).toBe(false)
+      expect(wrapper.find('.app-rail [aria-label="工作空间目录"]').exists()).toBe(false)
+      expect(wrapper.find('[data-module-id="directory"]').exists()).toBe(false)
+      expect(wrapper.find('[data-module-id="editor"]').exists()).toBe(true)
+      expect(wrapper.findAll('.module-panel').map((item) => item.attributes('data-module-id'))).toEqual(['editor'])
     } finally {
       wrapper.unmount()
     }
-  })
-
-  it('adds the directory module and switches dates from the file tree', async () => {
-    const today = dayjs()
-    const yesterday = today.subtract(1, 'day')
-    const twoDaysAgo = today.subtract(2, 'day')
-    const year = today.format('YYYY')
-    const report = (date: ReturnType<typeof dayjs>) => ({
-      date: date.format('YYYYMMDD'),
-      filename: `${date.format('YYYYMMDD')}.md`,
-      format: 'md' as const,
-    })
-    const entries = [report(today), report(yesterday), report(twoDaysAgo)]
-    const files = [
-      { path: year, name: year, isDir: true, size: 0 },
-      ...entries.map((entry) => ({ path: `${year}/${entry.filename}`, name: entry.filename, isDir: false, size: 128 })),
-    ]
-    invoke.mockImplementation(async (command: string, args?: { date?: string }) => {
-      if (command === 'list_entries') return entries
-      if (command === 'list_workspace_files') return files
-      if (command === 'read_entry') {
-        const entry = entries.find((item) => item.date === args?.date)
-        return entry ? { ...entry, content: '', revision: entry.date } : undefined
-      }
-      return commandResult(command)
-    })
-    const wrapper = await openDemoWorkspace()
-    await wrapper.find('.app-rail [aria-label="工作空间目录"]').trigger('click')
-    await flushPromises()
-
-    expect(wrapper.find('.directory-module').exists()).toBe(true)
-    expect(savedIds()).toContain('directory')
-
-    const items = wrapper.findAll('.directory-item')
-    expect(items).toHaveLength(3)
-    const currentName = `${today.format('YYYYMMDD')}.md`
-    expect(items.find((item) => item.find('.directory-item-name').text() === currentName)!.classes()).toContain(
-      'is-current',
-    )
-
-    const yesterdayName = `${yesterday.format('YYYYMMDD')}.md`
-    await items.find((item) => item.find('.directory-item-name').text() === yesterdayName)!.trigger('click')
-    await flushPromises()
-
-    expect(wrapper.find('.directory-item.is-current').find('.directory-item-name').text()).toBe(yesterdayName)
-    expect(wrapper.get('.module-panel.is-active').attributes('data-module-id')).toBe('directory')
-    expect(document.activeElement).not.toBe(wrapper.get('.markdown-editor').element)
-    wrapper.unmount()
   })
 
   it('groups history for the dates selected by dragging in the calendar', async () => {
@@ -2409,6 +2499,174 @@ describe('rail side preference', () => {
           content: '前端项目\n1、feat: 支持非 AI 直接带入提交',
         }),
       )
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('runs 3-step AI polish dialog and backfills polished content into that day journal', async () => {
+    const date = dayjs().format('YYYYMMDD')
+    const entry = { date, filename: `${date}.txt`, format: 'txt', content: '今天修复了两个bug', revision: 'v1' }
+    invoke.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
+      if (command === 'load_ai_settings') {
+        return {
+          providers: [
+            {
+              id: 'ai-1',
+              name: '测试模型',
+              kind: 'http',
+              executable: '',
+              model: 'gpt-test',
+              baseUrl: 'https://example.com',
+              apiKey: 'secret',
+            },
+          ],
+          defaultProviderId: 'ai-1',
+          generationPreference: '',
+          summaryPrompt: '',
+        }
+      }
+      if (command === 'list_entries') return [entry]
+      if (command === 'read_entry') return entry
+      if (command === 'polish_entry') return '1、今天定位并修复了 2 个线上缺陷。'
+      if (command === 'save_entry') return { ...entry, content: args!.content, revision: 'v2' }
+      return commandResult(command)
+    })
+
+    const wrapper = await openDemoWorkspace()
+    try {
+      const editorPanel = panel(wrapper, 'editor')
+      await editorPanel.get('.ai-polish-button').trigger('click')
+      await flushPromises()
+
+      const dialog = wrapper.get<HTMLDialogElement>('#polish-generation-dialog')
+      expect(dialog.element.open).toBe(true)
+      expect(dialog.text()).toContain('测试模型')
+
+      await wrapper.get('#polish-generation-dialog .polish-start-generation').trigger('click')
+      await flushPromises()
+      await flushPromises()
+
+      expect(invoke).toHaveBeenCalledWith(
+        'polish_entry',
+        expect.objectContaining({
+          content: '今天修复了两个bug',
+          format: 'txt',
+        }),
+      )
+      const resultDialog = wrapper.get<HTMLDialogElement>('#polish-generation-dialog')
+      expect(resultDialog.text()).toContain('1、今天定位并修复了 2 个线上缺陷。')
+
+      await resultDialog.get('.polish-apply-button').trigger('click')
+      await flushPromises()
+
+      expect(invoke).toHaveBeenCalledWith(
+        'save_entry',
+        expect.objectContaining({
+          date,
+          content: '1、今天定位并修复了 2 个线上缺陷。',
+        }),
+      )
+      expect(wrapper.get<HTMLDialogElement>('#polish-generation-dialog').element.open).toBe(false)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('allows overriding AI provider per polish session without changing global default AI', async () => {
+    const date = dayjs().format('YYYYMMDD')
+    const entry = { date, filename: `${date}.txt`, format: 'txt', content: '完成权限模块优化', revision: 'v1' }
+    invoke.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
+      if (command === 'load_ai_settings') {
+        return {
+          providers: [
+            {
+              id: 'ai-1',
+              name: '默认模型',
+              kind: 'http',
+              executable: '',
+              model: 'gpt-default',
+              baseUrl: 'https://default.example.com',
+              apiKey: 'secret-1',
+            },
+            {
+              id: 'ai-2',
+              name: '专用润色模型',
+              kind: 'http',
+              executable: '',
+              model: 'gpt-polish',
+              baseUrl: 'https://polish.example.com',
+              apiKey: 'secret-2',
+            },
+          ],
+          defaultProviderId: 'ai-1',
+          generationPreference: '',
+          summaryPrompt: '',
+        }
+      }
+      if (command === 'list_entries') return [entry]
+      if (command === 'read_entry') return entry
+      if (command === 'polish_entry') return '1、完成权限模块性能优化。'
+      if (command === 'save_entry') return { ...entry, content: args!.content, revision: 'v2' }
+      return commandResult(command)
+    })
+
+    const wrapper = await openDemoWorkspace()
+    try {
+      const editorPanel = panel(wrapper, 'editor')
+      await editorPanel.get('.ai-polish-button').trigger('click')
+      await flushPromises()
+
+      const dialog = wrapper.get<HTMLDialogElement>('#polish-generation-dialog')
+      const trigger = dialog.get<HTMLButtonElement>('#polish-session-provider')
+      expect(trigger.text()).toContain('默认模型（默认）')
+
+      await trigger.trigger('click')
+      await flushPromises()
+      const options = dialog.findAll('.app-select-option')
+      expect(options.map((o) => o.text())).toEqual(['默认模型（默认）', '专用润色模型'])
+      await options[1]!.trigger('click')
+      await flushPromises()
+      expect(wrapper.get('#polish-generation-dialog #polish-session-provider').text()).toContain('专用润色模型')
+
+      await wrapper.get('#polish-generation-dialog .polish-start-generation').trigger('click')
+      await flushPromises()
+      await flushPromises()
+
+      expect(invoke).toHaveBeenCalledWith(
+        'polish_entry',
+        expect.objectContaining({
+          content: '完成权限模块优化',
+          format: 'txt',
+          providerId: 'ai-2',
+        }),
+      )
+      expect(
+        invoke.mock.calls.some(([command]) => command === 'save_ai_settings' || command === 'save_workspace_settings'),
+      ).toBe(false)
+
+      const resultDialog = wrapper.get<HTMLDialogElement>('#polish-generation-dialog')
+      expect(resultDialog.text()).toContain('使用 AI：专用润色模型')
+
+      // Closing before applying preserves Step 3 result & chosen AI upon reopen
+      await resultDialog.get('[aria-label="关闭 AI 润色"]').trigger('click')
+      await flushPromises()
+      expect(wrapper.get<HTMLDialogElement>('#polish-generation-dialog').element.open).toBe(false)
+
+      await editorPanel.get('.ai-polish-button').trigger('click')
+      await flushPromises()
+      const resumedDialog = wrapper.get<HTMLDialogElement>('#polish-generation-dialog')
+      expect(resumedDialog.element.open).toBe(true)
+      expect(resumedDialog.text()).toContain('使用 AI：专用润色模型')
+      expect(resumedDialog.text()).toContain('1、完成权限模块性能优化。')
+
+      await resumedDialog.get('.polish-apply-button').trigger('click')
+      await flushPromises()
+
+      // Reopening polish dialog after applying restores the global default AI
+      await editorPanel.get('.ai-polish-button').trigger('click')
+      await flushPromises()
+      expect(wrapper.get('#polish-generation-dialog #polish-session-provider').text()).toContain('默认模型（默认）')
     } finally {
       wrapper.unmount()
     }

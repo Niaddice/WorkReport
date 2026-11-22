@@ -1,8 +1,18 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import dayjs from 'dayjs'
-import { PhArrowClockwise, PhCircleNotch, PhMicrosoftExcelLogo, PhFolderOpen, PhX } from '@phosphor-icons/vue'
+import {
+  PhArrowClockwise,
+  PhCircleNotch,
+  PhFileXls,
+  PhFolderOpen,
+  PhGearSix,
+  PhMicrosoftExcelLogo,
+  PhX,
+} from '@phosphor-icons/vue'
+import AppSelect from './AppSelect.vue'
 import { createDialogMotion } from '../lib/dialogMotion'
+import type { SelectOption } from '../lib/select'
 import type { ExcelPreview } from '../lib/useExcel'
 import ExcelSheetPreview from './ExcelSheetPreview.vue'
 
@@ -22,7 +32,11 @@ const props = defineProps<{
   reviewingContent?: boolean
   generatingContent?: boolean
   provider?: string
+  providerId?: string
+  providers?: SelectOption[]
   templateName?: string
+  templatePath?: string
+  templates?: SelectOption[]
   outputDirectory?: string
   blockedReason?: string
   exporting: boolean
@@ -36,9 +50,13 @@ const emit = defineEmits<{
   fill: []
   'edit-content': []
   configure: []
+  'configure-ai': []
+  'pick-template': []
   'update:prompt': [value: string]
   'update:contentPrompt': [value: string]
   'update:content': [value: string]
+  'update:providerId': [value: string]
+  'update:templatePath': [value: string]
 }>()
 const dialog = ref<HTMLDialogElement>()
 const motion = createDialogMotion(() => dialog.value)
@@ -46,6 +64,16 @@ const displayed = shallowRef<ExcelPreview | null>(null)
 const view = ref<'sheet' | 'changes'>('sheet')
 const session = computed(() => props.prompt !== undefined)
 const twoStep = computed(() => props.contentPrompt !== undefined)
+const providerOptions = computed(() => props.providers ?? [])
+const hasProviderSelect = computed(() => providerOptions.value.length > 0)
+const activeProviderLabel = computed(
+  () => providerOptions.value.find((option) => option.value === props.providerId)?.label || props.provider,
+)
+const templateOptions = computed(() => props.templates ?? [])
+const hasTemplateSelect = computed(() => templateOptions.value.length > 0)
+const activeTemplateLabel = computed(
+  () => templateOptions.value.find((option) => option.value === props.templatePath)?.label || props.templateName,
+)
 const step = computed(() =>
   twoStep.value
     ? props.configuring || props.generatingContent
@@ -215,15 +243,75 @@ function styleText(style: ExcelPreviewStyle): string {
         </li>
       </ol>
       <template v-if="configuring">
-        <div class="excel-session-overview">
+        <div class="excel-session-overview excel-session-overview-interactive">
           <div>
             <span>报告日期</span><strong>{{ scopeLabel }}</strong>
           </div>
           <div>
-            <span>使用 AI</span><strong>{{ provider || '尚未配置' }}</strong>
+            <div class="excel-overview-header">
+              <span>{{ hasProviderSelect ? '使用 AI（仅本次）' : '使用 AI' }}</span>
+              <button
+                type="button"
+                class="text-action excel-overview-action excel-configure-ai"
+                title="打开 AI 模型设置"
+                aria-label="打开 AI 设置"
+                :disabled="preparing || exporting"
+                @click="emit('configure-ai')"
+              >
+                <PhGearSix :size="13" aria-hidden="true" />设置
+              </button>
+            </div>
+            <AppSelect
+              v-if="hasProviderSelect"
+              id="excel-session-provider"
+              class="excel-overview-select"
+              :model-value="providerId ?? ''"
+              :options="providerOptions"
+              placeholder="选择本次使用的 AI"
+              aria-label="选择本次 Excel 生成使用的 AI"
+              :disabled="preparing || exporting"
+              @update:model-value="emit('update:providerId', $event)"
+            />
+            <strong v-else>{{ activeProviderLabel || '尚未配置' }}</strong>
           </div>
           <div>
-            <span>Excel 模板</span><strong :title="templateName">{{ templateName || '尚未选择' }}</strong>
+            <div class="excel-overview-header">
+              <span>Excel 模板</span>
+              <span class="excel-overview-actions">
+                <button
+                  type="button"
+                  class="text-action excel-overview-action excel-pick-template"
+                  title="选择本地 .xlsx 模板文件"
+                  aria-label="选择 Excel 模板文件"
+                  :disabled="preparing || exporting"
+                  @click="emit('pick-template')"
+                >
+                  <PhFileXls :size="13" aria-hidden="true" />选择
+                </button>
+                <button
+                  type="button"
+                  class="text-action excel-overview-action excel-configure-excel"
+                  title="打开 Excel 输出设置"
+                  aria-label="打开 Excel 设置"
+                  :disabled="preparing || exporting"
+                  @click="emit('configure')"
+                >
+                  <PhGearSix :size="13" aria-hidden="true" />设置
+                </button>
+              </span>
+            </div>
+            <AppSelect
+              v-if="hasTemplateSelect"
+              id="excel-session-template"
+              class="excel-overview-select"
+              :model-value="templatePath ?? ''"
+              :options="templateOptions"
+              placeholder="选择 Excel 模板"
+              aria-label="选择本次使用的 Excel 模板"
+              :disabled="preparing || exporting"
+              @update:model-value="emit('update:templatePath', $event)"
+            />
+            <strong v-else :title="activeTemplateLabel">{{ activeTemplateLabel || '尚未选择' }}</strong>
           </div>
         </div>
         <div class="excel-generation-editor">
@@ -263,7 +351,13 @@ function styleText(style: ExcelPreviewStyle): string {
           </div>
           <p v-if="blockedReason" class="settings-error" role="alert">
             {{ blockedReason }}
-            <button type="button" class="text-action" @click="emit('configure')">前往 Excel 设置</button>
+            <button
+              type="button"
+              class="text-action"
+              @click="blockedReason.includes('AI') ? emit('configure-ai') : emit('configure')"
+            >
+              {{ blockedReason.includes('AI') ? '前往 AI 设置' : '前往 Excel 设置' }}
+            </button>
           </p>
           <p v-else-if="promptError || error" class="settings-error" role="alert">{{ promptError || error }}</p>
         </div>
@@ -325,12 +419,74 @@ function styleText(style: ExcelPreviewStyle): string {
             </div>
           </section>
           <div class="excel-fill-template">
-            <PhMicrosoftExcelLogo :size="16" aria-hidden="true" /><span>填充模板</span
-            ><strong :title="templateName">{{ templateName || '尚未选择模板' }}</strong>
+            <div class="excel-fill-template-item">
+              <PhMicrosoftExcelLogo :size="16" aria-hidden="true" /><span>填充模板</span>
+              <AppSelect
+                v-if="hasTemplateSelect"
+                id="excel-fill-template-select"
+                class="excel-fill-select"
+                :model-value="templatePath ?? ''"
+                :options="templateOptions"
+                placeholder="选择 Excel 模板"
+                aria-label="选择填充 Excel 使用的模板"
+                :disabled="preparing || exporting"
+                @update:model-value="emit('update:templatePath', $event)"
+              />
+              <strong v-else :title="activeTemplateLabel">{{ activeTemplateLabel || '尚未选择模板' }}</strong>
+              <button
+                type="button"
+                class="text-action excel-overview-action"
+                title="选择本地 .xlsx 模板文件"
+                aria-label="选择 Excel 模板文件"
+                :disabled="preparing || exporting"
+                @click="emit('pick-template')"
+              >
+                <PhFileXls :size="13" aria-hidden="true" />选择
+              </button>
+              <button
+                type="button"
+                class="text-action excel-overview-action"
+                title="打开 Excel 输出设置"
+                aria-label="打开 Excel 设置"
+                :disabled="preparing || exporting"
+                @click="emit('configure')"
+              >
+                <PhGearSix :size="13" aria-hidden="true" />设置
+              </button>
+            </div>
+            <div v-if="hasProviderSelect" class="excel-fill-template-item excel-fill-provider-item">
+              <span>使用 AI</span>
+              <AppSelect
+                id="excel-fill-provider-select"
+                class="excel-fill-select"
+                :model-value="providerId ?? ''"
+                :options="providerOptions"
+                placeholder="选择本次使用的 AI"
+                aria-label="选择填充 Excel 使用的 AI"
+                :disabled="preparing || exporting"
+                @update:model-value="emit('update:providerId', $event)"
+              />
+              <button
+                type="button"
+                class="text-action excel-overview-action"
+                title="打开 AI 模型设置"
+                aria-label="打开 AI 设置"
+                :disabled="preparing || exporting"
+                @click="emit('configure-ai')"
+              >
+                <PhGearSix :size="13" aria-hidden="true" />设置
+              </button>
+            </div>
           </div>
           <p v-if="blockedReason" class="settings-error" role="alert">
             {{ blockedReason
-            }}<button type="button" class="text-action" @click="emit('configure')">前往 Excel 设置</button>
+            }}<button
+              type="button"
+              class="text-action"
+              @click="blockedReason.includes('AI') ? emit('configure-ai') : emit('configure')"
+            >
+              {{ blockedReason.includes('AI') ? '前往 AI 设置' : '前往 Excel 设置' }}
+            </button>
           </p>
           <p v-else-if="contentError || promptError || error" class="settings-error" role="alert">
             {{ contentError || promptError || error }}

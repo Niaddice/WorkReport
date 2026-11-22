@@ -127,6 +127,8 @@ pub struct Provenance {
     pub settings: Settings,
     pub file_rule: crate::file_rules::Rule,
     pub prompt: Option<String>,
+    pub provider_id: Option<String>,
+    pub template_path: Option<String>,
     pub source_revision: String,
     pub template_fingerprint: String,
 }
@@ -1646,6 +1648,8 @@ mod tests {
         let template = read_template(template_path).unwrap();
         let provenance = Provenance {
             prompt: None,
+            provider_id: None,
+            template_path: None,
             workspace_path: template_path.parent().unwrap().to_string_lossy().into_owned(),
             dates: vec!["20261019".into(), "20261025".into()],
             settings: Settings {

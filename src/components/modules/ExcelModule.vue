@@ -1,11 +1,17 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import dayjs from 'dayjs'
+import { isTauri } from '@tauri-apps/api/core'
+import { open } from '@tauri-apps/plugin-dialog'
 import { PhArrowClockwise, PhCircleNotch, PhFileXls, PhFolderOpen, PhMicrosoftExcelLogo } from '@phosphor-icons/vue'
 import ExcelPreviewDialog from '../ExcelPreviewDialog.vue'
 import ExcelExportPreviewDialog from '../ExcelExportPreviewDialog.vue'
+import { aiProviderReady } from '../../lib/ai'
 import {
   RECOMMENDED_EXCEL_CONTENT_PROMPT,
+  excelTemplateName,
+  loadRecentExcelTemplates,
+  rememberExcelTemplate,
   reportOverlapsRange,
   validExcelDates,
   type ExcelExportFile,
@@ -55,7 +61,72 @@ const generationContentPrompt = ref(
     : (settings.value.contentPrompt ?? RECOMMENDED_EXCEL_CONTENT_PROMPT),
 )
 const generationContent = ref(contentDraft.value)
-const generationTemplate = computed(() => settings.value.templatePath.split(/[\\/]/).pop() ?? '')
+const readyProviders = computed(() => ai.settings.value.providers.filter(aiProviderReady))
+const providerOptions = computed(() =>
+  readyProviders.value.map((provider) => ({
+    value: provider.id,
+    label: provider.name,
+    detail: provider.model || undefined,
+  })),
+)
+const generationProviderId = ref(defaultProvider.value?.id ?? readyProviders.value[0]?.id ?? '')
+watch(
+  [defaultProvider, readyProviders],
+  ([currentDefault, available]) => {
+    if (
+      generationOpen.value &&
+      generationProviderId.value &&
+      available.some((provider) => provider.id === generationProviderId.value)
+    ) {
+      return
+    }
+    generationProviderId.value = currentDefault?.id ?? available[0]?.id ?? ''
+  },
+  { immediate: true },
+)
+const selectedProvider = computed(
+  () =>
+    readyProviders.value.find((provider) => provider.id === generationProviderId.value) ??
+    defaultProvider.value ??
+    null,
+)
+const sessionProviderOverride = computed(() => {
+  const id = generationProviderId.value.trim()
+  if (!id || id === defaultProvider.value?.id) return undefined
+  return id
+})
+const recentTemplates = ref<string[]>(loadRecentExcelTemplates())
+const generationTemplatePath = ref(settings.value.templatePath.trim())
+watch(
+  () => settings.value.templatePath,
+  (savedPath) => {
+    const trimmed = savedPath.trim()
+    if (trimmed) recentTemplates.value = rememberExcelTemplate(trimmed, recentTemplates.value)
+    if (!generationOpen.value || !generationTemplatePath.value.trim()) {
+      generationTemplatePath.value = trimmed
+    }
+  },
+  { immediate: true },
+)
+const effectiveTemplatePath = computed(() => generationTemplatePath.value.trim() || settings.value.templatePath.trim())
+const templateOptions = computed(() => {
+  const paths: string[] = []
+  for (const candidate of [effectiveTemplatePath.value, settings.value.templatePath.trim(), ...recentTemplates.value]) {
+    if (!candidate || paths.includes(candidate)) continue
+    paths.push(candidate)
+  }
+  return paths.map((path) => ({
+    value: path,
+    label: excelTemplateName(path),
+    detail: path,
+  }))
+})
+const generationTemplate = computed(() => excelTemplateName(effectiveTemplatePath.value))
+const sessionTemplateOverride = computed(() => {
+  const path = effectiveTemplatePath.value
+  if (!path || path === settings.value.templatePath.trim()) return undefined
+  return path
+})
 const generationDirectory = computed(() => {
   const directory = context.fileSettings?.value.excel.directory ?? excel.fileRule.value.directory
   return `${(workspace.value?.path ?? '').replace(/[\\/]+$/, '')}/${directory}`
@@ -155,12 +226,23 @@ watch(result, (value) => {
   }
 })
 
+const dialogBlockedReason = computed(() => {
+  const activeDates = generationDates.value.length ? generationDates.value : dates.value
+  if (!validExcelDates(activeDates)) return '请选择有效的日期或日期范围。'
+  if (!settings.value.enabled) return '请先在 Excel 设置中启用输出。'
+  if (!effectiveTemplatePath.value) return '请先选择 Excel 模板。'
+  if (!selectedProvider.value) return '请先在设置中配置并选择可用 AI。'
+  return ''
+})
+
 function requestGeneration() {
   if (generationBusy.value || exporting.value || disabled.value) return
   actions.discardExcelPreview()
   actionError.value = ''
   exportError.value = ''
   generationDates.value = [...dates.value]
+  generationProviderId.value = defaultProvider.value?.id ?? readyProviders.value[0]?.id ?? ''
+  generationTemplatePath.value = settings.value.templatePath.trim()
   generationPrompt.value = settings.value.prompt
   generationContentPrompt.value = settings.value.contentPrompt ?? RECOMMENDED_EXCEL_CONTENT_PROMPT
   generationContent.value = ''
@@ -186,12 +268,47 @@ function configureExcel() {
   closeGeneration()
   actions.openExcelSettings()
 }
+function configureAi() {
+  closeGeneration()
+  actions.openAiSettings()
+}
+async function pickTemplate() {
+  if (generationBusy.value || exporting.value) return
+  actionError.value = ''
+  exportError.value = ''
+  if (!isTauri()) {
+    actionError.value = '请在桌面应用中使用文件选择，或前往 Excel 设置配置模板。'
+    return
+  }
+  const selected = await open({
+    title: '选择 Excel 输出模板',
+    multiple: false,
+    directory: false,
+    filters: [{ name: 'Excel 工作簿', extensions: ['xlsx'] }],
+  })
+  if (typeof selected !== 'string') return
+  const path = selected.trim()
+  if (!/\.xlsx$/i.test(path)) {
+    actionError.value = '请选择 .xlsx 格式的 Excel 模板文件。'
+    return
+  }
+  generationTemplatePath.value = path
+  recentTemplates.value = rememberExcelTemplate(path, recentTemplates.value)
+}
+function updateSessionTemplatePath(value: string) {
+  const path = value.trim()
+  if (!path) return
+  actionError.value = ''
+  exportError.value = ''
+  generationTemplatePath.value = path
+  recentTemplates.value = rememberExcelTemplate(path, recentTemplates.value)
+}
 async function generateContent() {
   if (
     generationBusy.value ||
     exporting.value ||
     disabled.value ||
-    blockedReason.value ||
+    dialogBlockedReason.value ||
     generationContentPrompt.value.length > 6000
   )
     return
@@ -202,7 +319,18 @@ async function generateContent() {
   generationPhase.value = 'content'
   generationEditing.value = false
   try {
-    await actions.generateExcelContent([...generationDates.value], generationContentPrompt.value)
+    const options =
+      sessionProviderOverride.value || sessionTemplateOverride.value
+        ? {
+            ...(sessionProviderOverride.value ? { providerId: sessionProviderOverride.value } : {}),
+            ...(sessionTemplateOverride.value ? { templatePath: sessionTemplateOverride.value } : {}),
+          }
+        : undefined
+    if (options) {
+      await actions.generateExcelContent([...generationDates.value], generationContentPrompt.value, options)
+    } else {
+      await actions.generateExcelContent([...generationDates.value], generationContentPrompt.value)
+    }
     if (revision === generationRevision && !exportError.value && contentDraft.value.trim())
       generationContent.value = contentDraft.value
   } catch (cause) {
@@ -219,7 +347,7 @@ async function prepare() {
     generationBusy.value ||
     exporting.value ||
     disabled.value ||
-    blockedReason.value ||
+    dialogBlockedReason.value ||
     !generationContent.value.trim() ||
     !generationPrompt.value.trim() ||
     generationPrompt.value.length > 6000
@@ -232,7 +360,18 @@ async function prepare() {
   generationPhase.value = 'fill'
   generationEditing.value = false
   try {
-    await actions.prepareExcel([...generationDates.value], generationPrompt.value, generationContent.value)
+    const options =
+      sessionProviderOverride.value || sessionTemplateOverride.value
+        ? {
+            ...(sessionProviderOverride.value ? { providerId: sessionProviderOverride.value } : {}),
+            ...(sessionTemplateOverride.value ? { templatePath: sessionTemplateOverride.value } : {}),
+          }
+        : undefined
+    if (options) {
+      await actions.prepareExcel([...generationDates.value], generationPrompt.value, generationContent.value, options)
+    } else {
+      await actions.prepareExcel([...generationDates.value], generationPrompt.value, generationContent.value)
+    }
   } catch (cause) {
     if (revision === generationRevision) actionError.value = `生成 Excel 预览失败：${String(cause)}`
   } finally {
@@ -379,13 +518,17 @@ useRegisterPanelTools(() => [
       v-model:prompt="generationPrompt"
       v-model:content-prompt="generationContentPrompt"
       v-model:content="generationContent"
+      v-model:provider-id="generationProviderId"
+      :template-path="effectiveTemplatePath"
       :configuring="generationEditing"
       :reviewing-content="reviewingContent"
       :generating-content="contentBusy"
-      :provider="defaultProvider?.name ?? ''"
+      :provider="selectedProvider?.name ?? defaultProvider?.name ?? ''"
+      :providers="providerOptions"
       :template-name="generationTemplate"
+      :templates="templateOptions"
       :output-directory="generationDirectory"
-      :blocked-reason="blockedReason"
+      :blocked-reason="dialogBlockedReason"
       :visible="generationOpen || !!preview"
       :preview="preview"
       :preparing="generationBusy"
@@ -393,6 +536,7 @@ useRegisterPanelTools(() => [
       :scope-label="rangeLabel(generationDates)"
       :exporting="exporting"
       :error="exportError || actionError"
+      @update:template-path="updateSessionTemplatePath"
       @close="closeGeneration"
       @confirm="actions.confirmExcel"
       @generate="generateContent"
@@ -400,6 +544,8 @@ useRegisterPanelTools(() => [
       @edit-content="editContent"
       @regenerate="editGeneration"
       @configure="configureExcel"
+      @configure-ai="configureAi"
+      @pick-template="pickTemplate"
     />
     <ExcelExportPreviewDialog
       :visible="!!exportPreview || previewOpening || !!previewOpenError"

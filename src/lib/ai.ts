@@ -71,19 +71,30 @@ export const aiApi = {
     invoke<AiModel[]>('list_ai_models', { baseUrl, apiKey, kind }),
   cliModels: (kind: ProviderKind, executable: string) => invoke<AiModel[]>('list_cli_models', { kind, executable }),
   testProvider: (provider: AiProvider) => invoke<TestProviderResult>('test_ai_provider', { provider }),
-  summarize: (content: string, requestId: string, prompt?: string, onChunk?: Channel<string>) =>
-    invoke<string>('summarize_entries', {
+  summarize: (content: string, requestId: string, prompt?: string, onChunk?: Channel<string>, providerId?: string) => {
+    const requestedProviderId = providerId?.trim() || undefined
+    return invoke<string>('summarize_entries', {
       content,
       requestId,
       ...(prompt === undefined ? {} : { prompt }),
+      ...(requestedProviderId ? { providerId: requestedProviderId } : {}),
       onChunk: onChunk ?? new Channel<string>(),
-    }),
-  polish: (content: string, requestId: string, format = 'md', prompt?: string, onChunk?: Channel<string>) =>
+    })
+  },
+  polish: (
+    content: string,
+    requestId: string,
+    format = 'md',
+    prompt?: string,
+    onChunk?: Channel<string>,
+    providerId?: string,
+  ) =>
     invoke<string>('polish_entry', {
       content,
       format,
       requestId,
       ...(prompt === undefined ? {} : { prompt }),
+      ...(providerId ? { providerId } : {}),
       onChunk: onChunk ?? new Channel<string>(),
     }),
   cancel: (requestId: string) => invoke<void>('cancel_ai', { requestId }),
@@ -165,7 +176,7 @@ export function useAi() {
     settings.value = cloneAiSettings(value)
     error.value = ''
   }
-  async function generateSummary(prompt?: string) {
+  async function generateSummary(prompt?: string, providerId?: string) {
     if (summaryGenerating.value || !summaryVisible.value) return
     if (prompt !== undefined && (!prompt.trim() || prompt.length > 2000)) {
       summaryError.value = '请填写本次总结提示词，长度不能超过 2000 字。'
@@ -196,9 +207,12 @@ export function useAi() {
       }
     }
     try {
-      const text = await (prompt === undefined
-        ? aiApi.summarize(summaryContent, id, undefined, onChunk)
-        : aiApi.summarize(summaryContent, id, prompt, onChunk))
+      const requestedProviderId = providerId?.trim() || undefined
+      const text = await (requestedProviderId
+        ? aiApi.summarize(summaryContent, id, prompt, onChunk, requestedProviderId)
+        : prompt === undefined
+          ? aiApi.summarize(summaryContent, id, undefined, onChunk)
+          : aiApi.summarize(summaryContent, id, prompt, onChunk))
       if (summaryRequestId === id && summaryVisible.value) summaryResult.value = text
     } catch (cause) {
       if (summaryRequestId === id && summaryVisible.value) summaryError.value = String(cause)

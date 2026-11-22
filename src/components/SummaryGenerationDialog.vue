@@ -4,8 +4,19 @@ import dayjs from 'dayjs'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import { isTauri } from '@tauri-apps/api/core'
-import { PhArrowClockwise, PhCheck, PhCircleNotch, PhCopy, PhFolderOpen, PhSparkle, PhX } from '@phosphor-icons/vue'
+import {
+  PhArrowClockwise,
+  PhCheck,
+  PhCircleNotch,
+  PhCopy,
+  PhFolderOpen,
+  PhGearSix,
+  PhSparkle,
+  PhX,
+} from '@phosphor-icons/vue'
+import AppSelect from './AppSelect.vue'
 import { createDialogMotion } from '../lib/dialogMotion'
+import type { SelectOption } from '../lib/select'
 import { api, type FileFormat } from '../lib/workspace'
 import { SUMMARY_PRESETS, matchSummaryPreset } from '../lib/summaryPresets'
 
@@ -14,6 +25,8 @@ const props = defineProps<{
   configuring: boolean
   prompt: string
   provider: string
+  providerId?: string
+  providers?: SelectOption[]
   dates: string[]
   reportCount: number
   generating: boolean
@@ -32,11 +45,17 @@ const emit = defineEmits<{
   configure: []
   export: [format: FileFormat]
   'update:prompt': [value: string]
+  'update:providerId': [value: string]
 }>()
 const dialog = ref<HTMLDialogElement>()
 const motion = createDialogMotion(() => dialog.value)
 const copied = ref(false)
 const step = computed(() => (props.configuring ? 0 : props.generating ? 1 : 2))
+const providerOptions = computed(() => props.providers ?? [])
+const hasProviderSelect = computed(() => providerOptions.value.length > 0)
+const activeProviderLabel = computed(
+  () => providerOptions.value.find((option) => option.value === props.providerId)?.label || props.provider,
+)
 const currentPreset = computed(() => matchSummaryPreset(props.prompt))
 const currentPresetId = computed(() => currentPreset.value?.id ?? 'custom')
 const promptError = computed(() =>
@@ -116,7 +135,9 @@ async function copy() {
       <p id="summary-generation-description" class="ai-dialog-description">
         {{
           configuring
-            ? '核对日期与提示词，确认后使用默认 AI 生成总结。'
+            ? hasProviderSelect
+              ? '核对日期、使用 AI 与提示词，确认后生成总结。'
+              : '核对日期与提示词，确认后使用默认 AI 生成总结。'
             : generating
               ? '正在整理所选日报，完成后自动显示总结。'
               : '核对生成结果，可复制内容或导出为 Markdown、TXT。'
@@ -134,12 +155,36 @@ async function copy() {
         </li>
       </ol>
       <template v-if="configuring">
-        <div class="summary-session-overview">
+        <div class="summary-session-overview summary-session-overview-interactive">
           <div>
             <span>总结日期</span><strong>{{ rangeLabel }}</strong>
           </div>
           <div>
-            <span>使用 AI</span><strong>{{ provider || '尚未配置' }}</strong>
+            <div class="summary-overview-header">
+              <span>{{ hasProviderSelect ? '使用 AI（仅本次）' : '使用 AI' }}</span>
+              <button
+                type="button"
+                class="text-action summary-overview-action summary-configure-ai"
+                title="打开 AI 模型设置"
+                aria-label="打开 AI 设置"
+                :disabled="exporting"
+                @click="emit('configure')"
+              >
+                <PhGearSix :size="13" aria-hidden="true" />设置
+              </button>
+            </div>
+            <AppSelect
+              v-if="hasProviderSelect"
+              id="summary-session-provider"
+              class="summary-provider-select"
+              :model-value="providerId ?? ''"
+              :options="providerOptions"
+              placeholder="选择本次使用的 AI"
+              aria-label="选择本次总结使用的 AI"
+              :disabled="exporting"
+              @update:model-value="emit('update:providerId', $event)"
+            />
+            <strong v-else>{{ activeProviderLabel || '尚未配置' }}</strong>
           </div>
           <div>
             <span>参与总结</span><strong>{{ reportCount }} 天有日报 · 已选择 {{ dates.length }} 天</strong>
@@ -278,3 +323,55 @@ async function copy() {
     </dialog>
   </Teleport>
 </template>
+
+<style scoped>
+.summary-session-overview-interactive {
+  grid-template-columns: minmax(120px, 0.9fr) minmax(195px, 1.15fr) minmax(170px, 1.15fr);
+  align-items: start;
+}
+
+.summary-overview-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.summary-overview-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: var(--text-small);
+  white-space: nowrap;
+}
+
+.summary-provider-select {
+  width: min(100%, 12rem);
+  min-width: 0;
+}
+
+.summary-provider-select :deep(.app-select-trigger) {
+  height: 30px;
+  min-height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  font-size: var(--text-body);
+  font-weight: 500;
+}
+
+@media (max-width: 700px) {
+  .summary-session-overview-interactive {
+    grid-template-columns: 1fr;
+  }
+
+  .summary-session-overview-interactive > div {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .summary-provider-select {
+    width: 100%;
+  }
+}
+</style>

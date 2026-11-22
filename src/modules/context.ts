@@ -40,15 +40,24 @@ export interface ModuleActions {
   selectReport(date: string): Promise<void>
   loadRange(dates: string[]): Promise<void>
   requestSummary(dates: string[]): Promise<void>
-  generateSummary(prompt?: string): Promise<void>
+  generateSummary(prompt?: string, providerId?: string): Promise<void>
   cancelSummary(): void
   directSummary(): void
   closeSummary(): void
   exportSummary(format: FileFormat): void
   /** 第一步：按所选日报生成可供用户确认和修改的报告正文。 */
-  generateExcelContent(dates: string[], prompt?: string): Promise<void>
+  generateExcelContent(
+    dates: string[],
+    prompt?: string,
+    options?: { providerId?: string; templatePath?: string },
+  ): Promise<void>
   /** 第二步：把用户确认的正文按填充提示词写入模板预览。 */
-  prepareExcel(dates: string[], prompt?: string, content?: string): Promise<void>
+  prepareExcel(
+    dates: string[],
+    prompt?: string,
+    content?: string,
+    options?: { providerId?: string; templatePath?: string },
+  ): Promise<void>
   confirmExcel(): Promise<void>
   discardExcelPreview(): void
   openExcelOutputDirectory(): Promise<void>

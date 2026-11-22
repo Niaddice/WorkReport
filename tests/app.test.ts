@@ -428,13 +428,13 @@ describe('function rail', () => {
       '历史记录',
       'Excel报告',
       '总结',
-      '工作空间目录',
       'Git',
       '布局',
       '切换皮肤',
       '刷新',
       '设置',
     ])
+    expect(wrapper.find('[aria-label="工作空间目录"]').exists()).toBe(false)
 
     for (const label of ['日历', '数据概览', '布局', '切换皮肤', '刷新', '设置']) {
       await wrapper.get(`[aria-label="${label}"]`).trigger('click')

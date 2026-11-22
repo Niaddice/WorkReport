@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { SUMMARY_PRESETS, getSummaryPreset, matchSummaryPreset } from '../src/lib/summaryPresets'
 import SummaryGenerationDialog from '../src/components/SummaryGenerationDialog.vue'
 
@@ -80,6 +80,37 @@ describe('SummaryGenerationDialog presets integration', () => {
     const customPill = document.querySelector('.custom-pill')
     expect(customPill).not.toBeNull()
     expect(customPill!.textContent?.trim()).toBe('自定义')
+    wrapper.unmount()
+  })
+
+  it('supports quick AI provider selection and AI settings shortcut in step 1', async () => {
+    const wrapper = mount(SummaryGenerationDialog, {
+      props: {
+        ...defaultProps,
+        providerId: 'ai-1',
+        providers: [
+          { value: 'ai-1', label: 'DeepSeek', detail: 'deepseek-chat' },
+          { value: 'ai-2', label: 'Claude', detail: 'claude-sonnet' },
+        ],
+      },
+      attachTo: document.body,
+    })
+    await flushPromises()
+    const dialog = document.querySelector<HTMLDialogElement>('#summary-generation-dialog')!
+    const trigger = dialog.querySelector('#summary-session-provider') as HTMLElement | null
+    expect(trigger).not.toBeNull()
+    trigger!.click()
+    await flushPromises()
+    const options = Array.from(dialog.querySelectorAll('.app-select-option'))
+    expect(options).toHaveLength(2)
+    ;(options[1] as HTMLElement).click()
+    await flushPromises()
+    expect(wrapper.emitted('update:providerId')).toEqual([['ai-2']])
+
+    const configBtn = dialog.querySelector('.summary-configure-ai') as HTMLElement | null
+    expect(configBtn).not.toBeNull()
+    configBtn!.click()
+    expect(wrapper.emitted('configure')).toHaveLength(1)
     wrapper.unmount()
   })
 })

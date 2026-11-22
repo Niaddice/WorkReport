@@ -1,6 +1,43 @@
 .excel-preview-dialog .excel-workflow-steps:has(li:nth-child(2):last-child) {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
+.excel-preview-dialog .excel-session-overview-interactive {
+  grid-template-columns: minmax(110px, 0.85fr) minmax(195px, 1.15fr) minmax(215px, 1.25fr);
+  align-items: start;
+}
+.excel-overview-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.excel-overview-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.excel-overview-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: var(--text-small);
+  white-space: nowrap;
+}
+.excel-overview-select {
+  width: min(100%, 12rem);
+  min-width: 0;
+}
+.excel-overview-select .app-select-trigger,
+.excel-fill-select .app-select-trigger {
+  height: 30px;
+  min-height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  font-size: var(--text-body);
+  font-weight: 500;
+}
 .excel-content-review {
   flex: 1;
   min-width: 0;
@@ -34,7 +71,9 @@
 .excel-fill-template {
   display: flex;
   align-items: center;
-  gap: 8px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 14px;
   min-width: 0;
   padding: 10px 12px;
   border: 1px solid var(--skin-border);
@@ -42,6 +81,21 @@
   background: var(--skin-canvas);
   color: var(--skin-text-muted);
   font-size: var(--text-small);
+}
+.excel-fill-template-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 240px;
+}
+.excel-fill-template-item > span {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.excel-fill-select {
+  width: min(100%, 12rem);
+  min-width: 0;
 }
 .excel-fill-template strong {
   min-width: 0;
@@ -53,6 +107,18 @@
 }
 .excel-fill-template svg {
   flex-shrink: 0;
+}
+@media (max-width: 700px) {
+  .excel-preview-dialog .excel-session-overview-interactive {
+    grid-template-columns: 1fr;
+  }
+  .excel-preview-dialog .excel-session-overview-interactive > div {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .excel-overview-select {
+    width: 100%;
+  }
 }
 .excel-content-review .settings-error {
   margin: 0;

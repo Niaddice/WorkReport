@@ -455,14 +455,58 @@ async fn load_excel_settings(state: State<'_, AppState>) -> Result<excel::Settin
     }).await
 }
 
-fn validate_excel_settings(
+fn normalize_optional_arg(value: Option<String>) -> Option<String> {
+    value
+        .map(|item| item.trim().to_string())
+        .filter(|item| !item.is_empty())
+}
+
+fn resolve_ai_provider(
+    settings: &ai::Settings,
+    requested_provider_id: Option<&str>,
+) -> Result<ai::Provider, String> {
+    let requested = requested_provider_id
+        .map(str::trim)
+        .filter(|id| !id.is_empty());
+    let Some(target_id) = requested else {
+        return ai::default_provider(settings);
+    };
+    let provider = settings
+        .providers
+        .iter()
+        .find(|provider| provider.id == target_id)
+        .ok_or_else(|| "所选 AI 不存在或已被移除，请重新选择".to_string())?
+        .clone();
+    ai::validate(&ai::Settings {
+        providers: vec![provider.clone()],
+        default_provider_id: Some(provider.id.clone()),
+        ..ai::Settings::default()
+    })?;
+    Ok(provider)
+}
+
+fn validate_excel_settings_with_overrides(
     settings: &excel::Settings,
     ai_settings: &ai::Settings,
-) -> Result<(), String> {
-    if settings.enabled {
-        ai::default_provider(ai_settings)
-            .map_err(|error| format!("启用 Excel 输出需要先配置默认 AI：{error}"))?;
-    }
+    requested_provider_id: Option<&str>,
+) -> Result<Option<ai::Provider>, String> {
+    let provider = if settings.enabled {
+        Some(
+            resolve_ai_provider(ai_settings, requested_provider_id).map_err(|error| {
+                if requested_provider_id
+                    .map(str::trim)
+                    .filter(|id| !id.is_empty())
+                    .is_some()
+                {
+                    error
+                } else {
+                    format!("启用 Excel 输出需要先配置默认 AI：{error}")
+                }
+            })?,
+        )
+    } else {
+        None
+    };
     excel::validate_settings(settings)?;
     if settings.enabled {
         let template = std::path::Path::new(settings.template_path.trim());
@@ -470,7 +514,14 @@ fn validate_excel_settings(
             return Err("Excel 模板不存在，请重新选择模板文件".into());
         }
     }
-    Ok(())
+    Ok(provider)
+}
+
+fn validate_excel_settings(
+    settings: &excel::Settings,
+    ai_settings: &ai::Settings,
+) -> Result<(), String> {
+    validate_excel_settings_with_overrides(settings, ai_settings, None).map(|_| ())
 }
 
 #[tauri::command]
@@ -876,19 +927,34 @@ struct ExcelSnapshot {
 
 /// Read only the selected workspace reports for the Excel AI preview.
 /// Keep empty days in the selected range while reading only available reports.
+#[cfg(test)]
 fn excel_snapshot(
     workspace: &mut Workspace,
     stored: settings::StoredSettings,
     dates: &[String],
     workspace_path: &str,
 ) -> Result<ExcelSnapshot, String> {
+    excel_snapshot_with_overrides(workspace, stored, dates, workspace_path, None, None)
+}
+
+fn excel_snapshot_with_overrides(
+    workspace: &mut Workspace,
+    mut stored: settings::StoredSettings,
+    dates: &[String],
+    workspace_path: &str,
+    provider_id: Option<&str>,
+    template_path: Option<&str>,
+) -> Result<ExcelSnapshot, String> {
     summary::validate_workspace(workspace.root(), workspace_path)?;
     let (start, end) = excel::validate_dates(dates)?;
     if !stored.excel.enabled {
         return Err("请先在设置中启用 Excel 输出".into());
     }
-    validate_excel_settings(&stored.excel, &stored.ai)?;
-    let provider = ai::default_provider(&stored.ai)?;
+    if let Some(template_path) = template_path.map(str::trim).filter(|path| !path.is_empty()) {
+        stored.excel.template_path = template_path.to_string();
+    }
+    let provider = validate_excel_settings_with_overrides(&stored.excel, &stored.ai, provider_id)?
+        .ok_or_else(|| "请先在设置中启用 Excel 输出".to_string())?;
     let entries = workspace.list()?;
     let mut selected = dates.to_vec();
     selected.sort();
@@ -945,34 +1011,74 @@ fn excel_snapshot(
     })
 }
 
+#[cfg(test)]
 /// Apply one request's prompt to an in-memory snapshot, retaining the saved settings for confirmation checks.
 fn excel_request_snapshot(
+    workspace: &mut Workspace,
+    stored: settings::StoredSettings,
+    dates: &[String],
+    workspace_path: &str,
+    prompt: Option<String>,
+) -> Result<(ExcelSnapshot, excel::Settings), String> {
+    excel_request_snapshot_with_overrides(workspace, stored, dates, workspace_path, prompt, None, None)
+}
+
+fn excel_request_snapshot_with_overrides(
     workspace: &mut Workspace,
     mut stored: settings::StoredSettings,
     dates: &[String],
     workspace_path: &str,
     prompt: Option<String>,
+    provider_id: Option<&str>,
+    template_path: Option<&str>,
 ) -> Result<(ExcelSnapshot, excel::Settings), String> {
     let saved_settings = stored.excel.clone();
     if let Some(prompt) = prompt {
         stored.excel.prompt = prompt;
     }
-    let snapshot = excel_snapshot(workspace, stored, dates, workspace_path)?;
+    let snapshot = excel_snapshot_with_overrides(
+        workspace,
+        stored,
+        dates,
+        workspace_path,
+        provider_id,
+        template_path,
+    )?;
     Ok((snapshot, saved_settings))
 }
 
+#[cfg(test)]
 /// Content-generation overrides never alter either saved prompt.
 fn excel_content_snapshot(
+    workspace: &mut Workspace,
+    stored: settings::StoredSettings,
+    dates: &[String],
+    workspace_path: &str,
+    prompt: Option<String>,
+) -> Result<ExcelSnapshot, String> {
+    excel_content_snapshot_with_overrides(workspace, stored, dates, workspace_path, prompt, None, None)
+}
+
+fn excel_content_snapshot_with_overrides(
     workspace: &mut Workspace,
     mut stored: settings::StoredSettings,
     dates: &[String],
     workspace_path: &str,
     prompt: Option<String>,
+    provider_id: Option<&str>,
+    template_path: Option<&str>,
 ) -> Result<ExcelSnapshot, String> {
     if let Some(prompt) = prompt {
         stored.excel.content_prompt = prompt;
     }
-    excel_snapshot(workspace, stored, dates, workspace_path)
+    excel_snapshot_with_overrides(
+        workspace,
+        stored,
+        dates,
+        workspace_path,
+        provider_id,
+        template_path,
+    )
 }
 
 /// Only the reviewed text and date context are exposed to the workbook-filling pass.
@@ -1005,13 +1111,25 @@ async fn generate_excel_content(
     workspace_path: String,
     request_id: String,
     prompt: Option<String>,
+    provider_id: Option<String>,
+    template_path: Option<String>,
 ) -> Result<String, String> {
+    let override_provider_id = normalize_optional_arg(provider_id);
+    let override_template_path = normalize_optional_arg(template_path);
     let token = state.begin(request_id.clone())?;
     let result = async {
         let snapshot = run_workspace(workspace_state.0.clone(), move |workspace| {
             summary::validate_workspace(workspace.root(), &workspace_path)?;
             let stored = stored_settings_at(&app, workspace.root())?;
-            excel_content_snapshot(workspace, stored, &dates, &workspace_path, prompt)
+            excel_content_snapshot_with_overrides(
+                workspace,
+                stored,
+                &dates,
+                &workspace_path,
+                prompt,
+                override_provider_id.as_deref(),
+                override_template_path.as_deref(),
+            )
         }).await?;
         if token.is_cancelled() {
             return Err("已取消 Excel 内容生成".into());
@@ -1042,16 +1160,30 @@ async fn prepare_excel(
     request_id: String,
     prompt: Option<String>,
     content: String,
+    provider_id: Option<String>,
+    template_path: Option<String>,
 ) -> Result<excel::ExcelPreview, String> {
     let confirmed_content = excel_confirmed_content(&dates, &content)?;
+    let override_provider_id = normalize_optional_arg(provider_id);
+    let override_template_path = normalize_optional_arg(template_path);
     let token = state.begin(request_id.clone())?;
     let result = async {
         let snapshot_path = workspace_path.clone();
         let snapshot_dates = dates.clone();
+        let snapshot_provider = override_provider_id.clone();
+        let snapshot_template = override_template_path.clone();
         let (snapshot, saved_settings) = run_workspace(workspace_state.0.clone(), move |workspace| {
             summary::validate_workspace(workspace.root(), &snapshot_path)?;
             let stored = stored_settings_at(&app, workspace.root())?;
-            excel_request_snapshot(workspace, stored, &snapshot_dates, &snapshot_path, prompt)
+            excel_request_snapshot_with_overrides(
+                workspace,
+                stored,
+                &snapshot_dates,
+                &snapshot_path,
+                prompt,
+                snapshot_provider.as_deref(),
+                snapshot_template.as_deref(),
+            )
         }).await?;
         if token.is_cancelled() {
             return Err("已取消 Excel 预览".into());
@@ -1074,8 +1206,14 @@ async fn prepare_excel(
         }
         let provenance = excel::Provenance {
             file_rule: snapshot.file_rule,
-            workspace_path, dates, settings: saved_settings, prompt: Some(snapshot.settings.prompt),
-            source_revision: snapshot.source_revision, template_fingerprint,
+            workspace_path,
+            dates,
+            settings: saved_settings,
+            prompt: Some(snapshot.settings.prompt),
+            provider_id: override_provider_id,
+            template_path: override_template_path,
+            source_revision: snapshot.source_revision,
+            template_fingerprint,
         };
         let render_token = token.clone();
         let pending = tauri::async_runtime::spawn_blocking(move || {
@@ -1109,11 +1247,24 @@ fn validate_excel_confirmation(
     if let Some(prompt) = &provenance.prompt {
         stored.excel.prompt = prompt.clone();
     }
-    let current = excel_snapshot(workspace, stored, &provenance.dates, workspace_path).map_err(regenerate)?;
+    let current = excel_snapshot_with_overrides(
+        workspace,
+        stored,
+        &provenance.dates,
+        workspace_path,
+        provenance.provider_id.as_deref(),
+        provenance.template_path.as_deref(),
+    )
+    .map_err(regenerate)?;
     if current.source_revision != provenance.source_revision {
         return Err("所选日报内容已修改，请重新生成 Excel 预览".into());
     }
-    let fingerprint = excel::template_fingerprint(std::path::Path::new(provenance.settings.template_path.trim()))
+    let template_path = provenance
+        .template_path
+        .as_deref()
+        .unwrap_or(provenance.settings.template_path.as_str())
+        .trim();
+    let fingerprint = excel::template_fingerprint(std::path::Path::new(template_path))
         .map_err(regenerate)?;
     if fingerprint != provenance.template_fingerprint {
         return Err("Excel 模板已修改，请重新生成 Excel 预览".into());
@@ -1277,15 +1428,11 @@ async fn polish_entry(
     format: Format,
     request_id: String,
     prompt: Option<String>,
+    provider_id: Option<String>,
     on_chunk: tauri::ipc::Channel<String>,
 ) -> Result<String, String> {
     let settings = read_ai_settings(&app, &workspace_state)?;
-    let provider = settings
-        .providers
-        .iter()
-        .find(|provider| Some(&provider.id) == settings.default_provider_id.as_ref())
-        .ok_or("请先在设置中选择默认 AI")?
-        .clone();
+    let provider = resolve_ai_provider(&settings, provider_id.as_deref())?;
     let token = state.begin(request_id.clone())?;
     let preference = prompt
         .as_deref()
@@ -1315,16 +1462,12 @@ async fn summarize_entries(
     content: String,
     request_id: String,
     prompt: Option<String>,
+    provider_id: Option<String>,
     on_chunk: tauri::ipc::Channel<String>,
 ) -> Result<String, String> {
     let settings = read_ai_settings(&app, &workspace_state)?;
     let prompt = ai::summary_request_prompt(&settings.summary_prompt, prompt)?;
-    let provider = settings
-        .providers
-        .iter()
-        .find(|provider| Some(&provider.id) == settings.default_provider_id.as_ref())
-        .ok_or("请先在设置中选择默认 AI")?
-        .clone();
+    let provider = resolve_ai_provider(&settings, provider_id.as_deref())?;
     let token = state.begin(request_id.clone())?;
     let cb = move |chunk: &str| {
         let _ = on_chunk.send(chunk.to_string());
@@ -1972,6 +2115,8 @@ mod excel_integration_tests {
             file_rule: snapshot.file_rule,
             workspace_path, dates,
             prompt: None,
+            provider_id: None,
+            template_path: None,
             settings: stored.excel.clone(), source_revision: snapshot.source_revision,
             template_fingerprint: template.fingerprint().into(),
         };
@@ -1992,7 +2137,11 @@ mod excel_integration_tests {
         let saved_bytes = fs::read(&settings_path).unwrap();
         let dates = vec!["20261020".into()];
         let (snapshot, saved_settings) = excel_request_snapshot(
-            &mut workspace, stored.clone(), &dates, &workspace_path, Some("仅本次按项目分类提炼".into()),
+            &mut workspace,
+            stored.clone(),
+            &dates,
+            &workspace_path,
+            Some("仅本次按项目分类提炼".into()),
         ).unwrap();
         assert_eq!(snapshot.settings.prompt, "仅本次按项目分类提炼");
         assert_eq!(saved_settings, stored.excel);
@@ -2000,7 +2149,10 @@ mod excel_integration_tests {
         let provenance = excel::Provenance {
             file_rule: snapshot.file_rule,
             workspace_path: workspace_path.clone(), dates: dates.clone(), settings: saved_settings,
-            prompt: Some(snapshot.settings.prompt), source_revision: snapshot.source_revision,
+            prompt: Some(snapshot.settings.prompt),
+            provider_id: None,
+            template_path: None,
+            source_revision: snapshot.source_revision,
             template_fingerprint: template.fingerprint().into(),
         };
         assert!(validate_excel_confirmation(&mut workspace, stored.clone(), &workspace_path, &provenance).is_ok());
@@ -2019,6 +2171,70 @@ mod excel_integration_tests {
         assert_eq!(fs::read(&settings_path).unwrap(), saved_bytes);
         let (next, _) = excel_request_snapshot(&mut workspace, stored.clone(), &dates, &workspace_path, None).unwrap();
         assert_eq!(next.settings.prompt, stored.excel.prompt);
+    }
+
+    #[test]
+    fn request_scoped_ai_provider_and_template_overrides_do_not_mutate_saved_settings() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut workspace, mut stored) = preview_fixture(root.path());
+        stored.ai.providers.push(ai::Provider {
+            id: "alt".into(),
+            name: "备用 AI".into(),
+            kind: ai::ProviderKind::Http,
+            executable: String::new(),
+            api_key: "sk-alt".into(),
+            model: "gpt-4.1-mini".into(),
+            base_url: "https://api.openai.com/v1".into(),
+        });
+        let alt_template = root.path().join("alt-template.xlsx");
+        umya_spreadsheet::writer::xlsx::write(&umya_spreadsheet::new_file(), &alt_template).unwrap();
+        settings::save(&root.path().join(settings::FILE_NAME), &stored).unwrap();
+        let workspace_path = workspace.root().to_string_lossy().into_owned();
+        let dates = vec!["20261020".into()];
+        let alt_template_str = alt_template.to_string_lossy().into_owned();
+        let (snapshot, saved_settings) = excel_request_snapshot_with_overrides(
+            &mut workspace,
+            stored.clone(),
+            &dates,
+            &workspace_path,
+            None,
+            Some("alt"),
+            Some(&alt_template_str),
+        )
+        .unwrap();
+        assert_eq!(snapshot.provider.id, "alt");
+        assert_eq!(snapshot.settings.template_path, alt_template_str);
+        assert_eq!(saved_settings.template_path, stored.excel.template_path);
+        let template = excel::read_template(std::path::Path::new(&alt_template_str)).unwrap();
+        let provenance = excel::Provenance {
+            file_rule: snapshot.file_rule,
+            workspace_path: workspace_path.clone(),
+            dates: dates.clone(),
+            settings: saved_settings,
+            prompt: Some(snapshot.settings.prompt),
+            provider_id: Some("alt".into()),
+            template_path: Some(alt_template_str.clone()),
+            source_revision: snapshot.source_revision,
+            template_fingerprint: template.fingerprint().into(),
+        };
+        assert!(validate_excel_confirmation(&mut workspace, stored.clone(), &workspace_path, &provenance).is_ok());
+        let pending = excel::prepare(
+            template,
+            &serde_json::json!({"cells":[{"sheet":"Sheet1","cell":"B2","value":"覆盖模板确认内容"}]}).to_string(),
+            provenance,
+            snapshot.start,
+            snapshot.end,
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .unwrap();
+        let runtime = excel::Runtime::default();
+        let preview = runtime.insert(pending).unwrap();
+        let exported = runtime
+            .confirm(&preview.id, |provenance| {
+                validate_excel_confirmation(&mut workspace, stored.clone(), &workspace_path, provenance)
+            })
+            .unwrap();
+        assert!(std::path::Path::new(&exported.path).is_file());
     }
 
     #[test]

@@ -304,8 +304,7 @@ describe('module settings entry in module title bars', () => {
 
       await addModule(wrapper, '数据概览')
       expect(panel(wrapper, 'overview').find('.module-settings-button').exists()).toBe(false)
-      await addModule(wrapper, '工作空间目录')
-      expect(panel(wrapper, 'directory').find('.module-settings-button').exists()).toBe(false)
+      expect(wrapper.find('.app-rail [aria-label="工作空间目录"]').exists()).toBe(false)
     } finally {
       wrapper.unmount()
     }

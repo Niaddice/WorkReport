@@ -70,7 +70,7 @@ export const MODULE_REGISTRY: readonly ModuleDefinition[] = [
       '点击正文右上角的分栏图标，在当前模块内展开左侧编辑、右侧实时预览；两栏双向同步滚动，再次点击可收起预览。',
       'Markdown 工具栏宽度充足时完整显示，宽度不足时从右侧依次收起到「⋯」中，变宽后自动恢复。',
       '按 ⌘S / Ctrl+S 可立即保存。',
-      '目录中的文本文件会在此模块查看和编辑，Excel / CSV 以只读表格预览；通过「返回日报」回到当前日期。',
+      '工作空间中的文本文件会在此模块查看和编辑，Excel / CSV 以只读表格预览；通过「返回日报」回到当前日期。',
       '标题栏的齿轮按钮可调整新日报默认格式、日报保存目录与文件名、AI 润色提示词。',
     ],
     defaultEnabled: true,
@@ -167,6 +167,7 @@ export const MODULE_REGISTRY: readonly ModuleDefinition[] = [
       '重命名保留日报日期关联；调整功能保存目录的名称时同步更新设置。目录在操作后自动刷新。',
     ],
     defaultEnabled: false,
+    hidden: true,
   },
   {
     id: 'git',

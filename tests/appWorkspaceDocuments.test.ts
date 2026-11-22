@@ -3,6 +3,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import dayjs from 'dayjs'
 import App from '../src/App.vue'
+import GlobalSearchDialog from '../src/components/GlobalSearchDialog.vue'
 import JournalEditor from '../src/components/JournalEditor.vue'
 import type { WorkspaceDocument } from '../src/lib/useWorkspaceDocument'
 import { DEFAULT_DATABASE_SETTINGS } from '../src/lib/database'
@@ -100,13 +101,7 @@ async function setup(documents: WorkspaceDocument[]) {
       case 'load_ui_preferences':
         return {
           skin: 'default',
-          layout: {
-            type: 'split',
-            direction: 'row',
-            ratio: 0.3,
-            first: { type: 'leaf', id: 'directory' },
-            second: { type: 'leaf', id: 'editor' },
-          },
+          layout: { type: 'leaf', id: 'editor' },
         }
       default:
         return null
@@ -117,18 +112,18 @@ async function setup(documents: WorkspaceDocument[]) {
   return wrapper
 }
 
-describe('directory files inside the journal module', () => {
+describe('workspace files opened via global search inside the journal module', () => {
   it('edits source files, saves before switching, and returns to the same daily entry', async () => {
     const wrapper = await setup([file('main.py'), file('app.yml')])
     try {
-      await wrapper.get('[data-file-path="main.py"]').trigger('click')
+      wrapper.getComponent(GlobalSearchDialog).vm.$emit('selectFile', 'main.py')
       await flushPromises()
       const editor = wrapper.getComponent(JournalEditor)
       expect(editor.props('filePath')).toBe('main.py')
       expect(wrapper.find('.format-toggle').exists()).toBe(false)
       expect(wrapper.find('[aria-label="复制文件内容"]').exists()).toBe(true)
       await wrapper.get('textarea[aria-label="文件文本内容"]').setValue('print("编辑后")\n')
-      await wrapper.get('[data-file-path="app.yml"]').trigger('click')
+      wrapper.getComponent(GlobalSearchDialog).vm.$emit('selectFile', 'app.yml')
       await flushPromises()
       expect(invoke).toHaveBeenCalledWith('save_workspace_document', {
         workspacePath: '/workspace',
@@ -137,7 +132,7 @@ describe('directory files inside the journal module', () => {
         expectedRevision: 'original',
       })
       expect(wrapper.getComponent(JournalEditor).props('filePath')).toBe('app.yml')
-      await wrapper.get(`[data-file-path="${dailyPath}"]`).trigger('click')
+      wrapper.getComponent(GlobalSearchDialog).vm.$emit('selectJournal', today)
       await flushPromises()
       expect(wrapper.find('.workspace-document-view').exists()).toBe(false)
       expect(wrapper.get('textarea[aria-label="日报文本内容"]').element).toHaveProperty('value', '原有日报')
@@ -149,7 +144,7 @@ describe('directory files inside the journal module', () => {
   it('uses the markdown editor for ordinary md files and flushes before returning to the journal', async () => {
     const wrapper = await setup([file('notes.md', { markdown: true, content: '## 标题\n\n内容' })])
     try {
-      await wrapper.get('[data-file-path="notes.md"]').trigger('click')
+      wrapper.getComponent(GlobalSearchDialog).vm.$emit('selectFile', 'notes.md')
       await flushPromises()
       expect(wrapper.get('.workspace-document-view .markdown-editor h2').text()).toBe('标题')
       expect(wrapper.find('.format-toggle').exists()).toBe(false)
@@ -184,7 +179,7 @@ describe('directory files inside the journal module', () => {
       file('slides.pptx', { kind: 'unsupported', message: '暂不支持此文件格式' }),
     ])
     try {
-      await wrapper.get('[data-file-path="report.csv"]').trigger('click')
+      wrapper.getComponent(GlobalSearchDialog).vm.$emit('selectFile', 'report.csv')
       await flushPromises()
       expect(wrapper.get('.workspace-document-mode').text()).toBe('只读预览')
       expect(wrapper.get('.workspace-document-view table').attributes('aria-readonly')).toBe('true')
@@ -192,7 +187,7 @@ describe('directory files inside the journal module', () => {
       expect(wrapper.find('.workspace-document-view textarea').exists()).toBe(false)
       expect(wrapper.find('.workspace-document-view [contenteditable="true"]').exists()).toBe(false)
       for (const path of ['report.docx', 'slides.pptx']) {
-        await wrapper.get(`[data-file-path="${path}"]`).trigger('click')
+        wrapper.getComponent(GlobalSearchDialog).vm.$emit('selectFile', path)
         await flushPromises()
         expect(wrapper.get('.workspace-document-state').text()).toContain('暂不支持此文件格式')
         expect(wrapper.find('.workspace-document-view textarea').exists()).toBe(false)

@@ -712,7 +712,7 @@ describe('journal Markdown tools', () => {
     expect(menu()).toBeNull()
   })
 
-  it('opens AI polish menu, displays polish options, opens diff dialog, and applies polished content on accept', async () => {
+  it('opens 3-step AI polish dialog on click, generates result, and backfills into the journal', async () => {
     const { aiApi } = await import('../src/lib/ai')
     const polishSpy = vi.spyOn(aiApi, 'polish').mockResolvedValue('润色后的优化文本')
     const wrapper = await mountEditor('今天完成接口联调', 'txt')
@@ -721,81 +721,128 @@ describe('journal Markdown tools', () => {
     await polishBtn.trigger('click')
     await flushPromises()
 
-    const polishMenu = document.querySelector('.editor-polish-menu')
-    expect(polishMenu).not.toBeNull()
-    const options = Array.from(polishMenu?.querySelectorAll('.polish-menu-item') ?? [])
-    expect(options.length).toBe(4)
-    expect(options[0]?.textContent).toContain('智能润色')
-    expect(options[1]?.textContent).toContain('精炼简短')
+    const dialog = document.querySelector<HTMLDialogElement>('#polish-generation-dialog')
+    expect(dialog).not.toBeNull()
+    expect(document.querySelector('#polish-generation-title')?.textContent).toContain('AI 润色')
+    const steps = Array.from(dialog?.querySelectorAll('.summary-workflow-steps li') ?? [])
+    expect(steps.map((el) => el.textContent?.trim())).toEqual(['1确认润色', '2AI 处理', '3结果回填'])
+    expect(steps[0]?.classList.contains('is-current')).toBe(true)
 
-    // Click "智能润色"
-    ;(options[0] as HTMLButtonElement).click()
+    const startBtn = dialog?.querySelector<HTMLButtonElement>('.polish-start-generation')
+    expect(startBtn).not.toBeNull()
+    startBtn?.click()
     await flushPromises()
 
-    expect(polishSpy).toHaveBeenCalledWith('今天完成接口联调', expect.any(String), 'txt', '')
-
-    // Polish diff dialog should be open, edit not yet applied
-    const dialog = document.querySelector<HTMLDialogElement>('#polish-diff-dialog')
-    expect(dialog).not.toBeNull()
-    expect(document.querySelector('.polish-diff-title')?.textContent).toContain('AI 润色效果对比')
-    expect(document.querySelector('.polish-badge.scope')?.textContent).toBe('全文润色')
-    expect(document.querySelector('.polish-badge.option')?.textContent).toBe('智能润色')
+    expect(polishSpy).toHaveBeenCalledWith('今天完成接口联调', expect.any(String), 'txt', expect.any(String))
     expect(wrapper.emitted('edit')).toBeUndefined()
+    expect(steps[2]?.classList.contains('is-current')).toBe(true)
+    expect(dialog?.querySelector('.polish-result-plain')?.textContent).toContain('润色后的优化文本')
 
-    // Accept polish
-    const acceptBtn = document.querySelector<HTMLButtonElement>('.polish-diff-accept')
-    expect(acceptBtn).not.toBeNull()
-    acceptBtn?.click()
+    const applyBtn = dialog?.querySelector<HTMLButtonElement>('.polish-apply-button')
+    expect(applyBtn?.textContent).toContain('回填到当日日报')
+    applyBtn?.click()
     await flushPromises()
 
     expect(wrapper.emitted('edit')).toEqual([['润色后的优化文本', true]])
   })
 
-  it('allows discarding AI polish changes without applying them', async () => {
+  it('allows cancelling AI polish dialog without applying changes', async () => {
     const { aiApi } = await import('../src/lib/ai')
     vi.spyOn(aiApi, 'polish').mockResolvedValue('被放弃的润色文本')
     const wrapper = await mountEditor('今天完成接口联调', 'txt')
-    const polishBtn = wrapper.find('.ai-polish-button')
-    await polishBtn.trigger('click')
+    await wrapper.find('.ai-polish-button').trigger('click')
     await flushPromises()
 
-    const polishMenu = document.querySelector('.editor-polish-menu')
-    const options = Array.from(polishMenu?.querySelectorAll('.polish-menu-item') ?? [])
-    ;(options[1] as HTMLButtonElement).click() // '精炼简短'
+    const dialog = document.querySelector<HTMLDialogElement>('#polish-generation-dialog')!
+    const presetPills = Array.from(dialog.querySelectorAll<HTMLButtonElement>('.summary-preset-pill'))
+    presetPills.find((btn) => btn.textContent?.includes('精炼简短'))?.click()
     await flushPromises()
 
-    const discardBtn = document.querySelector<HTMLButtonElement>('.polish-diff-discard')
-    expect(discardBtn).not.toBeNull()
-    discardBtn?.click()
+    dialog.querySelector<HTMLButtonElement>('.polish-start-generation')?.click()
+    await flushPromises()
+
+    const backBtn = dialog.querySelector<HTMLButtonElement>('.dialog-button-secondary')
+    expect(backBtn).not.toBeNull()
+    backBtn?.click()
     await flushPromises()
 
     expect(wrapper.emitted('edit')).toBeUndefined()
   })
 
-  it('switches between split and unified diff view modes in polish diff dialog', async () => {
+  it('switches between preview and diff view in step 3 of polish generation dialog', async () => {
     const { aiApi } = await import('../src/lib/ai')
     vi.spyOn(aiApi, 'polish').mockResolvedValue('新内容 第一行\n新内容 第二行')
     const wrapper = await mountEditor('原内容 第一行\n原内容 第二行', 'txt')
-    const polishBtn = wrapper.find('.ai-polish-button')
-    await polishBtn.trigger('click')
+    await wrapper.find('.ai-polish-button').trigger('click')
     await flushPromises()
 
-    const polishMenu = document.querySelector('.editor-polish-menu')
-    const options = Array.from(polishMenu?.querySelectorAll('.polish-menu-item') ?? [])
-    ;(options[0] as HTMLButtonElement).click()
+    const dialog = document.querySelector<HTMLDialogElement>('#polish-generation-dialog')!
+    dialog.querySelector<HTMLButtonElement>('.polish-start-generation')?.click()
     await flushPromises()
 
-    expect(document.querySelector('.polish-diff-split-view')).not.toBeNull()
-    expect(document.querySelector('.polish-diff-unified-view')).toBeNull()
+    expect(dialog.querySelector('.polish-result-plain')).not.toBeNull()
+    expect(dialog.querySelector('.polish-diff-view')).toBeNull()
 
-    const modeBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('.mode-btn'))
-    const unifiedBtn = modeBtns.find((b) => b.textContent?.includes('逐行'))
-    expect(unifiedBtn).not.toBeUndefined()
-    unifiedBtn?.click()
+    const diffTab = Array.from(dialog.querySelectorAll<HTMLButtonElement>('.polish-result-tabs button')).find((btn) =>
+      btn.textContent?.includes('对比原文'),
+    )
+    expect(diffTab).not.toBeUndefined()
+    diffTab?.click()
     await flushPromises()
 
-    expect(document.querySelector('.polish-diff-unified-view')).not.toBeNull()
-    expect(document.querySelector('.polish-diff-split-view')).toBeNull()
+    expect(dialog.querySelector('.polish-diff-view')).not.toBeNull()
+    expect(dialog.querySelector('.polish-result-plain')).toBeNull()
+  })
+
+  it('preserves polish dialog step, edited prompt, and generated result after close and reopen', async () => {
+    const { aiApi } = await import('../src/lib/ai')
+    vi.spyOn(aiApi, 'polish').mockResolvedValue('保留后的润色文本')
+    const wrapper = await mountEditor('今天完成接口联调', 'txt')
+
+    // 1. Open dialog, edit prompt in Step 1, close, and reopen -> prompt & Step 1 preserved
+    await wrapper.find('.ai-polish-button').trigger('click')
+    await flushPromises()
+    const dialog = document.querySelector<HTMLDialogElement>('#polish-generation-dialog')!
+    const textarea = dialog.querySelector<HTMLTextAreaElement>('#polish-session-prompt')!
+    textarea.value = '自定义本次润色要求'
+    textarea.dispatchEvent(new Event('input'))
+    await flushPromises()
+
+    dialog.querySelector<HTMLButtonElement>('[aria-label="关闭 AI 润色"]')?.click()
+    await flushPromises()
+    expect(dialog.open).toBe(false)
+
+    await wrapper.find('.ai-polish-button').trigger('click')
+    await flushPromises()
+    expect(dialog.open).toBe(true)
+    expect(dialog.querySelector<HTMLTextAreaElement>('#polish-session-prompt')?.value).toBe('自定义本次润色要求')
+
+    // Reset button restores default prompt
+    dialog.querySelector<HTMLButtonElement>('.polish-prompt-reset')?.click()
+    await flushPromises()
+    expect(dialog.querySelector<HTMLTextAreaElement>('#polish-session-prompt')?.value).not.toBe('自定义本次润色要求')
+
+    // 2. Generate Step 3 result, switch to diff view, close, and reopen -> Step 3, result & diff view preserved
+    dialog.querySelector<HTMLButtonElement>('.polish-start-generation')?.click()
+    await flushPromises()
+    expect(dialog.querySelector('.polish-result-plain')?.textContent).toContain('保留后的润色文本')
+
+    const diffTab = Array.from(dialog.querySelectorAll<HTMLButtonElement>('.polish-result-tabs button')).find((btn) =>
+      btn.textContent?.includes('对比原文'),
+    )!
+    diffTab.click()
+    await flushPromises()
+    expect(dialog.querySelector('.polish-diff-view')).not.toBeNull()
+
+    dialog.querySelector<HTMLButtonElement>('.dialog-button-secondary')?.click()
+    await flushPromises()
+    expect(dialog.open).toBe(false)
+
+    await wrapper.find('.ai-polish-button').trigger('click')
+    await flushPromises()
+    expect(dialog.open).toBe(true)
+    expect(dialog.querySelector('.polish-diff-view')).not.toBeNull()
+    expect(dialog.querySelector('.polish-apply-button')).not.toBeNull()
   })
 
   it('renders auto-save indicator, pulse animation on save completion, and character/line statistics', async () => {

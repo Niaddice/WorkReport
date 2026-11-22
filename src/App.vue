@@ -28,11 +28,11 @@ import TextContextMenu from './components/TextContextMenu.vue'
 import { useJournal } from './lib/useJournal'
 import { useWorkspaceDocument } from './lib/useWorkspaceDocument'
 import { aiSummarySource, plainTextSummary } from './lib/summary'
-import { useAi } from './lib/ai'
+import { aiProviderReady, useAi } from './lib/ai'
 import ModuleBoard from './components/ModuleBoard.vue'
 import LayoutDialog from './components/LayoutDialog.vue'
 import type { DropSide, LayoutMetrics, ModuleId, ModuleType } from './modules/types'
-import { moduleType } from './modules/types'
+import { isModuleId, moduleType } from './modules/types'
 import { MODULE_CONTEXT, type CalendarHandle, type EditorHandle, type ModuleActions } from './modules/context'
 import { useModuleLayout } from './modules/useModuleLayout'
 import type { SkinId } from './lib/skins'
@@ -284,6 +284,7 @@ function moduleSettingsButtonRect() {
   return moduleSettingsSource.value ? (moduleBoard.value?.getSettingsRect(moduleSettingsSource.value) ?? null) : null
 }
 async function activateModule(id: ModuleId) {
+  if (!isModuleId(id)) return
   if (page.value !== 'home') {
     await navigate('home')
     if ((page.value as string) !== 'home') return
@@ -1128,7 +1129,22 @@ function exportSummary(format: FileFormat) {
     summaryMode.value,
   )
 }
-async function generateExcelContent(dates: string[], prompt?: string) {
+function excelActionBlockedReason(dates: string[], options?: { providerId?: string; templatePath?: string }): string {
+  if (!validExcelDates(dates)) return '请选择有效的日期或日期范围。'
+  const requestedProvider = options?.providerId?.trim()
+  const hasProvider = requestedProvider
+    ? aiSettings.value.providers.some((provider) => provider.id === requestedProvider && aiProviderReady(provider))
+    : Boolean(defaultProvider.value)
+  if (!hasProvider) return '请先在设置中配置并选择默认 AI。'
+  const templatePath = options?.templatePath?.trim() || excelSettings.value.templatePath.trim()
+  if (!templatePath) return '请先完成 Excel 输出设置。'
+  return ''
+}
+async function generateExcelContent(
+  dates: string[],
+  prompt?: string,
+  options?: { providerId?: string; templatePath?: string },
+) {
   if (busy.value || excelBusy.value || !workspace.value) return
   const revision = ++excelGenerationRevision
   const fileIntent = fileOpenRevision
@@ -1140,7 +1156,7 @@ async function generateExcelContent(dates: string[], prompt?: string) {
     excel.exportError.value = '请先在 Excel 设置中启用输出。'
     return
   }
-  const blockedReason = excelBlockedReason.value
+  const blockedReason = excelActionBlockedReason(dates, options)
   if (blockedReason) {
     excel.exportError.value = blockedReason
     return
@@ -1157,9 +1173,14 @@ async function generateExcelContent(dates: string[], prompt?: string) {
     excel.exportError.value = error.value || '请先保存当前日报，再生成报告内容。'
     return
   }
-  await excel.generateContent(workspacePath, [...dates], prompt)
+  await excel.generateContent(workspacePath, [...dates], prompt, options)
 }
-async function prepareExcel(dates: string[], prompt?: string, content?: string) {
+async function prepareExcel(
+  dates: string[],
+  prompt?: string,
+  content?: string,
+  options?: { providerId?: string; templatePath?: string },
+) {
   if (busy.value || excelBusy.value || !workspace.value) return
   const workspacePath = workspace.value.path
   summaryWorkspacePath.value = workspacePath
@@ -1169,12 +1190,12 @@ async function prepareExcel(dates: string[], prompt?: string, content?: string) 
     excel.exportError.value = '请先在 Excel 设置中启用输出。'
     return
   }
-  const blockedReason = excelBlockedReason.value
+  const blockedReason = excelActionBlockedReason(dates, options)
   if (blockedReason) {
     excel.exportError.value = blockedReason
     return
   }
-  await excel.prepareSelection(workspacePath, summarySelectionDates.value, prompt, content)
+  await excel.prepareSelection(workspacePath, summarySelectionDates.value, prompt, content, options)
 }
 async function confirmExcelPreview() {
   if (excelExporting.value || excelBusy.value || !excel.preview.value) return
@@ -1203,7 +1224,7 @@ function cancelAiSummary() {
   requestingAi.value = false
   ai.cancelSummary()
 }
-async function startAiSummary(prompt?: string) {
+async function startAiSummary(prompt?: string, providerId?: string) {
   if (requestingAi.value || ai.summaryGenerating.value || excelBusy.value || !summaryVisible.value) return
   const revision = ++summaryGenerationRevision
   const workspacePath = workspace.value?.path
@@ -1222,12 +1243,25 @@ async function startAiSummary(prompt?: string) {
       ai.summaryError.value = `无法读取 AI 设置：${aiSettingsError.value}`
       return
     }
-    if (!defaultProvider.value) {
+    const requestedProviderId = providerId?.trim() || ''
+    if (requestedProviderId) {
+      const valid = aiSettings.value.providers.some(
+        (provider) => provider.id === requestedProviderId && aiProviderReady(provider),
+      )
+      if (!valid) {
+        ai.summaryError.value = '所选 AI 不可用，请重新选择或前往设置检查配置。'
+        return
+      }
+    } else if (!defaultProvider.value) {
       ai.summaryError.value = '请先在设置中配置并选择默认 AI。'
       return
     }
     requestingAi.value = false
-    await ai.generateSummary(prompt)
+    if (requestedProviderId) {
+      await ai.generateSummary(prompt, requestedProviderId)
+    } else {
+      await ai.generateSummary(prompt)
+    }
   } finally {
     if (revision === summaryGenerationRevision) requestingAi.value = false
   }

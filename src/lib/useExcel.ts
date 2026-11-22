@@ -67,6 +67,54 @@ export const DEFAULT_EXCEL_SETTINGS: ExcelSettings = {
   prompt: '',
 }
 
+export interface ExcelGenerationOptions {
+  providerId?: string
+  templatePath?: string
+}
+
+const RECENT_EXCEL_TEMPLATES_KEY = 'work-report.excel-recent-templates'
+const MAX_RECENT_EXCEL_TEMPLATES = 6
+
+export function excelTemplateName(path: string): string {
+  const trimmed = path.trim()
+  return trimmed.split(/[\\/]/).pop() ?? trimmed
+}
+
+function normalizeRecentExcelTemplates(items: unknown[]): string[] {
+  const result: string[] = []
+  for (const item of items) {
+    if (typeof item !== 'string') continue
+    const trimmed = item.trim()
+    if (!trimmed || !/\.xlsx$/i.test(trimmed) || result.includes(trimmed)) continue
+    result.push(trimmed)
+    if (result.length >= MAX_RECENT_EXCEL_TEMPLATES) break
+  }
+  return result
+}
+
+export function loadRecentExcelTemplates(): string[] {
+  try {
+    const raw = globalThis.localStorage?.getItem(RECENT_EXCEL_TEMPLATES_KEY)
+    if (!raw) return []
+    const parsed: unknown = JSON.parse(raw)
+    return Array.isArray(parsed) ? normalizeRecentExcelTemplates(parsed) : []
+  } catch {
+    return []
+  }
+}
+
+export function rememberExcelTemplate(path: string, current: string[] = []): string[] {
+  const trimmed = path.trim()
+  if (!trimmed || !/\.xlsx$/i.test(trimmed)) return normalizeRecentExcelTemplates(current)
+  const next = normalizeRecentExcelTemplates([trimmed, ...current])
+  try {
+    globalThis.localStorage?.setItem(RECENT_EXCEL_TEMPLATES_KEY, JSON.stringify(next))
+  } catch {
+    /* Ignore storage quota or sandbox restrictions for recent template history. */
+  }
+  return next
+}
+
 export function cloneExcelSettings(value: ExcelSettings): ExcelSettings {
   return {
     enabled: value.enabled,
@@ -336,7 +384,12 @@ export function useExcel() {
   }
 
   /** 第一步只整理日报正文；用户确认前不请求填表，也不创建 Excel 文件。 */
-  async function generateContent(workspacePath: string, dates: string[], prompt?: string): Promise<boolean> {
+  async function generateContent(
+    workspacePath: string,
+    dates: string[],
+    prompt?: string,
+    options?: ExcelGenerationOptions,
+  ): Promise<boolean> {
     if (generatingContent.value || preparing.value || exporting.value) return false
     void discardWorkbookPreview()
     exportError.value = ''
@@ -357,6 +410,8 @@ export function useExcel() {
       exportError.value = '请在桌面应用中使用 Excel 输出。'
       return false
     }
+    const providerId = options?.providerId?.trim() || undefined
+    const templatePath = options?.templatePath?.trim() || undefined
     const selection = [...new Set(dates)].sort()
     const dateScope = selection.join(',')
     if (contentWorkspace !== workspacePath || contentDates !== dateScope) {
@@ -386,6 +441,8 @@ export function useExcel() {
         dates: selection,
         requestId: id,
         ...(prompt === undefined ? {} : { prompt }),
+        ...(providerId ? { providerId } : {}),
+        ...(templatePath ? { templatePath } : {}),
       })
       if (!current()) return false
       if (typeof value !== 'string' || !value.trim() || new TextEncoder().encode(value).length > 500_000) {
@@ -413,6 +470,7 @@ export function useExcel() {
     dates: string[],
     prompt?: string,
     content?: string,
+    options?: ExcelGenerationOptions,
   ): Promise<boolean> {
     if (generatingContent.value || preparing.value || exporting.value) return false
     exportError.value = ''
@@ -432,6 +490,8 @@ export function useExcel() {
       exportError.value = '请在桌面应用中使用 Excel 输出。'
       return false
     }
+    const providerId = options?.providerId?.trim() || undefined
+    const templatePath = options?.templatePath?.trim() || undefined
     const selection = [...new Set(dates)].sort()
     if (!contentDraft.value || contentWorkspace !== workspacePath || contentDates !== selection.join(',')) {
       exportError.value = '请先为当前工作空间和日期范围生成内容，再确认填充 Excel。'
@@ -466,6 +526,8 @@ export function useExcel() {
         requestId: id,
         content,
         ...(prompt === undefined ? {} : { prompt }),
+        ...(providerId ? { providerId } : {}),
+        ...(templatePath ? { templatePath } : {}),
       })
       if (!current()) {
         await discardToken(value.id)

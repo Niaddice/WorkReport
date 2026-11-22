@@ -14,7 +14,7 @@ import {
   splitLayout,
 } from './layout'
 import type { SkinId } from '../lib/skins'
-import type { DropSide, LayoutMetrics, ModuleId, UiPreferences } from './types'
+import { isModuleId, type DropSide, type LayoutMetrics, type ModuleId, type UiPreferences } from './types'
 import { LAYOUT_PRESETS } from './layoutPresets'
 
 export interface ModuleLayoutOptions {
@@ -108,8 +108,9 @@ export function useModuleLayout(options: ModuleLayoutOptions = {}) {
     persist()
   }
 
-  /** 追加到模块板最右侧；已有模块不重复添加。 */
+  /** 追加到模块板最右侧；已有模块或隐藏模块不添加。 */
   function add(id: ModuleId) {
+    if (!isModuleId(id)) return
     if (items.value.some((placement) => placement.id === id)) return
     update({ ...preferences.value, layout: appendLayoutModule(preferences.value.layout, id) })
   }

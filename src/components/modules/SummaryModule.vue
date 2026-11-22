@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import AiSummaryDialog from '../AiSummaryDialog.vue'
 import SummaryGenerationDialog from '../SummaryGenerationDialog.vue'
-import { DEFAULT_SUMMARY_PROMPT } from '../../lib/ai'
+import { DEFAULT_SUMMARY_PROMPT, aiProviderReady } from '../../lib/ai'
 import { useModuleContext } from '../../modules/context'
 
 const context = useModuleContext()
@@ -47,12 +47,44 @@ const sessionOpen = ref(false)
 const sessionEditing = ref(true)
 const sessionStarting = ref(false)
 const sessionPrompt = ref('')
+const readyProviders = computed(() => ai.settings.value.providers.filter(aiProviderReady))
+const providerOptions = computed(() =>
+  readyProviders.value.map((provider) => ({
+    value: provider.id,
+    label: provider.name,
+    detail: provider.model || undefined,
+  })),
+)
+const sessionProviderId = ref(defaultProvider.value?.id ?? readyProviders.value[0]?.id ?? '')
+watch(
+  [defaultProvider, readyProviders],
+  ([currentDefault, available]) => {
+    if (
+      sessionOpen.value &&
+      sessionProviderId.value &&
+      available.some((provider) => provider.id === sessionProviderId.value)
+    ) {
+      return
+    }
+    sessionProviderId.value = currentDefault?.id ?? available[0]?.id ?? ''
+  },
+  { immediate: true },
+)
+const selectedProvider = computed(
+  () =>
+    readyProviders.value.find((provider) => provider.id === sessionProviderId.value) ?? defaultProvider.value ?? null,
+)
+const sessionProviderOverride = computed(() => {
+  const id = sessionProviderId.value.trim()
+  if (!id || id === defaultProvider.value?.id) return undefined
+  return id
+})
 const sessionDates = ref<string[]>([])
 const sessionError = ref('')
 let sessionRevision = 0
 const sessionBusy = computed(() => sessionStarting.value || summaryGenerating.value)
 const sessionBlockedReason = computed(() =>
-  !aiConfigured.value
+  !selectedProvider.value
     ? '请先在「设置 → 模型配置」中配置并选择默认 AI。'
     : !prepared.value
       ? '所选日期没有可总结的日报。'
@@ -65,6 +97,7 @@ const outputDirectory = computed(
 
 function openGeneration() {
   if (!prepared.value || preparing.value || disabled.value || sessionBusy.value || outputExporting.value) return
+  sessionProviderId.value = defaultProvider.value?.id ?? readyProviders.value[0]?.id ?? ''
   sessionPrompt.value = ai.settings.value.summaryPrompt || DEFAULT_SUMMARY_PROMPT
   sessionDates.value = [...scopeDates.value]
   sessionEditing.value = true
@@ -87,7 +120,11 @@ async function generateSummary() {
   sessionError.value = ''
   summaryError.value = ''
   try {
-    await actions.generateSummary(sessionPrompt.value)
+    if (sessionProviderOverride.value) {
+      await actions.generateSummary(sessionPrompt.value, sessionProviderOverride.value)
+    } else {
+      await actions.generateSummary(sessionPrompt.value)
+    }
   } catch (cause) {
     if (revision === sessionRevision) sessionError.value = String(cause)
   } finally {
@@ -223,9 +260,11 @@ watch(
     </div>
     <SummaryGenerationDialog
       v-model:prompt="sessionPrompt"
+      v-model:provider-id="sessionProviderId"
       :visible="sessionOpen"
       :configuring="sessionEditing"
-      :provider="providerName"
+      :provider="selectedProvider?.name ?? providerName"
+      :providers="providerOptions"
       :dates="sessionDates"
       :report-count="summaryDates.length"
       :generating="sessionBusy"
