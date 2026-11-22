@@ -11,11 +11,17 @@ export const RAIL_SIDES = ['left', 'right'] as const
 export type RailSide = (typeof RAIL_SIDES)[number]
 export const DEFAULT_RAIL_SIDE: RailSide = 'right'
 
+/** 各模块悬浮功能按钮的显示方式。 */
+export const MODULE_TOOLS_MODES = ['floating', 'header'] as const
+export type ModuleToolsMode = (typeof MODULE_TOOLS_MODES)[number]
+export const DEFAULT_MODULE_TOOLS_MODE: ModuleToolsMode = 'floating'
+
 export interface AppearanceSettings {
   scale: number
   rail: RailSide
   railHoldDelayMs?: number
   railHoldDurationMs?: number
+  moduleToolsMode?: ModuleToolsMode
 }
 
 export function normalizeAppearanceSettings(value: unknown): Required<AppearanceSettings> {
@@ -25,6 +31,7 @@ export function normalizeAppearanceSettings(value: unknown): Required<Appearance
     rail: readRail(settings),
     railHoldDelayMs: normalizeRailHoldMs(settings.railHoldDelayMs),
     railHoldDurationMs: normalizeRailHoldMs(settings.railHoldDurationMs),
+    moduleToolsMode: readModuleToolsMode(settings),
   }
 }
 
@@ -34,6 +41,10 @@ function validScale(value: unknown): value is number {
 
 function validRail(value: unknown): value is RailSide {
   return typeof value === 'string' && RAIL_SIDES.some((side) => side === value)
+}
+
+function validModuleToolsMode(value: unknown): value is ModuleToolsMode {
+  return typeof value === 'string' && MODULE_TOOLS_MODES.some((mode) => mode === value)
 }
 
 function readScale(settings: unknown): number {
@@ -46,15 +57,22 @@ function readRail(settings: unknown): RailSide {
   return validRail(rail) ? rail : DEFAULT_RAIL_SIDE
 }
 
+function readModuleToolsMode(settings: unknown): ModuleToolsMode {
+  const mode =
+    settings && typeof settings === 'object' && 'moduleToolsMode' in settings ? settings.moduleToolsMode : undefined
+  return validModuleToolsMode(mode) ? mode : DEFAULT_MODULE_TOOLS_MODE
+}
+
 async function readSettings(): Promise<AppearanceSettings> {
   if (isTauri()) return invoke<AppearanceSettings>('load_appearance_settings')
   const saved = globalThis.localStorage.getItem(APPEARANCE_STORAGE_KEY)
-  if (!saved) return { scale: DEFAULT_APPEARANCE_SCALE, rail: DEFAULT_RAIL_SIDE }
+  if (!saved)
+    return { scale: DEFAULT_APPEARANCE_SCALE, rail: DEFAULT_RAIL_SIDE, moduleToolsMode: DEFAULT_MODULE_TOOLS_MODE }
   try {
     const parsed: unknown = JSON.parse(saved)
     return normalizeAppearanceSettings(parsed)
   } catch {
-    return { scale: DEFAULT_APPEARANCE_SCALE, rail: DEFAULT_RAIL_SIDE }
+    return { scale: DEFAULT_APPEARANCE_SCALE, rail: DEFAULT_RAIL_SIDE, moduleToolsMode: DEFAULT_MODULE_TOOLS_MODE }
   }
 }
 
@@ -63,6 +81,7 @@ export function useAppearance() {
   const rail = ref<RailSide>(DEFAULT_RAIL_SIDE)
   const railHoldDelayMs = ref(DEFAULT_RAIL_HOLD_MS)
   const railHoldDurationMs = ref(DEFAULT_RAIL_HOLD_MS)
+  const moduleToolsMode = ref<ModuleToolsMode>(DEFAULT_MODULE_TOOLS_MODE)
   const loading = ref(false)
   const error = ref('')
   let loadTask: Promise<boolean> | undefined
@@ -81,6 +100,7 @@ export function useAppearance() {
           rail.value = readRail(settings)
           railHoldDelayMs.value = settings.railHoldDelayMs
           railHoldDurationMs.value = settings.railHoldDurationMs
+          moduleToolsMode.value = settings.moduleToolsMode
         }
         return scope === currentScope
       } catch (cause) {
@@ -104,6 +124,7 @@ export function useAppearance() {
     rail.value = DEFAULT_RAIL_SIDE
     railHoldDelayMs.value = DEFAULT_RAIL_HOLD_MS
     railHoldDurationMs.value = DEFAULT_RAIL_HOLD_MS
+    moduleToolsMode.value = DEFAULT_MODULE_TOOLS_MODE
     error.value = ''
     return load()
   }
@@ -117,9 +138,21 @@ export function useAppearance() {
     rail.value = readRail(value)
     railHoldDelayMs.value = settings.railHoldDelayMs
     railHoldDurationMs.value = settings.railHoldDurationMs
+    moduleToolsMode.value = settings.moduleToolsMode
     loading.value = false
     error.value = ''
   }
 
-  return { scale, rail, railHoldDelayMs, railHoldDurationMs, loading, error, load, reload, acceptSaved }
+  return {
+    scale,
+    rail,
+    railHoldDelayMs,
+    railHoldDurationMs,
+    moduleToolsMode,
+    loading,
+    error,
+    load,
+    reload,
+    acceptSaved,
+  }
 }

@@ -626,18 +626,37 @@ async fn load_git_settings(state: State<'_, AppState>) -> Result<git::Settings, 
 }
 
 #[tauri::command]
-async fn read_git_daily_log(state: State<'_, AppState>, workspace_path: String, date: String, end_date: Option<String>) -> Result<git::DailyLog, String> {
+async fn read_git_daily_log(
+    state: State<'_, AppState>,
+    workspace_path: String,
+    date: String,
+    end_date: Option<String>,
+    repository_ids: Option<Vec<String>>,
+) -> Result<git::DailyLog, String> {
     let source_path = workspace_path.clone();
     let configuration = run_optional_workspace(state.0.clone(), move |workspace| {
         let workspace = workspace.ok_or("请先选择工作空间")?;
         summary::validate_workspace(workspace.root(), &source_path)?;
         Ok(settings::load(&workspace.root().join(settings::FILE_NAME))?.unwrap_or_default().git)
     }).await?;
+    let mut query_configuration = configuration.clone();
+    if let Some(ids) = repository_ids {
+        if ids.is_empty() {
+            return Err("请至少选择一个 Git 仓库".into());
+        }
+        let selected: std::collections::HashSet<&str> = ids.iter().map(|id| id.as_str()).collect();
+        query_configuration
+            .repositories
+            .retain(|repository| selected.contains(repository.id.as_str()));
+        if query_configuration.repositories.is_empty() {
+            return Err("所选 Git 仓库不存在或已被移除，请重新选择".into());
+        }
+    }
     // Release the workspace lock before spawning Git, so editing and switching stay responsive.
     let result = if let Some(end_date) = end_date {
-        git::range_log(configuration.clone(), date, end_date).await?
+        git::range_log(query_configuration, date, end_date).await?
     } else {
-        git::daily_log(configuration.clone(), date).await?
+        git::daily_log(query_configuration, date).await?
     };
     run_optional_workspace(state.0.clone(), move |workspace| {
         let workspace = workspace.ok_or("请先选择工作空间")?;
@@ -1224,6 +1243,10 @@ async fn detect_ai_clis() -> Vec<ai::DetectedCli> {
     ai::detect().await
 }
 #[tauri::command]
+async fn open_ai_client_app(target: String) -> Result<(), String> {
+    ai::open_desktop_client(&target).await
+}
+#[tauri::command]
 async fn list_ai_models(base_url: String, api_key: String, kind: ai::ProviderKind) -> Result<Vec<ai::ModelInfo>, String> {
     match kind {
         ai::ProviderKind::Anthropic => ai::list_anthropic_models(&base_url, &api_key).await,
@@ -1453,6 +1476,7 @@ pub fn run() {
             read_workspace_document,
             save_workspace_document,
             detect_ai_clis,
+            open_ai_client_app,
             list_ai_models,
             list_cli_models,
             test_ai_provider,

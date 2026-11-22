@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, vi } from 'vitest'
-import { markRaw } from 'vue'
+import { defineComponent, markRaw, ref } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import ModulePanel from '../src/components/ModulePanel.vue'
+import { useRegisterPanelTools } from '../src/modules/panelTools'
 
 const icon = markRaw({ template: '<span class="test-icon" />' })
 
@@ -246,5 +247,80 @@ describe('module panel', () => {
     await maximized.find('.module-maximize-button').trigger('click')
     expect(maximized.emitted('toggle-maximize')).toHaveLength(1)
     maximized.unmount()
+  })
+
+  it('places the collapsed tools dropdown left of settings gear in header mode and triggers tool callbacks', async () => {
+    const clicked = vi.fn()
+    const active = ref(false)
+    const ChildWithTools = defineComponent({
+      setup() {
+        useRegisterPanelTools(() => [
+          {
+            id: 'demo-action',
+            label: '示例操作',
+            icon,
+            active: active.value,
+            onClick: clicked,
+          },
+        ])
+        return {}
+      },
+      template: '<div class="child-body" />',
+    })
+
+    const wrapper = mount(ModulePanel, {
+      attachTo: document.body,
+      props: {
+        id: 'editor',
+        title: '编辑',
+        icon,
+        canRemove: true,
+        dragging: false,
+        hasSettings: true,
+        moduleToolsMode: 'floating',
+      },
+      slots: { default: ChildWithTools },
+    })
+
+    try {
+      expect(wrapper.find('.module-tools-button').exists()).toBe(false)
+
+      await wrapper.setProps({ moduleToolsMode: 'header' })
+      await flushPromises()
+
+      const actions = wrapper.findAll('.module-panel-actions > button')
+      const toolsIndex = actions.findIndex((btn) => btn.classes('module-tools-button'))
+      const gearIndex = actions.findIndex((btn) => btn.classes('module-settings-button'))
+      expect(toolsIndex).toBeGreaterThanOrEqual(0)
+      expect(gearIndex).toBe(toolsIndex + 1)
+
+      const trigger = wrapper.get<HTMLButtonElement>('.module-tools-button')
+      trigger.element.getBoundingClientRect = () => new DOMRect(500, 60, 24, 24)
+      await trigger.trigger('click')
+      await flushPromises()
+
+      const menu = document.body.querySelector<HTMLElement>('.module-tools-menu')!
+      expect(menu).not.toBeNull()
+      expect(trigger.attributes('aria-expanded')).toBe('true')
+      const option = menu.querySelector<HTMLButtonElement>('.module-tools-option')!
+      expect(option.textContent).toContain('示例操作')
+
+      option.click()
+      await flushPromises()
+      expect(clicked).toHaveBeenCalledWith(trigger.element)
+      expect(document.body.querySelector('.module-tools-menu')).toBeNull()
+
+      active.value = true
+      await trigger.trigger('click')
+      await flushPromises()
+      const reopened = document.body.querySelector<HTMLElement>('.module-tools-menu')!
+      expect(reopened.querySelector('.module-tools-option')!.classList.contains('is-active')).toBe(true)
+      reopened.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+      await flushPromises()
+      expect(document.body.querySelector('.module-tools-menu')).toBeNull()
+      expect(document.activeElement).toBe(trigger.element)
+    } finally {
+      wrapper.unmount()
+    }
   })
 })

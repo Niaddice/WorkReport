@@ -111,6 +111,7 @@ const {
   rail: appearanceRail,
   railHoldDelayMs,
   railHoldDurationMs,
+  moduleToolsMode,
   loading: appearanceLoading,
   error: appearanceError,
 } = appearance
@@ -190,6 +191,7 @@ const workspaceSettings = computed<WorkspaceSettings>(() => ({
     rail: appearanceRail.value,
     railHoldDelayMs: railHoldDelayMs.value,
     railHoldDurationMs: railHoldDurationMs.value,
+    moduleToolsMode: moduleToolsMode.value,
   },
   ai: aiSettings.value,
   excel: excelSettings.value,
@@ -1352,6 +1354,7 @@ provide(MODULE_CONTEXT, {
   summaryOutput,
   fileSettings,
   editorSettings,
+  moduleToolsMode,
   git,
   summarySelectionDates,
   excelBlockedReason,
@@ -1639,6 +1642,7 @@ onBeforeUnmount(() => {
               ref="moduleBoard"
               :layout="layoutTree"
               :workspace-path="workspace.path"
+              :module-tools-mode="moduleToolsMode"
               @split="splitModule"
               @insert="insertModuleAtGutter"
               @edge="moveModuleToEdge"

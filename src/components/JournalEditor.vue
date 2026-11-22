@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch, type CSSProperties } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, useId, watch, type CSSProperties } from 'vue'
 import DOMPurify from 'dompurify'
 import { isTauri } from '@tauri-apps/api/core'
 import {
@@ -24,6 +24,8 @@ import {
   PhColumns,
   PhArrowCounterClockwise,
   PhArrowClockwise,
+  PhArrowLineDown,
+  PhArticle,
   PhTextIndent,
   PhTextOutdent,
   PhEraser,
@@ -38,6 +40,8 @@ import { isMacPlatform } from '../lib/shortcuts'
 import { api, type Document, type FileFormat } from '../lib/workspace'
 import { pushMessage } from '../lib/messages'
 import { aiApi } from '../lib/ai'
+import { MODULE_CONTEXT } from '../modules/context'
+import { useRegisterPanelTools, type PanelToolItem } from '../modules/panelTools'
 import type {
   HeadingLevel,
   MarkdownTableAction,
@@ -54,28 +58,47 @@ import JournalTemplateButton from './JournalTemplateButton.vue'
 import GitDraftPopover from './GitDraftPopover.vue'
 import PolishDiffDialog from './PolishDiffDialog.vue'
 import { DEFAULT_EDITOR_SETTINGS, type EditorSettings } from '../lib/settingsDraft'
+import type { GitRepository } from '../lib/useGit'
 
-const props = defineProps<{
-  date: string
-  document: Document | null
-  isNew: boolean
-  content: string
-  dirty: boolean
-  saving: boolean
-  disabled: boolean
-  error: string
-  savedAt: Date | null
-  canRestore: boolean
-  canUndo: boolean
-  canRedo: boolean
-  preview: boolean
-  generatingGitDraft?: boolean
-  scrollSourceKey?: string
-  filePath?: string
-  storageMode?: 'files' | 'dual' | 'database'
-  editorSettings?: EditorSettings
-  loadPreviousReport?: () => Promise<Document | null>
-}>()
+const moduleContext = inject(MODULE_CONTEXT, null)
+const moduleToolsMode = computed(() => moduleContext?.moduleToolsMode?.value ?? 'floating')
+const previousJournalButton = ref<InstanceType<typeof PreviousJournalButton>>()
+const journalTemplateButton = ref<InstanceType<typeof JournalTemplateButton>>()
+const polishAnchor = ref<HTMLElement>()
+const gitDraftAnchor = ref<HTMLElement>()
+
+const props = withDefaults(
+  defineProps<{
+    date: string
+    document: Document | null
+    isNew: boolean
+    content: string
+    dirty: boolean
+    saving: boolean
+    disabled: boolean
+    error: string
+    savedAt: Date | null
+    canRestore: boolean
+    canUndo: boolean
+    canRedo: boolean
+    preview: boolean
+    generatingGitDraft?: boolean
+    scrollSourceKey?: string
+    filePath?: string
+    storageMode?: 'files' | 'dual' | 'database'
+    editorSettings?: EditorSettings
+    gitRepositories?: GitRepository[]
+    aiAvailable?: boolean | null
+    loadPreviousReport?: () => Promise<Document | null>
+  }>(),
+  {
+    aiAvailable: null,
+  },
+)
+const resolvedGitRepositories = computed(() => props.gitRepositories ?? moduleContext?.git?.settings.value.repositories)
+const resolvedAiAvailable = computed(
+  () => props.aiAvailable ?? (moduleContext?.ai ? Boolean(moduleContext.ai.defaultProvider.value) : true),
+)
 const emit = defineEmits<{
   edit: [content: string, forceHistory?: boolean]
   undo: []
@@ -86,7 +109,14 @@ const emit = defineEmits<{
   restore: []
   error: [value: string]
   'update:preview': [value: boolean]
-  'generate-git': [options?: { mode: 'replace' | 'append'; customPrompt?: string }]
+  'generate-git': [
+    options?: {
+      mode: 'replace' | 'append'
+      customPrompt?: string
+      repositoryIds?: string[]
+      generationMode?: 'ai' | 'direct'
+    },
+  ]
   'cancel-git': []
   'open-editor-settings': []
   shortcuts: []
@@ -443,8 +473,9 @@ watch(
 )
 watch(
   () => props.document?.format,
-  () => {
+  (format) => {
     closePopovers()
+    if (format === 'txt' && props.preview) emit('update:preview', false)
   },
 )
 watch(
@@ -814,15 +845,17 @@ function updateSelectedTextState() {
 function closePolishMenu() {
   polishOpened.value = false
 }
-async function openPolishMenu() {
-  if (props.disabled) return
+async function openPolishMenu(anchorElement?: HTMLElement) {
+  const triggerEl = anchorElement ?? polishTrigger.value
+  if (props.disabled || !triggerEl) return
+  polishAnchor.value = triggerEl
   closePopovers()
   updateSelectedTextState()
   polishMenuStyle.value = { position: 'fixed', visibility: 'hidden' }
   polishOpened.value = true
   await nextTick()
-  if (!polishOpened.value || !polishTrigger.value || !polishMenu.value) return
-  const anchor = polishTrigger.value.getBoundingClientRect()
+  if (!polishOpened.value || !polishMenu.value) return
+  const anchor = triggerEl.getBoundingClientRect()
   const viewport = { width: document.documentElement.clientWidth, height: window.innerHeight }
   const desiredAnchor = { ...anchor, top: anchor.top, bottom: anchor.bottom, left: anchor.left, width: 230 }
   const width = selectMenuPosition(desiredAnchor, viewport, 0).width
@@ -841,19 +874,20 @@ async function openPolishMenu() {
   const options = polishMenu.value.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')
   options[0]?.focus({ preventScroll: true })
 }
-function togglePolishMenu() {
+function togglePolishMenu(anchorElement?: HTMLElement) {
   if (polishOpened.value) closePolishMenu()
-  else void openPolishMenu()
+  else void openPolishMenu(anchorElement)
 }
-function onPolishButtonClick() {
+function onPolishButtonClick(anchorElement?: HTMLElement) {
   if (polishing.value) {
     void cancelPolishAction()
     return
   }
-  togglePolishMenu()
+  togglePolishMenu(anchorElement)
 }
-function onGitDraftButtonClick() {
+function onGitDraftButtonClick(anchorElement?: HTMLElement) {
   if (props.disabled) return
+  gitDraftAnchor.value = anchorElement ?? gitDraftTrigger.value
   if (props.generatingGitDraft) {
     const next = !gitDraftOpened.value
     closePopovers()
@@ -1006,15 +1040,31 @@ function discardPendingPolish() {
 }
 function onOutsidePointer(event: PointerEvent) {
   const target = event.target as Node | null
+  const polishAnchorIsHeaderMenu =
+    polishAnchor.value instanceof Element && polishAnchor.value.closest('.module-tools-button') !== null
   if (target && !moreTrigger.value?.contains(target) && !moreMenu.value?.contains(target)) closeMore()
   if (target && !actionAnchor.value?.contains(target) && !actionMenu.value?.contains(target)) closeActionPopover()
-  if (target && !polishTrigger.value?.contains(target) && !polishMenu.value?.contains(target)) closePolishMenu()
+  if (
+    target &&
+    !polishTrigger.value?.contains(target) &&
+    (polishAnchorIsHeaderMenu || !polishAnchor.value?.contains(target)) &&
+    !polishMenu.value?.contains(target)
+  )
+    closePolishMenu()
 }
 function onOutsideFocus(event: FocusEvent) {
   const target = event.target as Node | null
+  const polishAnchorIsHeaderMenu =
+    polishAnchor.value instanceof Element && polishAnchor.value.closest('.module-tools-button') !== null
   if (target && !moreTrigger.value?.contains(target) && !moreMenu.value?.contains(target)) closeMore()
   if (target && !actionAnchor.value?.contains(target) && !actionMenu.value?.contains(target)) closeActionPopover()
-  if (target && !polishTrigger.value?.contains(target) && !polishMenu.value?.contains(target)) closePolishMenu()
+  if (
+    target &&
+    !polishTrigger.value?.contains(target) &&
+    (polishAnchorIsHeaderMenu || !polishAnchor.value?.contains(target)) &&
+    !polishMenu.value?.contains(target)
+  )
+    closePolishMenu()
 }
 function onScroll(event: Event) {
   if (moreOpened.value && !(event.target instanceof Node && moreMenu.value?.contains(event.target))) closeMore()
@@ -1063,6 +1113,84 @@ function focus() {
   })
 }
 defineExpose({ focus })
+
+useRegisterPanelTools(() => {
+  const doc = props.document
+  if (!doc) return []
+  const items: PanelToolItem[] = []
+  if (!props.filePath && props.loadPreviousReport) {
+    items.push({
+      id: 'previous-journal',
+      label: '带入上次日报',
+      icon: PhArrowLineDown,
+      disabled: props.disabled,
+      hasPopup: 'dialog',
+      onClick: (anchor) => void previousJournalButton.value?.open(anchor),
+    })
+  }
+  if (!props.filePath) {
+    items.push({
+      id: 'journal-template',
+      label: '日报模板与预设骨架',
+      icon: PhArticle,
+      disabled: props.disabled,
+      hasPopup: 'dialog',
+      onClick: (anchor) => void journalTemplateButton.value?.open(anchor),
+    })
+  }
+  if (hasContent.value) {
+    items.push({
+      id: 'ai-polish',
+      label: polishing.value ? '取消 AI 润色' : hasSelectedText.value ? 'AI 润色选区' : 'AI 润色全文',
+      icon: PhMagicWand,
+      loading: polishing.value,
+      disabled: props.disabled,
+      hasPopup: polishing.value ? undefined : 'menu',
+      onClick: (anchor) => onPolishButtonClick(anchor),
+    })
+  }
+  if (!props.filePath) {
+    items.push({
+      id: 'git-draft',
+      label: props.generatingGitDraft ? '正在从 Git 生成…' : '从今日 Git 提交生成日报',
+      icon: PhSparkle,
+      loading: !!props.generatingGitDraft,
+      disabled: props.disabled,
+      hasPopup: 'dialog',
+      onClick: (anchor) => onGitDraftButtonClick(anchor),
+    })
+    items.push({
+      id: 'format-toggle',
+      label: `切换为 ${doc.format === 'md' ? 'TXT' : 'Markdown'}`,
+      icon: PhFileText,
+      badge: doc.format === 'md' ? 'MD' : 'TXT',
+      disabled: props.disabled,
+      onClick: () => emit('format', doc.format === 'md' ? 'txt' : 'md'),
+    })
+  }
+  if (doc.format !== 'txt') {
+    items.push({
+      id: 'split-preview',
+      label: preview.value ? '收起日报预览' : '左右分栏预览',
+      icon: PhColumns,
+      active: preview.value,
+      onClick: () => {
+        preview.value = !preview.value
+      },
+    })
+  }
+  if (hasContent.value) {
+    items.push({
+      id: 'copy-draft',
+      label: copied.value ? '已复制' : props.filePath ? '复制文件内容' : '复制日报',
+      icon: copied.value ? PhCheck : PhCopy,
+      active: copied.value,
+      disabled: props.disabled,
+      onClick: () => void copyDraft(),
+    })
+  }
+  return items
+})
 </script>
 <template>
   <!-- eslint-disable vue/no-v-html -- Markdown 预览先经 DOMPurify 清洗再渲染 -->
@@ -1124,17 +1252,21 @@ defineExpose({ focus })
             </div>
             <span v-else class="editor-context-label">纯文本编辑</span>
           </div>
-          <div ref="editorBody" class="editor-body" :class="{ 'is-split-preview': preview }">
+          <div
+            ref="editorBody"
+            class="editor-body"
+            :class="{ 'is-split-preview': preview && document.format !== 'txt' }"
+          >
             <Transition name="editor-mode"
               ><div
-                v-show="preview"
+                v-show="preview && document.format !== 'txt'"
                 :id="previewId"
                 ref="inlinePreview"
                 class="markdown-preview journal-prose"
                 role="region"
                 :aria-label="filePath ? '文件实时预览' : '日报实时预览'"
                 tabindex="0"
-                :inert="!preview"
+                :inert="!preview || document.format === 'txt'"
                 @scroll.passive="scrollSync.onScroll"
               >
                 <div v-if="document.format === 'md'" ref="previewDocument" v-html="previewMarkup"></div>
@@ -1176,9 +1308,10 @@ defineExpose({ focus })
             <span class="editor-watermark" aria-hidden="true"
               ><PhFileText :size="14" />{{ document?.filename ?? `${date}.md` }}</span
             >
-            <div class="editor-body-tools">
+            <div v-if="moduleToolsMode !== 'header'" class="editor-body-tools">
               <PreviousJournalButton
                 v-if="!filePath && loadPreviousReport"
+                ref="previousJournalButton"
                 :disabled="disabled"
                 :has-content="hasContent"
                 :source-key="`${scrollKey}\0${document.format}`"
@@ -1187,6 +1320,7 @@ defineExpose({ focus })
               />
               <JournalTemplateButton
                 v-if="!filePath && document"
+                ref="journalTemplateButton"
                 :disabled="disabled"
                 :has-content="hasContent"
                 :current-format="document.format"
@@ -1207,7 +1341,7 @@ defineExpose({ focus })
                 :aria-expanded="polishing ? undefined : polishOpened"
                 :aria-controls="polishOpened ? polishMenuId : undefined"
                 :disabled="disabled"
-                @click="onPolishButtonClick"
+                @click="onPolishButtonClick()"
               >
                 <PhCircleNotch v-if="polishing" class="spin" :size="15" aria-hidden="true" />
                 <PhMagicWand v-else :size="15" aria-hidden="true" />
@@ -1223,7 +1357,7 @@ defineExpose({ focus })
                 :aria-expanded="gitDraftOpened"
                 aria-haspopup="dialog"
                 :disabled="disabled"
-                @click="onGitDraftButtonClick"
+                @click="onGitDraftButtonClick()"
               >
                 <PhCircleNotch v-if="generatingGitDraft" class="spin" :size="15" aria-hidden="true" />
                 <PhSparkle v-else :size="15" aria-hidden="true" />
@@ -1240,6 +1374,7 @@ defineExpose({ focus })
                 {{ document.format === 'md' ? 'MD' : 'TXT' }}
               </button>
               <button
+                v-if="document.format !== 'txt'"
                 type="button"
                 class="editor-tool-button journal-split-toggle"
                 :aria-label="preview ? '收起日报预览' : '左右分栏预览'"
@@ -1265,6 +1400,30 @@ defineExpose({ focus })
                 /></Transition>
               </button>
             </div>
+            <template v-else>
+              <PreviousJournalButton
+                v-if="!filePath && loadPreviousReport"
+                ref="previousJournalButton"
+                hide-trigger
+                :disabled="disabled"
+                :has-content="hasContent"
+                :source-key="`${scrollKey}\0${document.format}`"
+                :load="loadPreviousReport"
+                @confirm="importPreviousReport"
+              />
+              <JournalTemplateButton
+                v-if="!filePath && document"
+                ref="journalTemplateButton"
+                hide-trigger
+                :disabled="disabled"
+                :has-content="hasContent"
+                :current-format="document.format"
+                :date="date"
+                :editor-settings="editorSettings ?? DEFAULT_EDITOR_SETTINGS"
+                @apply="onApplyTemplate"
+                @open-settings="emit('open-editor-settings')"
+              />
+            </template>
           </div>
           <Transition name="inline-feedback"
             ><div v-if="error && dirty" class="save-error-actions">
@@ -1508,11 +1667,13 @@ defineExpose({ focus })
       @discard="discardPendingPolish"
     />
     <GitDraftPopover
-      :anchor="gitDraftTrigger"
+      :anchor="gitDraftAnchor ?? gitDraftTrigger"
       :opened="gitDraftOpened"
       :date="date"
       :has-content="hasContent"
       :generating="generatingGitDraft"
+      :repositories="resolvedGitRepositories"
+      :ai-available="resolvedAiAvailable"
       @confirm="(opts) => emit('generate-git', opts)"
       @cancel-generation="emit('cancel-git')"
       @close="gitDraftOpened = false"

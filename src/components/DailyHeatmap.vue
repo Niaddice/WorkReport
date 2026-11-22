@@ -22,7 +22,8 @@ const end = computed(() => dayjs(props.today).startOf('day'))
 const start = computed(() => end.value.subtract(364, 'day'))
 const dates = computed(() => rangeDateKeys(dateKey(start.value), dateKey(end.value)))
 const recorded = computed(() => new Set(props.entries.map((entry) => dateKey(entry.date))))
-const layouts = computed(() => [365, 90, 30, 7, 1].map((days) => heatmapGrid(dateKey(end.value), days)))
+const layouts = computed(() => [365, 270, 180, 90, 30, 7, 1].map((days) => heatmapGrid(dateKey(end.value), days)))
+const MAX_COL_GAP = 20
 const cellGap = computed(() => {
   // Use the allocated box so appearing scrollbars cannot toggle density breakpoints.
   const { boxWidth: width, boxHeight: height } = viewport.value
@@ -43,6 +44,21 @@ function fittingCellSize(grid: HeatmapGrid) {
 }
 const grid = computed(() => layouts.value.find((layout) => fittingCellSize(layout) >= 10) ?? layouts.value.at(-1)!)
 const cellSize = computed(() => Math.max(8, Math.min(16, fittingCellSize(grid.value))))
+const colGap = computed(() => {
+  const { width } = viewport.value
+  const gap = cellGap.value
+  if (width <= 0) return gap
+  const current = grid.value
+  const columns = current.columns.length
+  const labels = current.rowLabels ? 18 : 0
+  const gapCount = columns + (current.rowLabels ? 2 : 1)
+  const avail = Math.max(0, width - 2)
+  const contentWidth = columns * cellSize.value + labels
+  const slack = avail - contentWidth
+  if (slack <= gap * gapCount) return gap
+  const expanded = Math.floor((slack / gapCount) * 10) / 10
+  return Math.max(gap, Math.min(MAX_COL_GAP, expanded))
+})
 const monthHeight = computed(() => (grid.value.days === 1 ? 0 : headingHeight.value))
 const visibleDates = computed(() => grid.value.rows.flatMap((row) => row.days.filter((date): date is string => !!date)))
 const recordedCount = computed(() => visibleDates.value.filter((date) => recorded.value.has(date)).length)
@@ -212,6 +228,7 @@ watch(
           '--heatmap-edge-gaps': grid.rowLabels ? 2 : 1,
           '--heatmap-cell-size': `${cellSize}px`,
           '--heatmap-gap': `${cellGap}px`,
+          '--heatmap-col-gap': `${colGap}px`,
           '--heatmap-month-height': `${monthHeight}px`,
         }"
       >

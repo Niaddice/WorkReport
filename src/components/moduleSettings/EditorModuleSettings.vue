@@ -340,7 +340,7 @@ defineExpose({ validate, focusInvalid })
                 :disabled="busy"
                 maxlength="10000"
                 rows="6"
-                placeholder="### 📌 {date} {weekday} 工作日报&#10;&#10;1. "
+                placeholder="一、{date} {weekday} 今日工作&#10;1、&#10;2、&#10;&#10;二、明日计划&#10;1、"
                 spellcheck="false"
               ></textarea>
 

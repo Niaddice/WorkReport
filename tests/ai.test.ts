@@ -211,4 +211,11 @@ describe('AI preview lifecycle', () => {
     expect(res.latencyMs).toBe(85)
     expect(invoke).toHaveBeenCalledWith('test_ai_provider', { provider })
   })
+
+  it('calls open_ai_client_app to open detected desktop client', async () => {
+    const { invoke } = await import('@tauri-apps/api/core')
+    vi.mocked(invoke).mockResolvedValueOnce(undefined)
+    await aiApi.openClientApp('/Applications/ChatGPT.app')
+    expect(invoke).toHaveBeenCalledWith('open_ai_client_app', { target: '/Applications/ChatGPT.app' })
+  })
 })

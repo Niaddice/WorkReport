@@ -29,7 +29,7 @@ import CliModelPicker from './CliModelPicker.vue'
 import BackupRestoreDialog from './BackupRestoreDialog.vue'
 import SettingHint from './SettingHint.vue'
 import type { RestoreResult } from '../lib/backupMigration'
-import { APPEARANCE_SCALES, DEFAULT_APPEARANCE_SCALE } from '../lib/useAppearance'
+import { APPEARANCE_SCALES, DEFAULT_APPEARANCE_SCALE, DEFAULT_MODULE_TOOLS_MODE } from '../lib/useAppearance'
 import {
   DEFAULT_RAIL_HOLD_MS,
   MIN_RAIL_HOLD_MS,
@@ -218,6 +218,7 @@ const presetOptions = [
   { value: 'anthropic', label: 'Anthropic' },
   { value: 'ollama', label: 'Ollama (本地)' },
   { value: 'lmstudio', label: 'LM Studio (本地)' },
+  { value: 'codex', label: 'Codex 客户端 / CLI' },
   { value: 'cursor', label: 'Cursor CLI' },
   { value: 'grok', label: 'Grok Build CLI' },
   { value: 'custom', label: '自定义 OpenAI 兼容' },
@@ -315,6 +316,12 @@ const RAIL_OPTIONS = [
   { id: 'right', label: '右侧' },
   { id: 'left', label: '左侧' },
 ] as const
+
+/** 各模块悬浮功能按钮的显示方式。 */
+const MODULE_TOOLS_OPTIONS = [
+  { id: 'floating', label: '悬浮显示' },
+  { id: 'header', label: '标题栏收起' },
+] as const
 function onScaleKeydown(event: KeyboardEvent) {
   if (busy.value) return
   if (event.key === 'ArrowDown' || event.key === 'ArrowLeft') {
@@ -362,7 +369,43 @@ function addCli(cli: DetectedCli) {
   draft.value.ai.providers.push(provider)
   editingId.value = provider.id
 }
-function addCustom() {
+function isDesktopClientProvider(provider: AiProvider): boolean {
+  if (provider.kind !== 'codex') return false
+  const exe = provider.executable.trim().toLowerCase()
+  return (
+    exe.includes('codex.app') ||
+    exe.includes('chatgpt.app') ||
+    exe.includes('/programs/codex/') ||
+    exe.includes('\\programs\\codex\\') ||
+    exe.includes('/programs/chatgpt/') ||
+    exe.includes('\\programs\\chatgpt\\')
+  )
+}
+async function openClientApp(target: string) {
+  try {
+    await aiApi.openClientApp(target)
+  } catch (cause) {
+    pushMessage({ tone: 'error', text: String(cause) })
+  }
+}
+async function addCustom() {
+  if (preset.value === 'codex') {
+    if (!detectedOnce.value) {
+      await detect()
+    }
+    const foundCodex = detected.value.find((item) => item.kind === 'codex' && item.cliAvailable !== false)
+    if (foundCodex) {
+      addCli(foundCodex)
+      return
+    }
+    addCli({
+      kind: 'codex',
+      name: 'Codex 客户端',
+      executable: '',
+      version: '',
+    })
+    return
+  }
   if (preset.value === 'cursor' || preset.value === 'grok') {
     addCli({
       kind: preset.value,
@@ -613,6 +656,32 @@ async function testConnection(provider: AiProvider) {
                   </button>
                 </div>
               </div>
+              <div class="appearance-setting-row">
+                <div class="appearance-setting-copy">
+                  <div class="setting-field-header">
+                    <h4 id="appearance-module-tools-label">模块功能按钮</h4>
+                    <SettingHint
+                      text="切换各个模块的悬浮功能按钮显示逻辑：悬浮显示在模块内部右上角，或收缩在各模块顶部标题栏齿轮左侧的下拉按钮中。"
+                    />
+                  </div>
+                </div>
+                <div class="appearance-rail-actions" role="group" aria-labelledby="appearance-module-tools-label">
+                  <button
+                    v-for="option in MODULE_TOOLS_OPTIONS"
+                    :key="option.id"
+                    type="button"
+                    class="appearance-rail-option"
+                    :class="{
+                      'is-active': (draft.appearance.moduleToolsMode ?? DEFAULT_MODULE_TOOLS_MODE) === option.id,
+                    }"
+                    :aria-pressed="(draft.appearance.moduleToolsMode ?? DEFAULT_MODULE_TOOLS_MODE) === option.id"
+                    :disabled="busy"
+                    @click="draft.appearance.moduleToolsMode = option.id"
+                  >
+                    {{ option.label }}
+                  </button>
+                </div>
+              </div>
               <div v-for="option in railHoldOptions" :key="option.key" class="appearance-setting-row">
                 <div class="appearance-setting-copy">
                   <div class="setting-field-header">
@@ -743,7 +812,9 @@ async function testConnection(provider: AiProvider) {
                 </div>
                 <button class="text-action" :disabled="detecting || busy" @click="detect">
                   <Transition name="button-label" mode="out-in"
-                    ><span :key="String(detecting)">{{ detecting ? '正在检测…' : '检测本机 CLI' }}</span></Transition
+                    ><span :key="String(detecting)">{{
+                      detecting ? '正在检测…' : '检测客户端 / CLI'
+                    }}</span></Transition
                   >
                 </button>
               </div>
@@ -752,7 +823,8 @@ async function testConnection(provider: AiProvider) {
                   <div class="settings-reveal-inner">
                     <div class="detected-clis">
                       <p v-if="!detected.length" class="settings-muted">
-                        未检测到 Codex、Claude Code、OpenCode、Cursor 或 Grok。可先安装并登录 CLI，或在下方手动添加。
+                        未检测到 Codex、Claude Code、OpenCode、Cursor 或 Grok 客户端或
+                        CLI。可先安装并登录对应客户端/CLI，或在下方手动添加。
                       </p>
                       <article
                         v-for="cli in detected"
@@ -761,26 +833,42 @@ async function testConnection(provider: AiProvider) {
                       >
                         <div>
                           <strong
-                            >{{ cli.name }}<small>{{ cli.version }}</small></strong
+                            >{{ cli.name }}<span v-if="cli.appPath" class="detected-badge">桌面客户端</span
+                            ><small>{{ cli.version }}</small></strong
                           ><span>{{ cli.executable || cli.appPath }}</span>
                           <p v-if="cli.message" class="field-hint">{{ cli.message }}</p>
                         </div>
-                        <button class="text-action" :disabled="busy || cli.cliAvailable === false" @click="addCli(cli)">
-                          <Transition name="button-label" mode="out-in"
-                            ><span
-                              :key="
-                                String(draft.ai.providers.some((provider) => provider.executable === cli.executable))
-                              "
-                              >{{
-                                cli.cliAvailable === false
-                                  ? '需安装 CLI'
-                                  : draft.ai.providers.some((provider) => provider.executable === cli.executable)
-                                    ? '已添加'
-                                    : '添加'
-                              }}</span
-                            ></Transition
+                        <div class="detected-actions">
+                          <button
+                            class="text-action"
+                            :disabled="busy || cli.cliAvailable === false"
+                            @click="addCli(cli)"
                           >
-                        </button>
+                            <Transition name="button-label" mode="out-in"
+                              ><span
+                                :key="
+                                  String(draft.ai.providers.some((provider) => provider.executable === cli.executable))
+                                "
+                                >{{
+                                  cli.cliAvailable === false
+                                    ? '需安装 CLI'
+                                    : draft.ai.providers.some((provider) => provider.executable === cli.executable)
+                                      ? '已添加'
+                                      : '添加'
+                                }}</span
+                              ></Transition
+                            >
+                          </button>
+                          <button
+                            v-if="cli.appPath"
+                            type="button"
+                            class="text-action muted-action"
+                            :disabled="busy"
+                            @click="openClientApp(cli.appPath)"
+                          >
+                            打开客户端
+                          </button>
+                        </div>
                       </article>
                     </div>
                   </div>
@@ -830,7 +918,9 @@ async function testConnection(provider: AiProvider) {
                             ? provider.model || 'OpenAI 兼容接口'
                             : provider.kind === 'anthropic'
                               ? provider.model || 'Anthropic 兼容接口'
-                              : '本机 CLI'
+                              : isDesktopClientProvider(provider)
+                                ? '桌面客户端内置'
+                                : '本机 CLI'
                         }}</small></span
                       ></label
                     >
@@ -943,7 +1033,8 @@ async function testConnection(provider: AiProvider) {
                           >
                           <template v-else
                             ><label
-                              >CLI 路径<input
+                              >{{ isDesktopClientProvider(provider) ? '客户端内置路径' : 'CLI 路径'
+                              }}<input
                                 v-model="provider.executable"
                                 :disabled="busy"
                                 type="text"
@@ -954,7 +1045,11 @@ async function testConnection(provider: AiProvider) {
                               :executable="provider.executable"
                               :disabled="busy"
                             />
-                            <p class="field-hint">
+                            <p v-if="isDesktopClientProvider(provider)" class="field-hint">
+                              直接复用 Codex / ChatGPT 桌面客户端内置引擎与登录状态，无需在终端安装
+                              CLI。如连接测试失败，请打开客户端确认已登录。
+                            </p>
+                            <p v-else class="field-hint">
                               使用 CLI 已有的登录状态。首次使用前请在终端完成登录。本机 CLI
                               每次调用都要启动子进程，通常比模型接口慢，请预留等待时间。
                             </p></template
@@ -973,6 +1068,15 @@ async function testConnection(provider: AiProvider) {
                                 aria-hidden="true"
                               />
                               <span>{{ testingProviderId === provider.id ? '正在测试…' : '测试连接' }}</span>
+                            </button>
+                            <button
+                              v-if="isDesktopClientProvider(provider)"
+                              type="button"
+                              class="text-action muted-action"
+                              :disabled="busy"
+                              @click="openClientApp(provider.executable)"
+                            >
+                              打开客户端
                             </button>
                             <span
                               v-if="testResults[provider.id]"

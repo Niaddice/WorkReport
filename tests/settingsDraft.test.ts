@@ -19,7 +19,13 @@ afterEach(() => {
 
 function initialSettings(): WorkspaceSettings {
   return {
-    appearance: { scale: 100, rail: 'right', railHoldDelayMs: 2000, railHoldDurationMs: 2000 },
+    appearance: {
+      scale: 100,
+      rail: 'right',
+      railHoldDelayMs: 2000,
+      railHoldDurationMs: 2000,
+      moduleToolsMode: 'floating',
+    },
     git: cloneGitSettings(),
     database: cloneDatabaseSettings(DEFAULT_DATABASE_SETTINGS),
     ai: {

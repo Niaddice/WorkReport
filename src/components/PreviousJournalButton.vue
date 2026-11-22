@@ -9,6 +9,7 @@ const props = defineProps<{
   hasContent: boolean
   sourceKey: string
   load: () => Promise<Document | null>
+  hideTrigger?: boolean
 }>()
 const emit = defineEmits<{ confirm: [content: string] }>()
 const opened = ref(false)
@@ -16,6 +17,7 @@ const loading = ref(false)
 const report = ref<Document | null>(null)
 const error = ref('')
 const trigger = ref<HTMLButtonElement>()
+const externalAnchor = ref<HTMLElement>()
 const popover = ref<HTMLElement>()
 const dismiss = ref<HTMLButtonElement>()
 const id = useId()
@@ -27,11 +29,12 @@ let request = 0
 function close(restoreFocus = false) {
   opened.value = false
   request++
-  if (restoreFocus) trigger.value?.focus({ preventScroll: true })
+  if (restoreFocus) (trigger.value ?? externalAnchor.value)?.focus({ preventScroll: true })
 }
 function position() {
-  if (!opened.value || !trigger.value || !popover.value) return
-  const rect = trigger.value.getBoundingClientRect()
+  const anchorEl = trigger.value ?? externalAnchor.value
+  if (!opened.value || !anchorEl || !popover.value) return
+  const rect = anchorEl.getBoundingClientRect()
   const viewport = { width: document.documentElement.clientWidth || window.innerWidth, height: window.innerHeight }
   const anchor = { top: rect.top, bottom: rect.bottom, left: rect.right - 300, width: 300 }
   popover.value.style.width = `${selectMenuPosition(anchor, viewport, 0).width}px`
@@ -46,9 +49,10 @@ function position() {
     maxHeight: `${result.maxHeight}px`,
   }
 }
-async function open() {
+async function open(anchorEl?: HTMLElement) {
   if (props.disabled) return
   if (opened.value) return close(true)
+  externalAnchor.value = anchorEl
   report.value = null
   error.value = ''
   loading.value = true
@@ -114,10 +118,12 @@ watch(opened, (value, _previous, onCleanup) => {
 })
 watch([() => props.disabled, () => props.sourceKey], () => close(), { flush: 'sync' })
 onBeforeUnmount(() => close())
+defineExpose({ open, opened })
 </script>
 
 <template>
   <button
+    v-if="!hideTrigger"
     ref="trigger"
     type="button"
     class="editor-tool-button previous-journal-trigger"
@@ -127,7 +133,7 @@ onBeforeUnmount(() => close())
     :aria-expanded="opened"
     :aria-controls="opened ? id : undefined"
     :disabled="disabled"
-    @click="open"
+    @click="open()"
   >
     <PhArrowLineDown :size="15" aria-hidden="true" />
   </button>

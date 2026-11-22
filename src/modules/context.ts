@@ -12,6 +12,7 @@ import type { FileSettings } from '../lib/fileSettings'
 import type { EditorSettings } from '../lib/settingsDraft'
 import type { useWorkspaceDocument } from '../lib/useWorkspaceDocument'
 import type { FileRequest, FileChangeResult } from '../lib/workspaceFiles'
+import type { ModuleToolsMode } from '../lib/useAppearance'
 
 export type JournalStore = ReturnType<typeof useJournal>
 export type AiStore = ReturnType<typeof useAi>
@@ -74,6 +75,7 @@ export interface ModuleContext {
   workspaceDocument?: ReturnType<typeof useWorkspaceDocument>
   fileSettings?: Ref<FileSettings>
   editorSettings?: Ref<EditorSettings>
+  moduleToolsMode?: Ref<ModuleToolsMode>
   journal: JournalStore
   ai: AiStore
   holidays: HolidayStore

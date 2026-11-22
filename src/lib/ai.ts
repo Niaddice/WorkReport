@@ -66,6 +66,7 @@ export const DEFAULT_SUMMARY_PROMPT =
 export const aiApi = {
   load: () => invoke<AiSettings>('load_ai_settings'),
   detect: () => invoke<DetectedCli[]>('detect_ai_clis'),
+  openClientApp: (target: string) => invoke<void>('open_ai_client_app', { target }),
   models: (baseUrl: string, apiKey: string, kind: ProviderKind) =>
     invoke<AiModel[]>('list_ai_models', { baseUrl, apiKey, kind }),
   cliModels: (kind: ProviderKind, executable: string) => invoke<AiModel[]>('list_cli_models', { kind, executable }),

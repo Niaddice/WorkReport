@@ -615,10 +615,10 @@ describe('journal editor actions', () => {
     wrapper.unmount()
   })
 
-  it('keeps plain-text editing available with a preview toggle', () => {
+  it('hides split preview toggle in plain-text mode while keeping format and copy buttons', () => {
     const wrapper = mountEditor('纯文本内容', 'txt')
 
-    expect(wrapper.find('.journal-split-toggle').exists()).toBe(true)
+    expect(wrapper.find('.journal-split-toggle').exists()).toBe(false)
     expect(wrapper.find('.format-toggle').text()).toBe('TXT')
     expect(wrapper.find('.copy-icon').exists()).toBe(true)
 

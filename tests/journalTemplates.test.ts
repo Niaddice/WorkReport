@@ -56,6 +56,11 @@ describe('journal templates logic', () => {
       expect(md.length).toBeGreaterThan(0)
       expect(txt.length).toBeGreaterThan(0)
       expect(md).not.toBe(txt)
+      expect(md).not.toMatch(/[【】]/)
+      expect(txt).not.toMatch(/[【】]/)
+      expect(txt).toContain('一、')
+      expect(txt).toContain('1、')
+      expect(txt).toContain('二、')
     }
   })
 

@@ -203,11 +203,11 @@
   box-shadow: none;
 }
 .app-shell .module-panel::after {
-  border-width: 1px;
-  border-color: var(--skin-accent-border);
+  border-width: 0.1rem;
+  border-color: var(--skin-accent);
 }
 .app-shell .module-panel.is-active:not(.is-dragging) {
-  border-color: var(--skin-accent-border);
+  border-color: var(--skin-accent);
 }
 :root .app-shell .module-panel > .module-panel-header {
   gap: 4px;
@@ -225,9 +225,6 @@
   padding: 3px 7px;
   border-radius: 6px;
 }
-.app-shell .module-panel.is-active .module-panel-tab {
-  background: var(--desktop-tab);
-}
 .app-shell .module-panel-title {
   font-size: var(--text-body);
   font-weight: 500;
@@ -239,9 +236,6 @@
 }
 .app-shell .module-panel-icon {
   color: var(--skin-text-secondary);
-}
-.app-shell .module-panel.is-active .module-panel-icon {
-  color: var(--skin-accent);
 }
 .app-shell .module-panel-action {
   border-radius: var(--desktop-control-radius);
@@ -701,7 +695,7 @@
 .app-shell .settings-page .app-select-trigger {
   border-radius: var(--desktop-control-radius);
 }
-:root :is(.app-select-menu, .app-context-menu, .module-help-popover, .markdown-tools-menu) {
+:root :is(.app-select-menu, .app-context-menu, .module-help-popover, .markdown-tools-menu, .module-tools-menu) {
   border-radius: 7px;
 }
 :root

@@ -29,6 +29,7 @@ const props = defineProps<{
   currentFormat: FileFormat
   date: string
   editorSettings: EditorSettings
+  hideTrigger?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -38,6 +39,7 @@ const emit = defineEmits<{
 
 const opened = ref(false)
 const trigger = ref<HTMLButtonElement>()
+const externalAnchor = ref<HTMLElement>()
 const popover = ref<HTMLElement>()
 const menuId = useId()
 const style = ref<CSSProperties>({ position: 'fixed', visibility: 'hidden' })
@@ -86,12 +88,13 @@ const displayTemplates = computed<DisplayTemplate[]>(() => {
 
 function close(restoreFocus = false) {
   opened.value = false
-  if (restoreFocus) trigger.value?.focus({ preventScroll: true })
+  if (restoreFocus) (trigger.value ?? externalAnchor.value)?.focus({ preventScroll: true })
 }
 
 function position() {
-  if (!opened.value || !trigger.value || !popover.value) return
-  const rect = trigger.value.getBoundingClientRect()
+  const anchorEl = trigger.value ?? externalAnchor.value
+  if (!opened.value || !anchorEl || !popover.value) return
+  const rect = anchorEl.getBoundingClientRect()
   const viewport = { width: document.documentElement.clientWidth || window.innerWidth, height: window.innerHeight }
   const anchor = { top: rect.top, bottom: rect.bottom, left: Math.max(12, rect.right - 340), width: 340 }
   popover.value.style.width = `${selectMenuPosition(anchor, viewport, 0).width}px`
@@ -106,12 +109,13 @@ function position() {
   }
 }
 
-async function toggle() {
+async function toggle(anchorEl?: HTMLElement) {
   if (props.disabled) return
   if (opened.value) {
     close(true)
     return
   }
+  externalAnchor.value = anchorEl
   style.value = { position: 'fixed', visibility: 'hidden' }
   opened.value = true
   await nextTick()
@@ -175,10 +179,12 @@ watch(opened, (value, _previous, onCleanup) => {
 onBeforeUnmount(() => {
   close()
 })
+defineExpose({ open: toggle, opened })
 </script>
 
 <template>
   <button
+    v-if="!hideTrigger"
     ref="trigger"
     type="button"
     class="editor-tool-button journal-template-trigger"
@@ -189,7 +195,7 @@ onBeforeUnmount(() => {
     :aria-expanded="opened"
     :aria-controls="opened ? menuId : undefined"
     :disabled="disabled"
-    @click="toggle"
+    @click="toggle()"
   >
     <PhArticle :size="15" aria-hidden="true" />
   </button>

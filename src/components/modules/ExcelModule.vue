@@ -11,8 +11,10 @@ import {
   type ExcelExportFile,
 } from '../../lib/useExcel'
 import { useModuleContext } from '../../modules/context'
+import { useRegisterPanelTools } from '../../modules/panelTools'
 
 const context = useModuleContext()
+const moduleToolsMode = computed(() => context.moduleToolsMode?.value ?? 'floating')
 const { journal, ai, excel, actions, summarySelectionDates, disabled } = context
 const { selectedDate, workspace } = journal
 const { defaultProvider } = ai
@@ -273,6 +275,34 @@ function formatSize(value: number) {
   if (value >= 1024) return `${Math.round(value / 1024)} KB`
   return `${value} B`
 }
+
+useRegisterPanelTools(() => [
+  {
+    id: 'excel-generate',
+    label: '生成 Excel报告',
+    icon: PhFileXls,
+    loading: generationBusy.value,
+    disabled: generationBusy.value || exporting.value || settingsLoading.value || disabled.value,
+    hasPopup: 'dialog',
+    onClick: () => requestGeneration(),
+  },
+  {
+    id: 'excel-open-directory',
+    label: '打开输出目录',
+    icon: PhFolderOpen,
+    loading: directoryOpening.value,
+    disabled: directoryOpening.value,
+    onClick: () => void openDirectory(),
+  },
+  {
+    id: 'excel-refresh',
+    label: '刷新已导出报告',
+    icon: PhArrowClockwise,
+    loading: exportsLoading.value,
+    disabled: exportsLoading.value,
+    onClick: () => refreshExports(),
+  },
+])
 </script>
 
 <template>
@@ -290,7 +320,7 @@ function formatSize(value: number) {
       <section class="excel-exports" aria-label="已导出的报告">
         <div class="excel-exports-header">
           <h3>已导出</h3>
-          <div class="excel-module-actions" role="group" aria-label="Excel报告操作">
+          <div v-if="moduleToolsMode !== 'header'" class="excel-module-actions" role="group" aria-label="Excel报告操作">
             <button
               type="button"
               class="excel-generate-button"

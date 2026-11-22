@@ -279,4 +279,48 @@ describe('daily report heatmap', () => {
     expect(wrapper.findAll('.heatmap-table [data-date]')).toHaveLength(365)
     expect(wrapper.findAll('button')).toHaveLength(0)
   })
+
+  it('fills available horizontal space across medium widths without leaving wide right-hand gaps', async () => {
+    let resize!: () => void
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(callback: () => void) {
+          resize = callback
+        }
+        observe() {}
+        disconnect() {}
+      },
+    )
+    const wrapper = heatmap([entry('20261101')])
+    await flushPromises()
+    const scroller = wrapper.get<HTMLElement>('.heatmap-scroller').element
+    const table = wrapper.get<HTMLElement>('.heatmap-table').element
+    let width = 550
+    const height = 190
+    Object.defineProperties(scroller, {
+      clientWidth: { get: () => width },
+      clientHeight: { get: () => height },
+      offsetWidth: { get: () => width },
+      offsetHeight: { get: () => height },
+    })
+
+    for (const [nextWidth, expectedDays] of [
+      [550, 270],
+      [420, 180],
+    ]) {
+      width = nextWidth!
+      resize()
+      await flushPromises()
+      expect(wrapper.findAll('.heatmap-table [data-date]')).toHaveLength(expectedDays!)
+      const cols = Number.parseInt(table.style.getPropertyValue('--heatmap-columns'))
+      const cell = Number.parseFloat(table.style.getPropertyValue('--heatmap-cell-size'))
+      const colGap = Number.parseFloat(table.style.getPropertyValue('--heatmap-col-gap'))
+      const labelWidth = Number.parseFloat(table.style.getPropertyValue('--heatmap-row-label-width'))
+      const edgeGaps = Number.parseInt(table.style.getPropertyValue('--heatmap-edge-gaps'))
+      const renderedWidth = cols * cell + labelWidth + (cols + edgeGaps) * colGap
+      expect(renderedWidth).toBeLessThanOrEqual(width - 2)
+      expect(renderedWidth).toBeGreaterThan(width * 0.9)
+    }
+  })
 })

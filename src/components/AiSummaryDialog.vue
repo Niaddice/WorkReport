@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import dayjs from 'dayjs'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
@@ -20,6 +20,8 @@ import type { FileFormat } from '../lib/workspace'
 import { createDialogMotion } from '../lib/dialogMotion'
 import type { SummaryMode } from '../lib/ai'
 import type { ExcelExportResult, ExcelPreview } from '../lib/useExcel'
+import { MODULE_CONTEXT } from '../modules/context'
+import { useRegisterPanelTools, type PanelToolItem } from '../modules/panelTools'
 import ExcelPreviewDialog from './ExcelPreviewDialog.vue'
 
 const props = defineProps<{
@@ -214,6 +216,11 @@ async function confirmExcel() {
   if (!(await excelConfirmationMotion.close()) || !props.visible || props.outputExporting || excelBusy.value) return
   emit('excel')
 }
+const moduleContext = inject(MODULE_CONTEXT, null)
+const moduleToolsMode = computed(() =>
+  props.inline ? (moduleContext?.moduleToolsMode?.value ?? 'floating') : 'floating',
+)
+
 async function copySummary() {
   try {
     if (isTauri()) await api.copy(props.result)
@@ -222,6 +229,50 @@ async function copySummary() {
   } catch {
     /* The dialog stays usable if the clipboard is unavailable. */
   }
+}
+
+if (props.inline) {
+  useRegisterPanelTools(() => {
+    const items: PanelToolItem[] = [
+      {
+        id: 'summary-ai',
+        label: 'AI 总结',
+        icon: PhSparkle,
+        disabled: summaryActionDisabled.value,
+        hasPopup: 'dialog',
+        onClick: () => requestAiSummary(),
+      },
+    ]
+    if (props.result) {
+      items.push(
+        {
+          id: 'summary-copy',
+          label: copied.value ? '已复制' : '复制总结',
+          icon: copied.value ? PhCheck : PhCopy,
+          active: copied.value,
+          onClick: () => void copySummary(),
+        },
+        {
+          id: 'summary-export-md',
+          label: '导出为 Markdown (.md)',
+          icon: PhDownloadSimple,
+          loading: props.outputExporting,
+          disabled: exportDisabled.value,
+          separatorBefore: true,
+          onClick: () => exportAs('md'),
+        },
+        {
+          id: 'summary-export-txt',
+          label: '导出为 TXT (.txt)',
+          icon: PhDownloadSimple,
+          loading: props.outputExporting,
+          disabled: exportDisabled.value,
+          onClick: () => exportAs('txt'),
+        },
+      )
+    }
+    return items
+  })
 }
 </script>
 
@@ -244,7 +295,12 @@ async function copySummary() {
         <p id="summary-dialog-description" class="ai-dialog-description">
           {{ rangeLabel }}<span v-if="prepared && dates.length"> · {{ countLabel }}</span>
         </p>
-        <div class="summary-result-actions" role="group" aria-label="总结操作">
+        <div
+          v-if="!(inline && moduleToolsMode === 'header')"
+          class="summary-result-actions"
+          role="group"
+          aria-label="总结操作"
+        >
           <button
             v-if="result"
             type="button"

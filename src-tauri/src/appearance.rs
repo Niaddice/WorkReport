@@ -14,7 +14,12 @@ fn default_rail_hold_ms() -> u32 {
     2000
 }
 
+fn default_module_tools_mode() -> String {
+    "floating".into()
+}
+
 pub const RAIL_SIDES: [&str; 2] = ["left", "right"];
+pub const MODULE_TOOLS_MODES: [&str; 2] = ["floating", "header"];
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -28,6 +33,9 @@ pub struct Settings {
     pub rail_hold_delay_ms: u32,
     #[serde(default = "default_rail_hold_ms")]
     pub rail_hold_duration_ms: u32,
+    /// 模块悬浮功能按钮显示逻辑：floating（悬浮在模块内）或 header（收起在标题栏齿轮左侧下拉菜单）。
+    #[serde(default = "default_module_tools_mode")]
+    pub module_tools_mode: String,
 }
 
 impl Default for Settings {
@@ -37,6 +45,7 @@ impl Default for Settings {
             rail: default_rail(),
             rail_hold_delay_ms: default_rail_hold_ms(),
             rail_hold_duration_ms: default_rail_hold_ms(),
+            module_tools_mode: default_module_tools_mode(),
         }
     }
 }
@@ -47,6 +56,9 @@ pub fn validate(settings: &Settings) -> Result<(), String> {
     }
     if !RAIL_SIDES.contains(&settings.rail.as_str()) {
         return Err("功能栏位置仅支持左侧或右侧".into());
+    }
+    if !MODULE_TOOLS_MODES.contains(&settings.module_tools_mode.as_str()) {
+        return Err("模块悬浮按钮显示方式仅支持悬浮显示或标题栏收起".into());
     }
     for duration in [settings.rail_hold_delay_ms, settings.rail_hold_duration_ms] {
         if !(500..=10_000).contains(&duration) || duration % 100 != 0 {
@@ -163,6 +175,26 @@ mod tests {
         for rail in ["", "top", "Right", " middle "] {
             let settings = Settings {
                 rail: rail.into(),
+                ..Default::default()
+            };
+            assert!(validate(&settings).is_err());
+        }
+    }
+
+    #[test]
+    fn module_tools_mode_round_trips_and_validates() {
+        let root = tempfile::tempdir().unwrap();
+        for mode in ["floating", "header"] {
+            let settings = Settings {
+                module_tools_mode: mode.into(),
+                ..Default::default()
+            };
+            save(root.path(), &settings).unwrap();
+            assert_eq!(load(root.path()).unwrap().module_tools_mode, mode);
+        }
+        for invalid in ["", "sidebar", "Header"] {
+            let settings = Settings {
+                module_tools_mode: invalid.into(),
                 ..Default::default()
             };
             assert!(validate(&settings).is_err());

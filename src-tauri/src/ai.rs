@@ -1,14 +1,18 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
     process::Stdio,
     sync::Mutex,
     time::Duration,
 };
-use tokio::{io::AsyncWriteExt, process::Command, time::timeout};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+    process::Command,
+    time::timeout,
+};
 use tokio_util::sync::CancellationToken;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -194,10 +198,107 @@ fn search_paths() -> Vec<PathBuf> {
     }
     paths
 }
+fn application_roots() -> Vec<PathBuf> {
+    #[cfg(windows)]
+    {
+        let mut roots = Vec::new();
+        for key in ["LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)"] {
+            if let Some(dir) = std::env::var_os(key) {
+                let base = PathBuf::from(dir);
+                if key == "LOCALAPPDATA" {
+                    roots.push(base.join("Programs"));
+                } else {
+                    roots.push(base);
+                }
+            }
+        }
+        return roots;
+    }
+    #[cfg(not(windows))]
+    {
+        let mut roots = vec![PathBuf::from("/Applications")];
+        if let Some(home) = std::env::var_os("HOME") {
+            roots.push(PathBuf::from(home).join("Applications"));
+        }
+        roots
+    }
+}
+
+fn codex_app_candidates(roots: &[PathBuf]) -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    #[cfg(windows)]
+    {
+        for root in roots {
+            for app in ["Codex", "ChatGPT", "OpenAI Codex"] {
+                let base = root.join(app);
+                candidates.push(base.join("resources/codex-cli/codex.exe"));
+                candidates.push(base.join("resources/bin/codex.exe"));
+                candidates.push(base.join("resources/codex.exe"));
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        for root in roots {
+            for app in ["Codex.app", "ChatGPT.app"] {
+                let base = root.join(app);
+                candidates.push(
+                    base.join("Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"),
+                );
+                candidates.push(base.join("Contents/Resources/codex-cli/bin/codex"));
+                candidates.push(base.join("Contents/Resources/bin/codex"));
+                candidates.push(base.join("Contents/Resources/codex"));
+            }
+        }
+    }
+    candidates
+}
+
+fn codex_app_origin(executable: &str) -> Option<(String, &'static str)> {
+    let path = Path::new(executable);
+    for ancestor in path.ancestors().skip(1) {
+        let Some(name) = ancestor.file_name().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        #[cfg(not(windows))]
+        {
+            if name.eq_ignore_ascii_case("Codex.app") {
+                return Some((ancestor.to_string_lossy().into_owned(), "Codex 客户端"));
+            }
+            if name.eq_ignore_ascii_case("ChatGPT.app") {
+                return Some((
+                    ancestor.to_string_lossy().into_owned(),
+                    "Codex（ChatGPT 客户端）",
+                ));
+            }
+        }
+        #[cfg(windows)]
+        {
+            if name.eq_ignore_ascii_case("Codex") || name.eq_ignore_ascii_case("OpenAI Codex") {
+                return Some((ancestor.to_string_lossy().into_owned(), "Codex 客户端"));
+            }
+            if name.eq_ignore_ascii_case("ChatGPT") {
+                return Some((
+                    ancestor.to_string_lossy().into_owned(),
+                    "Codex（ChatGPT 客户端）",
+                ));
+            }
+        }
+    }
+    None
+}
+
 fn find_cli(kind: &ProviderKind) -> Option<PathBuf> {
     find_cli_in(kind, &search_paths())
 }
 fn find_cli_in(kind: &ProviderKind, paths: &[PathBuf]) -> Option<PathBuf> {
+    find_cli_in_with_apps(kind, paths, &application_roots())
+}
+fn find_cli_in_with_apps(
+    kind: &ProviderKind,
+    paths: &[PathBuf],
+    app_roots: &[PathBuf],
+) -> Option<PathBuf> {
     let names: &[&str] = match kind {
         ProviderKind::Codex => &["codex"],
         ProviderKind::Claude => &["claude"],
@@ -214,13 +315,7 @@ fn find_cli_in(kind: &ProviderKind, paths: &[PathBuf]) -> Option<PathBuf> {
         );
     }
     if *kind == ProviderKind::Codex {
-        for app in ["/Applications/ChatGPT.app", "/Applications/Codex.app"] {
-            candidates.push(
-                PathBuf::from(app)
-                    .join("Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"),
-            );
-            candidates.push(PathBuf::from(app).join("Contents/Resources/codex"));
-        }
+        candidates.extend(codex_app_candidates(app_roots));
     }
     candidates
         .into_iter()
@@ -241,16 +336,19 @@ fn find_cli_in(kind: &ProviderKind, paths: &[PathBuf]) -> Option<PathBuf> {
         .next()
 }
 fn desktop_app_in(kind: &ProviderKind, roots: &[PathBuf]) -> Option<PathBuf> {
-    let name = match kind {
-        ProviderKind::Cursor => "Cursor.app",
-        ProviderKind::Grok => "Grok Bot.app",
+    let names: &[&str] = match kind {
+        ProviderKind::Codex => &["Codex.app", "ChatGPT.app"],
+        ProviderKind::Cursor => &["Cursor.app"],
+        ProviderKind::Grok => &["Grok Bot.app"],
         _ => return None,
     };
-    roots.iter().map(|root| root.join(name)).find(|app| app.join("Contents/Info.plist").is_file())
+    roots
+        .iter()
+        .flat_map(|root| names.iter().map(move |name| root.join(name)))
+        .find(|app| app.join("Contents/Info.plist").is_file())
 }
 async fn detected_desktop_app(kind: ProviderKind) -> Option<DetectedCli> {
-    let mut roots = vec![PathBuf::from("/Applications")];
-    if let Some(home) = std::env::var_os("HOME") { roots.push(PathBuf::from(home).join("Applications")); }
+    let roots = application_roots();
     let app = desktop_app_in(&kind, &roots)?;
     let version = timeout(Duration::from_secs(2), Command::new("/usr/bin/plutil")
         .args(["-extract", "CFBundleShortVersionString", "raw"])
@@ -260,6 +358,7 @@ async fn detected_desktop_app(kind: ProviderKind) -> Option<DetectedCli> {
         _ => "已安装桌面应用".into(),
     };
     let (name, message) = match kind {
+        ProviderKind::Codex => ("Codex 客户端", "已检测到桌面客户端，未识别到内置可执行文件；请在下方手动指定内置 codex 路径或更新客户端。"),
         ProviderKind::Cursor => ("Cursor", "已安装桌面应用；安装并登录 Cursor Agent CLI 后可在此添加，或在下方手动填写 CLI 路径。"),
         ProviderKind::Grok => ("Grok Bot", "已安装桌面应用；自动调用需另行安装并登录 Grok Build CLI。桌面应用本身暂不支持直接调用。"),
         _ => return None,
@@ -315,20 +414,80 @@ pub async fn detect() -> Vec<DetectedCli> {
                 }
                 _ => "已找到文件，版本检测失败；请检查 CLI 是否可运行".into(),
             };
+            let (display_name, app_path, message) = if kind == ProviderKind::Codex {
+                if let Some((app, label)) = codex_app_origin(&executable) {
+                    (
+                        label.to_string(),
+                        Some(app),
+                        Some(
+                            "已识别桌面客户端内置 Codex 引擎，无需单独安装 CLI，可直接复用客户端登录状态。"
+                                .to_string(),
+                        ),
+                    )
+                } else {
+                    (name.to_string(), None, None)
+                }
+            } else {
+                (name.to_string(), None, None)
+            };
             results.push(DetectedCli {
                 kind,
-                name: name.into(),
+                name: display_name,
                 executable,
                 version,
                 cli_available: true,
-                app_path: None,
-                message: None,
+                app_path,
+                message,
             });
         } else if let Some(app) = detected_desktop_app(kind).await {
             results.push(app);
         }
     }
     results
+}
+
+pub async fn open_desktop_client(target: &str) -> Result<(), String> {
+    let trimmed = target.trim();
+    if trimmed.is_empty() {
+        return Err("未指定客户端路径".into());
+    }
+    let resolved_app = codex_app_origin(trimmed)
+        .map(|(app, _)| PathBuf::from(app))
+        .or_else(|| {
+            let roots = application_roots();
+            [ProviderKind::Codex, ProviderKind::Cursor, ProviderKind::Grok]
+                .into_iter()
+                .filter_map(|kind| desktop_app_in(&kind, &roots))
+                .find(|app| {
+                    app.to_string_lossy() == trimmed
+                        || fs::canonicalize(app).ok().as_ref()
+                            == fs::canonicalize(trimmed).ok().as_ref()
+                })
+        })
+        .ok_or_else(|| "仅支持打开本机已安装的受支持 AI 桌面客户端".to_string())?;
+    let canonical = fs::canonicalize(&resolved_app)
+        .map_err(|_| "未找到对应的桌面客户端应用".to_string())?;
+    #[cfg(target_os = "macos")]
+    {
+        let status = Command::new("/usr/bin/open")
+            .arg("-a")
+            .arg(&canonical)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .await
+            .map_err(|_| "无法启动桌面客户端".to_string())?;
+        if !status.success() {
+            return Err("打开桌面客户端失败".into());
+        }
+        Ok(())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = canonical;
+        Err("当前系统暂不支持从应用内直接唤起该客户端，请手动打开客户端".into())
+    }
 }
 fn endpoint(base: &str) -> Result<reqwest::Url, String> {
     api_endpoint(base, "chat/completions")
@@ -970,7 +1129,45 @@ async fn polish_http(
 ) -> Result<String, String> {
     polish_http_with_stream(provider, content, format, preference, None).await
 }
+fn extract_codex_json_delta(line: &str, emitted: &mut HashMap<String, usize>) -> Option<String> {
+    let event: Value = serde_json::from_str(line.trim()).ok()?;
+    let event_type = event.get("type").and_then(Value::as_str)?;
+    if event_type != "item.updated" && event_type != "item.completed" {
+        return None;
+    }
+    let item = event.get("item")?;
+    if item.get("type").and_then(Value::as_str) != Some("agent_message") {
+        return None;
+    }
+    let text = item.get("text").and_then(Value::as_str)?;
+    let id = item
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or("agent_message")
+        .to_string();
+    let prev = emitted.get(&id).copied().unwrap_or(0);
+    if text.len() <= prev || !text.is_char_boundary(prev) {
+        return None;
+    }
+    let delta = text[prev..].to_string();
+    emitted.insert(id, text.len());
+    if delta.is_empty() {
+        None
+    } else {
+        Some(delta)
+    }
+}
+
 async fn cli_completion(provider: &Provider, prompt: &str, action: &str) -> Result<String, String> {
+    cli_completion_with_stream(provider, prompt, action, None).await
+}
+
+async fn cli_completion_with_stream<'a>(
+    provider: &Provider,
+    prompt: &str,
+    action: &str,
+    on_chunk: Option<&'a (dyn Fn(&str) + Send + Sync)>,
+) -> Result<String, String> {
     let temp = tempfile::tempdir().map_err(|_| "无法创建 AI 临时目录")?;
     let output_path = temp.path().join("result.txt");
     let mut child = command(&provider.executable);
@@ -980,6 +1177,7 @@ async fn cli_completion(provider: &Provider, prompt: &str, action: &str) -> Resu
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    let stream_codex = provider.kind == ProviderKind::Codex && on_chunk.is_some();
     match provider.kind {
         ProviderKind::Codex => {
             // AI requests are short, single-turn tasks. Keep Codex in low-reasoning
@@ -1031,6 +1229,9 @@ async fn cli_completion(provider: &Provider, prompt: &str, action: &str) -> Resu
                     "--output-last-message",
                 ])
                 .arg(&output_path);
+            if stream_codex {
+                child.arg("--json");
+            }
         }
         ProviderKind::Claude => {
             child.args([
@@ -1080,14 +1281,62 @@ async fn cli_completion(provider: &Provider, prompt: &str, action: &str) -> Resu
         stdin.write_all(prompt.as_bytes()).await
             .map_err(|_| "CLI 未能接收请求内容，请检查登录状态")?;
     }
+    let is_desktop_codex =
+        provider.kind == ProviderKind::Codex && codex_app_origin(&provider.executable).is_some();
+    if stream_codex {
+        let stdout = process.stdout.take().ok_or("无法读取 Codex 流式输出")?;
+        let cb = on_chunk.expect("stream_codex requires callback");
+        let mut lines = BufReader::new(stdout).lines();
+        let mut emitted = HashMap::new();
+        let mut streamed_text = String::new();
+        let status = timeout(Duration::from_secs(150), async {
+            while let Ok(Some(line)) = lines.next_line().await {
+                if let Some(delta) = extract_codex_json_delta(&line, &mut emitted) {
+                    cb(&delta);
+                    streamed_text.push_str(&delta);
+                }
+            }
+            process.wait().await
+        })
+        .await
+        .map_err(|_| "Codex 调用超时，请检查登录状态或重试")?
+        .map_err(|_| "Codex 运行失败")?;
+        if !status.success() {
+            let hint = if is_desktop_codex {
+                "请在客户端确认已登录并可正常使用"
+            } else {
+                "请在终端确认已登录并可正常使用"
+            };
+            return Err(format!(
+                "{} 调用失败（退出码 {}），{hint}",
+                provider.name,
+                status
+                    .code()
+                    .map(|v| v.to_string())
+                    .unwrap_or_else(|| "未知".into())
+            ));
+        }
+        let final_text = match fs::read_to_string(&output_path) {
+            Ok(text) if !text.trim().is_empty() => text,
+            _ if !streamed_text.trim().is_empty() => streamed_text,
+            _ => return Err(format!("Codex 未生成{action}结果")),
+        };
+        return clean_result(&final_text);
+    }
+
     let output = timeout(Duration::from_secs(150), process.wait_with_output())
         .await
         .map_err(|_| "CLI 调用超时，请检查登录状态或重试")?
         .map_err(|_| "CLI 运行失败")?;
     if !output.status.success() {
         // Do not return stderr: CLIs can print credentials, endpoints or environment data.
+        let hint = if is_desktop_codex {
+            "请在客户端确认已登录并可正常使用"
+        } else {
+            "请在终端确认已登录并可正常使用"
+        };
         return Err(format!(
-            "{} 调用失败（退出码 {}），请在终端确认已登录并可正常使用",
+            "{} 调用失败（退出码 {}），{hint}",
             provider.name,
             output
                 .status
@@ -1117,28 +1366,39 @@ async fn cli_completion(provider: &Provider, prompt: &str, action: &str) -> Resu
         }
         _ => stdout.into_owned(),
     };
+    if provider.kind != ProviderKind::Codex {
+        if let Some(cb) = on_chunk {
+            cb(&text);
+        }
+    }
     clean_result(&text)
 }
-async fn polish_cli(
+async fn polish_cli<'a>(
     provider: &Provider,
     content: &str,
     format: &str,
     preference: &str,
+    on_chunk: Option<&'a (dyn Fn(&str) + Send + Sync)>,
 ) -> Result<String, String> {
     let prompt = format!(
         "{}\n\n<daily_report>\n{}\n</daily_report>",
         instructions(format, preference),
         content
     );
-    cli_completion(provider, &prompt, "润色").await
+    cli_completion_with_stream(provider, &prompt, "润色", on_chunk).await
 }
-async fn summarize_cli(provider: &Provider, content: &str, prompt: &str) -> Result<String, String> {
+async fn summarize_cli<'a>(
+    provider: &Provider,
+    content: &str,
+    prompt: &str,
+    on_chunk: Option<&'a (dyn Fn(&str) + Send + Sync)>,
+) -> Result<String, String> {
     let request = format!(
         "{}\n\n<daily_reports>\n{}\n</daily_reports>",
         summary_instructions(prompt),
         content
     );
-    cli_completion(provider, &request, "总结").await
+    cli_completion_with_stream(provider, &request, "总结", on_chunk).await
 }
 async fn summarize_http_with_stream<'a>(
     provider: &Provider,
@@ -1179,11 +1439,7 @@ pub async fn polish_with_stream<'a>(
                 ProviderKind::Anthropic => {
                     anthropic_completion_with_stream(provider, &instructions(format, preference), content, on_chunk).await
                 }
-                _ => {
-                    let text = polish_cli(provider, content, format, preference).await?;
-                    if let Some(cb) = on_chunk { cb(&text); }
-                    Ok(text)
-                }
+                _ => polish_cli(provider, content, format, preference, on_chunk).await,
             }
         }) => result.map_err(|_| "AI 调用超时，请重试".to_string())?,
     }
@@ -1220,11 +1476,7 @@ pub async fn summarize_with_stream<'a>(
                 ProviderKind::Anthropic => {
                     anthropic_completion_with_stream(provider, &summary_instructions(prompt), content, on_chunk).await
                 }
-                _ => {
-                    let text = summarize_cli(provider, content, prompt).await?;
-                    if let Some(cb) = on_chunk { cb(&text); }
-                    Ok(text)
-                }
+                _ => summarize_cli(provider, content, prompt, on_chunk).await,
             }
         }) => result.map_err(|_| "AI 总结超时，请重试".to_string())?,
     }
@@ -1326,9 +1578,13 @@ pub async fn git_commit_message_with_stream<'a>(
                 ProviderKind::Http => http_completion_with_stream(provider, &system, content, on_chunk).await,
                 ProviderKind::Anthropic => anthropic_completion_with_stream(provider, &system, content, on_chunk).await,
                 _ => {
-                    let text = cli_completion(provider, &format!("{system}\n\n<staged_changes>\n{content}\n</staged_changes>"), "Git 提交说明").await?;
-                    if let Some(cb) = on_chunk { cb(&text); }
-                    Ok(text)
+                    cli_completion_with_stream(
+                        provider,
+                        &format!("{system}\n\n<staged_changes>\n{content}\n</staged_changes>"),
+                        "Git 提交说明",
+                        on_chunk,
+                    )
+                    .await
                 }
             }
         }) => result.map_err(|_| "AI 提交说明生成超时，请重试".to_string())??,
@@ -1378,7 +1634,11 @@ pub async fn test_provider(provider: &Provider) -> Result<TestProviderResult, St
     let prompt = "请仅回复一个英文单词：pong";
     let system = "你是一个健康检查连通性测试助手。请仅回复一个英文单词：pong";
 
-    let result = timeout(Duration::from_secs(15), async {
+    let wait_secs = match provider.kind {
+        ProviderKind::Http | ProviderKind::Anthropic => 15,
+        _ => 30,
+    };
+    let result = timeout(Duration::from_secs(wait_secs), async {
         match provider.kind {
             ProviderKind::Http => http_completion_with_stream(provider, system, prompt, None).await,
             ProviderKind::Anthropic => anthropic_completion_with_stream(provider, system, prompt, None).await,
@@ -1405,7 +1665,9 @@ pub async fn test_provider(provider: &Provider) -> Result<TestProviderResult, St
             success: false,
             latency_ms,
             reply: String::new(),
-            error: Some("请求超时（超过 15 秒），请检查网络连接或接口地址".into()),
+            error: Some(format!(
+                "请求超时（超过 {wait_secs} 秒），请检查网络连接、客户端登录状态或接口地址"
+            )),
         }),
     }
 }
@@ -2390,5 +2652,91 @@ done
         assert_eq!(body["system"], "系统提示");
         assert_eq!(body["messages"][0]["content"], "今日完成测试");
         assert!(body["max_tokens"].is_number());
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn codex_desktop_client_discovery_finds_bundled_engines_and_origin_labels() {
+        let root = tempfile::tempdir().unwrap();
+        let apps = root.path().join("Applications");
+        let bundled = apps.join("ChatGPT.app/Contents/Resources/codex-cli/bin/codex");
+        fs::create_dir_all(bundled.parent().unwrap()).unwrap();
+        fs::write(&bundled, "#!/bin/sh\necho codex-cli\n").unwrap();
+        let empty_path = root.path().join("empty_bin");
+        fs::create_dir(&empty_path).unwrap();
+
+        let found =
+            find_cli_in_with_apps(&ProviderKind::Codex, &[empty_path], &[apps.clone()]).unwrap();
+        assert_eq!(found, fs::canonicalize(&bundled).unwrap());
+        let (app_path, label) = codex_app_origin(found.to_str().unwrap()).unwrap();
+        assert_eq!(PathBuf::from(app_path), fs::canonicalize(apps.join("ChatGPT.app")).unwrap());
+        assert_eq!(label, "Codex（ChatGPT 客户端）");
+
+        let codex_app_plist = apps.join("Codex.app/Contents/Info.plist");
+        fs::create_dir_all(codex_app_plist.parent().unwrap()).unwrap();
+        fs::write(&codex_app_plist, "plist").unwrap();
+        assert_eq!(
+            desktop_app_in(&ProviderKind::Codex, &[apps.clone()]).unwrap(),
+            apps.join("Codex.app")
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn codex_streaming_emits_incremental_agent_message_deltas() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let executable = root.path().join("mock-codex-stream");
+        fs::write(
+            &executable,
+            r#"#!/bin/sh
+out=""
+has_json=0
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --output-last-message) shift; out="$1" ;;
+    --json) has_json=1 ;;
+  esac
+  shift
+done
+cat >/dev/null
+if [ "$has_json" -eq 1 ]; then
+  printf '%s\n' '{"type":"item.updated","item":{"id":"m1","type":"agent_message","text":"你好"}}'
+  printf '%s\n' '{"type":"item.updated","item":{"id":"m1","type":"agent_message","text":"你好，日报"}}'
+  printf '%s\n' '{"type":"item.completed","item":{"id":"m1","type":"agent_message","text":"你好，日报已完成。"}}'
+fi
+printf '你好，日报已完成。' > "$out"
+"#,
+        )
+        .unwrap();
+        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+        let provider = Provider {
+            id: "mock-codex-stream".into(),
+            name: "Codex 客户端".into(),
+            kind: ProviderKind::Codex,
+            executable: executable.to_string_lossy().into_owned(),
+            model: String::new(),
+            base_url: String::new(),
+            api_key: String::new(),
+        };
+        let chunks = std::sync::Mutex::new(Vec::<String>::new());
+        let cb = |delta: &str| {
+            chunks.lock().unwrap().push(delta.to_string());
+        };
+        let final_text = polish_with_stream(
+            &provider,
+            "今日测试流式",
+            "md",
+            "",
+            CancellationToken::new(),
+            Some(&cb),
+        )
+        .await
+        .unwrap();
+        assert_eq!(final_text, "你好，日报已完成。");
+        assert_eq!(
+            chunks.lock().unwrap().as_slice(),
+            ["你好", "，日报", "已完成。"]
+        );
     }
 }

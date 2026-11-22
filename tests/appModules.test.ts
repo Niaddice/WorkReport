@@ -187,6 +187,45 @@ describe('additional local AI integrations', () => {
     }
   })
 
+  it('detects a bundled Codex desktop client without standalone CLI and launches it on demand', async () => {
+    invoke.mockImplementation(async (command, args) => {
+      if (command === 'detect_ai_clis')
+        return [
+          {
+            kind: 'codex',
+            name: 'Codex（ChatGPT 客户端）',
+            executable: '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex',
+            version: 'codex-cli 0.171.0',
+            cliAvailable: true,
+            appPath: '/Applications/ChatGPT.app',
+            message: '已识别桌面客户端内置 Codex 引擎，无需单独安装 CLI，可直接复用客户端登录状态。',
+          },
+        ]
+      if (command === 'open_ai_client_app') return undefined
+      if (command === 'save_workspace_settings') return args!.settings
+      return commandResult(command)
+    })
+    const wrapper = await openDemoWorkspace()
+    try {
+      await wrapper.get('.app-rail [aria-label="设置"]').trigger('click')
+      await flushPromises()
+      await wrapper.get('[aria-controls="settings-panel-ai"]').trigger('click')
+      await wrapper.get('#settings-panel-ai .settings-section-heading button').trigger('click')
+      await flushPromises()
+      const row = wrapper.get('.detected-row')
+      expect(row.text()).toContain('桌面客户端')
+      expect(row.text()).toContain('Codex（ChatGPT 客户端）')
+      await row.get('button').trigger('click')
+      expect(wrapper.get('.provider-card').text()).toContain('桌面客户端内置')
+      const buttons = row.findAll('button')
+      expect(buttons).toHaveLength(2)
+      await buttons[1]!.trigger('click')
+      expect(invoke).toHaveBeenCalledWith('open_ai_client_app', { target: '/Applications/ChatGPT.app' })
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
   it('allows manually adding Cursor and Grok CLI paths when detection cannot find them', async () => {
     invoke.mockImplementation(async (command: string, args?: Record<string, unknown>) =>
       command === 'save_workspace_settings' ? args!.settings : commandResult(command),
@@ -1039,67 +1078,64 @@ describe('modular home integration', () => {
     }
   })
 
-  it.each(['md', 'txt'] as const)(
-    'synchronizes the two %s panes in both directions without scroll echoes',
-    async (format) => {
-      const current = dayjs()
-      const other = current.startOf('month').date(current.date() === 5 ? 6 : 5)
-      const documents = [current, other].map((date) => ({
-        date: date.format('YYYYMMDD'),
-        filename: `${date.format('YYYYMMDD')}.${format}`,
-        format,
-        content: '# 标题\n\n' + Array.from({ length: 80 }, (_, index) => `第 ${index} 段`).join('\n\n'),
-        revision: '1',
-      }))
-      invoke.mockImplementation(async (command: string, args?: { date: string }) => {
-        if (command === 'list_entries') return documents
-        if (command === 'read_entry') return documents.find((document) => document.date === args?.date)
-        return commandResult(command)
+  it('synchronizes the two md panes in both directions without scroll echoes', async () => {
+    const current = dayjs()
+    const other = current.startOf('month').date(current.date() === 5 ? 6 : 5)
+    const documents = [current, other].map((date) => ({
+      date: date.format('YYYYMMDD'),
+      filename: `${date.format('YYYYMMDD')}.md`,
+      format: 'md' as const,
+      content: '# 标题\n\n' + Array.from({ length: 80 }, (_, index) => `第 ${index} 段`).join('\n\n'),
+      revision: '1',
+    }))
+    invoke.mockImplementation(async (command: string, args?: { date: string }) => {
+      if (command === 'list_entries') return documents
+      if (command === 'read_entry') return documents.find((document) => document.date === args?.date)
+      return commandResult(command)
+    })
+    const wrapper = await openDemoWorkspace()
+    try {
+      const journal = wrapper.get('[data-module-id="editor"]')
+      await journal.get('.journal-split-toggle').trigger('click')
+      const scrollSelector = '.rich-markdown-scroll'
+      const input = journal.get<HTMLElement>(scrollSelector)
+      const preview = journal.get<HTMLElement>('.markdown-preview')
+      Object.defineProperties(input.element, {
+        clientWidth: { value: 300 },
+        clientHeight: { value: 200 },
+        scrollHeight: { value: 1000 },
       })
-      const wrapper = await openDemoWorkspace()
-      try {
-        const journal = wrapper.get('[data-module-id="editor"]')
-        await journal.get('.journal-split-toggle').trigger('click')
-        const scrollSelector = format === 'md' ? '.rich-markdown-scroll' : '.markdown-editor'
-        const input = journal.get<HTMLElement>(scrollSelector)
-        const preview = journal.get<HTMLElement>('.markdown-preview')
-        Object.defineProperties(input.element, {
-          clientWidth: { value: 300 },
-          clientHeight: { value: 200 },
-          scrollHeight: { value: 1000 },
-        })
-        Object.defineProperties(preview.element, { clientHeight: { value: 200 }, scrollHeight: { value: 1600 } })
-        input.element.scrollTop = 400
-        await input.trigger('scroll')
-        expect(preview.element.scrollTop).toBe(700)
-        await preview.trigger('scroll')
-        await preview.trigger('scroll')
-        expect(input.element.scrollTop).toBe(400)
-        preview.element.scrollTop = 1050
-        await preview.trigger('scroll')
-        expect(input.element.scrollTop).toBe(600)
-        await input.trigger('scroll')
-        expect(preview.element.scrollTop).toBe(1050)
-        input.element.scrollTop = 800
-        await input.trigger('scroll')
-        expect(preview.element.scrollTop).toBe(1400)
-        preview.element.scrollTop = 0
-        await preview.trigger('scroll')
-        expect(journal.get<HTMLElement>(scrollSelector).element.scrollTop).toBe(0)
-        preview.element.scrollTop = 700
-        await preview.trigger('scroll')
-        await wrapper.get(`.calendar-panel .day-cell[aria-label^="${other.format('YYYY年M月D日 ')}"]`).trigger('click')
-        await flushPromises()
-        expect(journal.get<HTMLElement>(scrollSelector).element.scrollTop).toBe(0)
-        expect(preview.element.scrollTop).toBe(0)
-        expect(journal.get('.markdown-editor').isVisible()).toBe(true)
-        expect(journal.get('.markdown-preview').isVisible()).toBe(true)
-        expect(wrapper.findAll('.module-panel')).toHaveLength(2)
-      } finally {
-        wrapper.unmount()
-      }
-    },
-  )
+      Object.defineProperties(preview.element, { clientHeight: { value: 200 }, scrollHeight: { value: 1600 } })
+      input.element.scrollTop = 400
+      await input.trigger('scroll')
+      expect(preview.element.scrollTop).toBe(700)
+      await preview.trigger('scroll')
+      await preview.trigger('scroll')
+      expect(input.element.scrollTop).toBe(400)
+      preview.element.scrollTop = 1050
+      await preview.trigger('scroll')
+      expect(input.element.scrollTop).toBe(600)
+      await input.trigger('scroll')
+      expect(preview.element.scrollTop).toBe(1050)
+      input.element.scrollTop = 800
+      await input.trigger('scroll')
+      expect(preview.element.scrollTop).toBe(1400)
+      preview.element.scrollTop = 0
+      await preview.trigger('scroll')
+      expect(journal.get<HTMLElement>(scrollSelector).element.scrollTop).toBe(0)
+      preview.element.scrollTop = 700
+      await preview.trigger('scroll')
+      await wrapper.get(`.calendar-panel .day-cell[aria-label^="${other.format('YYYY年M月D日 ')}"]`).trigger('click')
+      await flushPromises()
+      expect(journal.get<HTMLElement>(scrollSelector).element.scrollTop).toBe(0)
+      expect(preview.element.scrollTop).toBe(0)
+      expect(journal.get('.markdown-editor').isVisible()).toBe(true)
+      expect(journal.get('.markdown-preview').isVisible()).toBe(true)
+      expect(wrapper.findAll('.module-panel')).toHaveLength(2)
+    } finally {
+      wrapper.unmount()
+    }
+  })
 
   it.each([true, false])(
     'merges old standalone previews into one journal when an editor exists=%s',
@@ -1123,6 +1159,8 @@ describe('modular home integration', () => {
         expect(wrapper.find('[data-module-id="editor-9"]').exists()).toBe(false)
         expect(wrapper.get('[data-module-id="editor"] .markdown-editor').isVisible()).toBe(true)
         expect(wrapper.find('.app-rail [aria-label="日报预览"]').exists()).toBe(false)
+        await wrapper.get('[data-module-id="editor"] .format-toggle').trigger('click')
+        await flushPromises()
         await wrapper.get('[data-module-id="editor"] .journal-split-toggle').trigger('click')
         expect(wrapper.get('[data-module-id="editor"] .markdown-preview').isVisible()).toBe(true)
       } finally {
@@ -1131,23 +1169,24 @@ describe('modular home integration', () => {
     },
   )
 
-  it('keeps empty and TXT drafts editable while previewing and preserves the split when switching formats', async () => {
+  it('hides the split toggle and closes split preview when switching from MD to TXT', async () => {
     const wrapper = await openDemoWorkspace()
     try {
       const journal = wrapper.get('[data-module-id="editor"]')
+      expect(journal.get('.format-toggle').text()).toBe('TXT')
+      expect(journal.find('.journal-split-toggle').exists()).toBe(false)
+      await journal.get('.format-toggle').trigger('click')
+      await flushPromises()
+      expect(journal.get('.format-toggle').text()).toBe('MD')
+      expect(journal.find('.journal-split-toggle').exists()).toBe(true)
       await journal.get('.journal-split-toggle').trigger('click')
       expect(journal.get('.markdown-editor').isVisible()).toBe(true)
       expect(journal.get('.markdown-preview').isVisible()).toBe(true)
       await journal.get('.format-toggle').trigger('click')
       await flushPromises()
-      expect(journal.get('.format-toggle').text()).toBe('MD')
-      await journal.get('.format-toggle').trigger('click')
-      await flushPromises()
       expect(journal.get('.format-toggle').text()).toBe('TXT')
-      expect(journal.get('.journal-split-toggle').attributes('aria-pressed')).toBe('true')
-      await journal.get('.markdown-editor').setValue('# 纯文本 <b>标签</b>')
-      expect(journal.get('.markdown-preview .range-text').text()).toBe('# 纯文本 <b>标签</b>')
-      expect(journal.find('.markdown-preview b').exists()).toBe(false)
+      expect(journal.find('.journal-split-toggle').exists()).toBe(false)
+      expect(journal.get('.markdown-preview').isVisible()).toBe(false)
       expect(invoke.mock.calls.some(([command]) => command === 'create_entry')).toBe(false)
     } finally {
       wrapper.unmount()
@@ -1897,7 +1936,13 @@ describe('modular home integration', () => {
     expect(invoke).toHaveBeenCalledWith('save_workspace_settings', {
       workspacePath: DEMO_WORKSPACE,
       settings: expect.objectContaining({
-        appearance: { scale: 110, rail: 'right', railHoldDelayMs: 2000, railHoldDurationMs: 2000 },
+        appearance: {
+          scale: 110,
+          rail: 'right',
+          railHoldDelayMs: 2000,
+          railHoldDurationMs: 2000,
+          moduleToolsMode: 'floating',
+        },
       }),
     })
     expect(wrapper.find('.settings-viewport').attributes('inert')).toBeUndefined()
@@ -2142,7 +2187,13 @@ describe('rail side preference', () => {
       expect(invoke).toHaveBeenCalledWith('save_workspace_settings', {
         workspacePath: DEMO_WORKSPACE,
         settings: expect.objectContaining({
-          appearance: { scale: 100, rail: 'right', railHoldDelayMs: 700, railHoldDurationMs: 3800 },
+          appearance: {
+            scale: 100,
+            rail: 'right',
+            railHoldDelayMs: 700,
+            railHoldDurationMs: 3800,
+            moduleToolsMode: 'floating',
+          },
         }),
       })
       expect(wrapper.getComponent({ name: 'AppRail' }).props('holdDelayMs')).toBe(700)
@@ -2167,5 +2218,199 @@ describe('rail side preference', () => {
     expect(wrapper.find('.app-shell').classes()).toContain('rail-left')
     expect(wrapper.find('.app-rail').exists()).toBe(true)
     wrapper.unmount()
+  })
+
+  it('switches module floating tools between floating mode and header dropdown mode in general settings', async () => {
+    invoke.mockImplementation(async (command: string, args?: { settings: WorkspaceSettings }) =>
+      command === 'save_workspace_settings' ? args!.settings : commandResult(command),
+    )
+    const wrapper = await openDemoWorkspace()
+    try {
+      const editorPanel = panel(wrapper, 'editor')
+      expect(editorPanel.find('.editor-body-tools').exists()).toBe(true)
+      expect(editorPanel.find('.module-tools-button').exists()).toBe(false)
+
+      await wrapper.get('.app-rail [aria-label="设置"]').trigger('click')
+      await flushPromises()
+      await wrapper.get('[aria-controls="settings-panel-appearance"]').trigger('click')
+
+      const modeGroup = wrapper.get('[aria-labelledby="appearance-module-tools-label"]')
+      const headerOption = modeGroup.findAll('button').find((btn) => btn.text() === '标题栏收起')!
+      await headerOption.trigger('click')
+      await wrapper.get('.settings-savebar .settings-save-button').trigger('click')
+      await flushPromises()
+
+      expect(invoke).toHaveBeenCalledWith('save_workspace_settings', {
+        workspacePath: DEMO_WORKSPACE,
+        settings: expect.objectContaining({
+          appearance: expect.objectContaining({ moduleToolsMode: 'header' }),
+        }),
+      })
+
+      await wrapper.get('.app-rail [aria-label="设置"]').trigger('click')
+      await flushPromises()
+
+      expect(editorPanel.find('.editor-body-tools').exists()).toBe(false)
+      const actions = editorPanel.findAll('.module-panel-actions > button')
+      const toolsIdx = actions.findIndex((btn) => btn.classes('module-tools-button'))
+      const gearIdx = actions.findIndex((btn) => btn.classes('module-settings-button'))
+      expect(toolsIdx).toBeGreaterThanOrEqual(0)
+      expect(gearIdx).toBe(toolsIdx + 1)
+
+      await actions[toolsIdx]!.trigger('click')
+      await flushPromises()
+      const menu = wrapper.get('.module-tools-menu')
+      expect(menu.text()).toContain('切换为 Markdown')
+      const formatItem = menu.findAll('.module-tools-option').find((btn) => btn.text().includes('切换为 Markdown'))!
+      await formatItem.trigger('click')
+      await flushPromises()
+
+      expect(editorPanel.find('.format-actions').exists()).toBe(true)
+      expect(wrapper.get('.app-statusbar').text()).toContain('Markdown')
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('opens GitDraftPopover from header tools menu without marking the menu trigger checked', async () => {
+    invoke.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
+      if (command === 'load_git_settings') {
+        return {
+          executable: 'git',
+          includeMerges: false,
+          repositories: [
+            { id: 'one', name: '前端项目', path: '/tmp/frontend', author: '', branch: '' },
+            { id: 'two', name: '服务项目', path: '/tmp/backend', author: '', branch: '' },
+          ],
+        }
+      }
+      return command === 'save_workspace_settings' ? args!.settings : commandResult(command)
+    })
+    const wrapper = await openDemoWorkspace()
+    try {
+      await wrapper.get('.app-rail [aria-label="设置"]').trigger('click')
+      await flushPromises()
+      await wrapper.get('[aria-controls="settings-panel-appearance"]').trigger('click')
+      const modeGroup = wrapper.get('[aria-labelledby="appearance-module-tools-label"]')
+      const headerOption = modeGroup.findAll('button').find((btn) => btn.text() === '标题栏收起')!
+      await headerOption.trigger('click')
+      await wrapper.get('.settings-savebar .settings-save-button').trigger('click')
+      await flushPromises()
+      await wrapper.get('.app-rail [aria-label="设置"]').trigger('click')
+      await flushPromises()
+
+      const editorPanel = panel(wrapper, 'editor')
+      const toolsButton = editorPanel.get('.module-tools-button')
+      await toolsButton.trigger('click')
+      await flushPromises()
+
+      const menu = wrapper.get('.module-tools-menu')
+      const gitOption = menu
+        .findAll('.module-tools-option')
+        .find((btn) => btn.text().includes('从今日 Git 提交生成日报'))!
+      expect(gitOption.classes()).not.toContain('is-active')
+      expect(gitOption.find('.module-tools-option-check').exists()).toBe(false)
+
+      await gitOption.trigger('click')
+      await flushPromises()
+
+      const popover = document.querySelector<HTMLElement>('.git-draft-popover')
+      expect(popover).not.toBeNull()
+      expect(popover?.style.visibility).toBe('visible')
+      expect(popover?.textContent).toContain('选择 Git 仓库（2/2）')
+      expect(popover?.querySelector('.repo-dropdown-trigger')?.textContent).toContain('全部仓库（2）')
+
+      toolsButton.element.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+      await toolsButton.trigger('click')
+      await flushPromises()
+
+      expect(document.querySelector('.git-draft-popover')).toBeNull()
+      const reopenedOption = wrapper
+        .get('.module-tools-menu')
+        .findAll('.module-tools-option')
+        .find((btn) => btn.text().includes('从今日 Git 提交生成日报'))!
+      expect(reopenedOption.classes()).not.toContain('is-active')
+      expect(reopenedOption.find('.module-tools-option-check').exists()).toBe(false)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('directly inserts daily Git commits into journal without AI configured', async () => {
+    const date = dayjs().format('YYYYMMDD')
+    const entry = { date, filename: `${date}.txt`, format: 'txt', content: '', revision: 'v1' }
+    invoke.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
+      if (command === 'load_git_settings') {
+        return {
+          executable: 'git',
+          includeMerges: false,
+          repositories: [
+            { id: 'one', name: '前端项目', path: '/tmp/frontend', author: '', branch: '' },
+            { id: 'two', name: '服务项目', path: '/tmp/backend', author: '', branch: '' },
+          ],
+        }
+      }
+      if (command === 'list_entries') return [entry]
+      if (command === 'read_entry') return entry
+      if (command === 'read_git_daily_log') {
+        return {
+          date,
+          startDate: date,
+          endDate: date,
+          repositories: [
+            {
+              id: 'one',
+              name: '前端项目',
+              truncated: false,
+              duplicateCommits: 0,
+              commits: [
+                {
+                  hash: '111111111111',
+                  author: 'Dev',
+                  email: 'dev@test.com',
+                  committedAt: `${dayjs().format('YYYY-MM-DD')}T10:00:00Z`,
+                  message: 'feat: 支持非 AI 直接带入提交',
+                },
+              ],
+            },
+          ],
+        }
+      }
+      if (command === 'save_entry') return { ...entry, content: args!.content, revision: 'v2' }
+      return commandResult(command)
+    })
+
+    const wrapper = await openDemoWorkspace()
+    try {
+      const editorPanel = panel(wrapper, 'editor')
+      await editorPanel.get('.git-draft-button').trigger('click')
+      await flushPromises()
+
+      const popover = document.querySelector<HTMLElement>('.git-draft-popover')!
+      expect(popover).not.toBeNull()
+      const footerButtonLabels = [...popover.querySelectorAll<HTMLButtonElement>('.footer-actions button')].map((btn) =>
+        btn.textContent?.trim(),
+      )
+      expect(footerButtonLabels).toEqual(['取消', '直接生成', 'AI生成'])
+      const directBtn = popover.querySelector<HTMLButtonElement>('.popover-btn-direct')!
+      directBtn.click()
+      await flushPromises()
+
+      expect(invoke).toHaveBeenCalledWith('read_git_daily_log', {
+        workspacePath: DEMO_WORKSPACE,
+        date,
+        endDate: null,
+        repositoryIds: ['one', 'two'],
+      })
+      expect(invoke).not.toHaveBeenCalledWith('summarize_entries', expect.anything())
+      expect(invoke).toHaveBeenCalledWith(
+        'save_entry',
+        expect.objectContaining({
+          content: '前端项目\n1、feat: 支持非 AI 直接带入提交',
+        }),
+      )
+    } finally {
+      wrapper.unmount()
+    }
   })
 })

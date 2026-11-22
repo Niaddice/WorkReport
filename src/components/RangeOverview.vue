@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, useId, watch } from 'vue'
+import { computed, inject, onBeforeUnmount, ref, useId, watch } from 'vue'
 import dayjs from 'dayjs'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import { PhCircleNotch, PhColumns, PhFileText } from '@phosphor-icons/vue'
 import type { Document } from '../lib/workspace'
 import { useSplitPreviewScroll } from '../lib/useSplitPreviewScroll'
+import { MODULE_CONTEXT } from '../modules/context'
+import { useRegisterPanelTools } from '../modules/panelTools'
 
 const props = defineProps<{
   dates: string[]
@@ -16,6 +18,8 @@ const props = defineProps<{
   scrollSourceKey?: string
 }>()
 const emit = defineEmits<{ 'update:preview': [value: boolean] }>()
+const moduleContext = inject(MODULE_CONTEXT, null)
+const moduleToolsMode = computed(() => moduleContext?.moduleToolsMode?.value ?? 'floating')
 type RangeRun = { start: string; end: string }
 const sortedDocuments = computed(() => [...props.documents].sort((left, right) => right.date.localeCompare(left.date)))
 const viewport = ref<HTMLElement>()
@@ -96,6 +100,17 @@ function render(content: string) {
     FORBID_ATTR: ['style'],
   })
 }
+
+useRegisterPanelTools(() => [
+  {
+    id: 'range-split-preview',
+    label: props.preview ? '收起日报预览' : '左右分栏预览',
+    icon: PhColumns,
+    active: props.preview,
+    disabled: props.loading || !sortedDocuments.value.length,
+    onClick: () => emit('update:preview', !props.preview),
+  },
+])
 </script>
 
 <template>
@@ -103,7 +118,7 @@ function render(content: string) {
   <aside class="editor-panel range-overview" aria-label="框选日报合并预览" :aria-busy="loading">
     <header class="editor-heading range-heading">
       <h2 :title="rangeTooltip">{{ rangeLabel }}</h2>
-      <div class="editor-body-tools">
+      <div v-if="moduleToolsMode !== 'header'" class="editor-body-tools">
         <button
           type="button"
           class="editor-tool-button journal-split-toggle"
