@@ -155,16 +155,16 @@ async function copy() {
         </li>
       </ol>
       <template v-if="configuring">
-        <div class="summary-session-overview summary-session-overview-interactive">
+        <div class="summary-session-overview">
           <div>
             <span>总结日期</span><strong>{{ rangeLabel }}</strong>
           </div>
           <div>
-            <div class="summary-overview-header">
+            <div class="ai-overview-header">
               <span>{{ hasProviderSelect ? '使用 AI（仅本次）' : '使用 AI' }}</span>
               <button
                 type="button"
-                class="text-action summary-overview-action summary-configure-ai"
+                class="text-action ai-overview-action summary-configure-ai"
                 title="打开 AI 模型设置"
                 aria-label="打开 AI 设置"
                 :disabled="exporting"
@@ -176,7 +176,7 @@ async function copy() {
             <AppSelect
               v-if="hasProviderSelect"
               id="summary-session-provider"
-              class="summary-provider-select"
+              class="ai-overview-select summary-provider-select"
               :model-value="providerId ?? ''"
               :options="providerOptions"
               placeholder="选择本次使用的 AI"
@@ -323,55 +323,3 @@ async function copy() {
     </dialog>
   </Teleport>
 </template>
-
-<style scoped>
-.summary-session-overview-interactive {
-  grid-template-columns: minmax(120px, 0.9fr) minmax(195px, 1.15fr) minmax(170px, 1.15fr);
-  align-items: start;
-}
-
-.summary-overview-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-width: 0;
-}
-
-.summary-overview-action {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  font-size: var(--text-small);
-  white-space: nowrap;
-}
-
-.summary-provider-select {
-  width: min(100%, 12rem);
-  min-width: 0;
-}
-
-.summary-provider-select :deep(.app-select-trigger) {
-  height: 30px;
-  min-height: 30px;
-  padding: 0 10px;
-  border-radius: 8px;
-  font-size: var(--text-body);
-  font-weight: 500;
-}
-
-@media (max-width: 700px) {
-  .summary-session-overview-interactive {
-    grid-template-columns: 1fr;
-  }
-
-  .summary-session-overview-interactive > div {
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  .summary-provider-select {
-    width: 100%;
-  }
-}
-</style>

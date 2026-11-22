@@ -4086,8 +4086,32 @@ input[type='radio'] {
 }
 .excel-preview-dialog,
 .summary-generation-dialog {
-  width: min(1160px, calc(var(--viewport-width) - 48px));
+  width: min(920px, calc(var(--viewport-width) - 48px));
+  height: min(700px, calc(var(--viewport-height) - 48px));
+  padding: 22px 26px 20px;
+}
+.excel-preview-dialog:not(.is-inline):has(.excel-preview-stage) {
+  width: min(1140px, calc(var(--viewport-width) - 48px));
   height: min(780px, calc(var(--viewport-height) - 48px));
+}
+:is(.excel-preview-dialog:not(.is-inline), .summary-generation-dialog) .ai-dialog-heading {
+  justify-content: flex-start;
+  gap: 12px;
+}
+:is(.excel-preview-dialog:not(.is-inline), .summary-generation-dialog) .ai-dialog-heading > span {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--skin-subtle);
+  color: var(--skin-text-secondary);
+  font-size: var(--text-small);
+  font-weight: 500;
+}
+:is(.excel-preview-dialog:not(.is-inline), .summary-generation-dialog) .ai-dialog-heading > .toolbar-icon-button {
+  margin-left: auto;
+}
+:is(.excel-preview-dialog:not(.is-inline), .summary-generation-dialog) .ai-dialog-description {
+  margin: 8px 0 14px;
+  line-height: 1.65;
 }
 .excel-preview-meta {
   flex: 0 0 auto;
@@ -8472,8 +8496,8 @@ body.is-preview-window-resizing * {
   flex: 0 0 auto;
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
-  margin: 0 0 18px;
+  gap: 10px;
+  margin: 0 0 14px;
   padding: 0;
   list-style: none;
 }
@@ -8481,7 +8505,8 @@ body.is-preview-window-resizing * {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 10px 12px;
+  padding: 8px 12px;
+  border: 1px solid transparent;
   border-radius: 10px;
   background: var(--skin-subtle);
   color: var(--skin-text-muted);
@@ -8498,6 +8523,7 @@ body.is-preview-window-resizing * {
   font-size: var(--text-small);
 }
 :is(.excel-workflow-steps, .summary-workflow-steps) .is-current {
+  border-color: var(--skin-accent-border);
   background: var(--skin-accent-soft);
   color: var(--skin-accent);
   font-weight: 500;
@@ -8512,12 +8538,14 @@ body.is-preview-window-resizing * {
 :is(.excel-session-overview, .summary-session-overview) {
   flex: 0 0 auto;
   display: grid;
-  grid-template-columns: 1.4fr 1fr 1fr;
-  gap: 12px;
-  margin-bottom: 18px;
-  padding: 14px 16px;
+  grid-template-columns: minmax(140px, 0.95fr) minmax(205px, 1.1fr) minmax(205px, 1.15fr);
+  align-items: start;
+  gap: 14px;
+  margin-bottom: 14px;
+  padding: 12px 16px;
   border: 1px solid var(--skin-border);
   border-radius: 12px;
+  background: var(--skin-surface);
 }
 :is(.excel-session-overview, .summary-session-overview) > div {
   min-width: 0;
@@ -8525,17 +8553,58 @@ body.is-preview-window-resizing * {
   flex-direction: column;
   gap: 6px;
 }
+:is(.excel-session-overview, .summary-session-overview) > div + div {
+  padding-left: 14px;
+  border-left: 1px solid var(--skin-subtle);
+}
+:is(.excel-session-overview, .summary-session-overview) > div > span:first-child,
+.ai-overview-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  min-height: 22px;
+}
 :is(.excel-session-overview, .summary-session-overview) span {
   font-size: var(--text-small);
   color: var(--skin-text-muted);
 }
 :is(.excel-session-overview, .summary-session-overview) strong {
+  display: flex;
+  align-items: center;
+  min-height: 30px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: var(--text-body);
   font-weight: 500;
   color: var(--skin-text-body);
+}
+.ai-overview-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.ai-overview-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: var(--text-small);
+  white-space: nowrap;
+}
+.ai-overview-select {
+  width: min(100%, 12rem);
+  min-width: 0;
+}
+.ai-overview-select .app-select-trigger {
+  height: 30px;
+  min-height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  font-size: var(--text-body);
+  font-weight: 500;
 }
 :is(.excel-generation-editor, .summary-generation-editor) {
   flex: 1;
@@ -8651,8 +8720,8 @@ body.is-preview-window-resizing * {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 10px;
-  margin-top: 16px;
-  padding-top: 14px;
+  margin-top: 12px;
+  padding-top: 12px;
   border-top: 1px solid var(--skin-border);
 }
 :is(.excel-generation-actions, .summary-generation-actions) .ai-dialog-confirm-actions {
@@ -8667,7 +8736,7 @@ body.is-preview-window-resizing * {
   flex: 0 0 auto;
   max-height: 140px;
   overflow: auto;
-  margin-bottom: 14px;
+  margin-bottom: 12px;
   color: var(--skin-text-secondary);
   font-size: var(--text-small);
 }
@@ -8688,11 +8757,19 @@ body.is-preview-window-resizing * {
 @media (max-width: 700px) {
   :is(.excel-session-overview, .summary-session-overview) {
     grid-template-columns: 1fr;
-    gap: 8px;
+    gap: 10px;
   }
-  :is(.excel-session-overview, .summary-session-overview) > div {
-    flex-direction: row;
-    justify-content: space-between;
+  :is(.excel-session-overview, .summary-session-overview) > div + div {
+    padding-left: 0;
+    padding-top: 10px;
+    border-left: 0;
+    border-top: 1px solid var(--skin-subtle);
+  }
+  :is(.excel-session-overview, .summary-session-overview) strong {
+    min-height: 24px;
+  }
+  .ai-overview-select {
+    width: 100%;
   }
   :is(.excel-workflow-steps, .summary-workflow-steps) li {
     padding: 8px 6px;

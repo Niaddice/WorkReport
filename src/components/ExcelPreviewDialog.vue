@@ -243,16 +243,16 @@ function styleText(style: ExcelPreviewStyle): string {
         </li>
       </ol>
       <template v-if="configuring">
-        <div class="excel-session-overview excel-session-overview-interactive">
+        <div class="excel-session-overview">
           <div>
             <span>报告日期</span><strong>{{ scopeLabel }}</strong>
           </div>
           <div>
-            <div class="excel-overview-header">
+            <div class="ai-overview-header">
               <span>{{ hasProviderSelect ? '使用 AI（仅本次）' : '使用 AI' }}</span>
               <button
                 type="button"
-                class="text-action excel-overview-action excel-configure-ai"
+                class="text-action ai-overview-action excel-overview-action excel-configure-ai"
                 title="打开 AI 模型设置"
                 aria-label="打开 AI 设置"
                 :disabled="preparing || exporting"
@@ -264,7 +264,7 @@ function styleText(style: ExcelPreviewStyle): string {
             <AppSelect
               v-if="hasProviderSelect"
               id="excel-session-provider"
-              class="excel-overview-select"
+              class="ai-overview-select excel-overview-select"
               :model-value="providerId ?? ''"
               :options="providerOptions"
               placeholder="选择本次使用的 AI"
@@ -275,12 +275,12 @@ function styleText(style: ExcelPreviewStyle): string {
             <strong v-else>{{ activeProviderLabel || '尚未配置' }}</strong>
           </div>
           <div>
-            <div class="excel-overview-header">
+            <div class="ai-overview-header">
               <span>Excel 模板</span>
-              <span class="excel-overview-actions">
+              <span class="ai-overview-actions">
                 <button
                   type="button"
-                  class="text-action excel-overview-action excel-pick-template"
+                  class="text-action ai-overview-action excel-overview-action excel-pick-template"
                   title="选择本地 .xlsx 模板文件"
                   aria-label="选择 Excel 模板文件"
                   :disabled="preparing || exporting"
@@ -290,7 +290,7 @@ function styleText(style: ExcelPreviewStyle): string {
                 </button>
                 <button
                   type="button"
-                  class="text-action excel-overview-action excel-configure-excel"
+                  class="text-action ai-overview-action excel-overview-action excel-configure-excel"
                   title="打开 Excel 输出设置"
                   aria-label="打开 Excel 设置"
                   :disabled="preparing || exporting"
@@ -303,7 +303,7 @@ function styleText(style: ExcelPreviewStyle): string {
             <AppSelect
               v-if="hasTemplateSelect"
               id="excel-session-template"
-              class="excel-overview-select"
+              class="ai-overview-select excel-overview-select"
               :model-value="templatePath ?? ''"
               :options="templateOptions"
               placeholder="选择 Excel 模板"
@@ -435,7 +435,7 @@ function styleText(style: ExcelPreviewStyle): string {
               <strong v-else :title="activeTemplateLabel">{{ activeTemplateLabel || '尚未选择模板' }}</strong>
               <button
                 type="button"
-                class="text-action excel-overview-action"
+                class="text-action ai-overview-action excel-overview-action"
                 title="选择本地 .xlsx 模板文件"
                 aria-label="选择 Excel 模板文件"
                 :disabled="preparing || exporting"
@@ -445,7 +445,7 @@ function styleText(style: ExcelPreviewStyle): string {
               </button>
               <button
                 type="button"
-                class="text-action excel-overview-action"
+                class="text-action ai-overview-action excel-overview-action"
                 title="打开 Excel 输出设置"
                 aria-label="打开 Excel 设置"
                 :disabled="preparing || exporting"
@@ -468,7 +468,7 @@ function styleText(style: ExcelPreviewStyle): string {
               />
               <button
                 type="button"
-                class="text-action excel-overview-action"
+                class="text-action ai-overview-action excel-overview-action"
                 title="打开 AI 模型设置"
                 aria-label="打开 AI 设置"
                 :disabled="preparing || exporting"

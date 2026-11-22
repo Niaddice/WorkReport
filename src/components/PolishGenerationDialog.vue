@@ -11,6 +11,7 @@ import {
   PhCircleNotch,
   PhCopy,
   PhFileText,
+  PhGearSix,
   PhMagicWand,
   PhX,
 } from '@phosphor-icons/vue'
@@ -193,18 +194,29 @@ async function copy() {
             ><strong>{{ targetLabel }}</strong>
           </div>
           <div>
-            <span>{{ hasProviderSelect ? '使用 AI（仅本次有效）' : '使用 AI' }}</span>
+            <div class="ai-overview-header">
+              <span>{{ hasProviderSelect ? '使用 AI（仅本次有效）' : '使用 AI' }}</span>
+              <button
+                type="button"
+                class="text-action ai-overview-action polish-configure-ai"
+                title="打开 AI 模型设置"
+                aria-label="打开 AI 设置"
+                @click="emit('configure')"
+              >
+                <PhGearSix :size="13" aria-hidden="true" />设置
+              </button>
+            </div>
             <AppSelect
               v-if="hasProviderSelect"
               id="polish-session-provider"
-              class="polish-provider-select"
+              class="ai-overview-select polish-provider-select"
               :model-value="providerId ?? ''"
               :options="providerOptions"
               placeholder="选择本次使用的 AI"
               aria-label="选择本次润色使用的 AI"
               @update:model-value="emit('update:providerId', $event)"
             />
-            <strong v-else>{{ provider || '尚未配置' }}</strong>
+            <strong v-else>{{ activeProviderLabel || '尚未配置' }}</strong>
           </div>
           <div>
             <span>润色范围</span><strong>{{ scopeLabel }}</strong>
@@ -398,25 +410,6 @@ async function copy() {
 </template>
 
 <style scoped>
-.polish-session-overview {
-  grid-template-columns: minmax(120px, 0.9fr) minmax(180px, 1.15fr) minmax(170px, 1.15fr);
-  align-items: start;
-}
-
-.polish-provider-select {
-  width: min(100%, 12rem);
-  min-width: 0;
-}
-
-.polish-provider-select :deep(.app-select-trigger) {
-  height: 30px;
-  min-height: 30px;
-  padding: 0 10px;
-  border-radius: 8px;
-  font-size: var(--text-body);
-  font-weight: 500;
-}
-
 .polish-editor-heading-actions {
   display: inline-flex;
   align-items: center;
@@ -433,27 +426,6 @@ async function copy() {
 .polish-prompt-reset:disabled {
   opacity: 0.45;
   cursor: default;
-}
-
-@media (max-width: 700px) {
-  .polish-session-overview {
-    grid-template-columns: 1fr;
-  }
-
-  .polish-session-overview > div {
-    align-items: center;
-    gap: 12px;
-  }
-
-  .polish-session-overview > div > span {
-    flex-shrink: 0;
-    white-space: nowrap;
-  }
-
-  .polish-provider-select {
-    width: min(12rem, 58%);
-    min-width: 0;
-  }
 }
 
 .polish-result-bar {

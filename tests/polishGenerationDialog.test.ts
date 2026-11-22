@@ -130,6 +130,9 @@ describe('PolishGenerationDialog', () => {
     await flushPromises()
 
     expect(wrapper.emitted('update:providerId')).toEqual([['ai-2']])
+
+    dialog.querySelector<HTMLButtonElement>('.polish-configure-ai')!.click()
+    expect(wrapper.emitted('configure')).toHaveLength(1)
   })
 
   it('resets temporary prompt back to default or configured preset value on reset click', async () => {
