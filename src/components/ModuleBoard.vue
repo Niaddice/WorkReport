@@ -18,8 +18,6 @@ import type { DropSide, Layout, LayoutGutter, LayoutMetrics, LayoutSlot, ModuleI
 
 const props = defineProps<{
   layout: Layout
-  /** 工作空间变化时关闭最大化浮层，避免把旧窗口状态带到新空间。 */
-  workspacePath?: string
   moduleToolsMode?: ModuleToolsMode
 }>()
 const emit = defineEmits<{
@@ -521,13 +519,6 @@ watch(
     if (!activeModule.value || !ids.includes(activeModule.value)) resetActiveModule()
   },
   { immediate: true },
-)
-watch(
-  () => props.workspacePath,
-  () => {
-    void restoreMaximized(true)
-    resetActiveModule()
-  },
 )
 
 function onWindowBlur() {

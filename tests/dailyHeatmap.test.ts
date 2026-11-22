@@ -22,7 +22,7 @@ afterEach(() => {
 
 function heatmap(entries: Entry[] = [], today = '20261101') {
   const wrapper = mount(DailyHeatmap, {
-    props: { today, entries, workspacePath: '/tmp/activity' },
+    props: { today, entries },
   })
   wrappers.push(wrapper)
   return wrapper
@@ -172,10 +172,7 @@ describe('daily report heatmap', () => {
     const wrapper = heatmap(entries)
     await flushPromises()
 
-    expect(api.dailyActivity).toHaveBeenCalledWith(
-      '/tmp/activity',
-      activity.map((day) => day.date),
-    )
+    expect(api.dailyActivity).toHaveBeenCalledWith(activity.map((day) => day.date))
     expect(wrapper.get('.heatmap-heading').text()).toContain('已记录 6 天')
     for (const [date, level] of [
       ['20261025', '1'],
@@ -222,7 +219,7 @@ describe('daily report heatmap', () => {
     expect(document.body.querySelector('.heatmap-tooltip')).toBeNull()
   })
 
-  it('refreshes after a report is saved and does not let a previous workspace overwrite current results', async () => {
+  it('refreshes after a report is saved and discards stale responses', async () => {
     let finishOld!: (value: DailyActivity[]) => void
     vi.mocked(api.dailyActivity)
       .mockImplementationOnce(
@@ -234,7 +231,7 @@ describe('daily report heatmap', () => {
       .mockResolvedValueOnce([{ date: '20261101', wordCount: 200 }])
       .mockResolvedValueOnce([{ date: '20261101', wordCount: 1500 }])
     const wrapper = heatmap([entry('20261101')])
-    await wrapper.setProps({ workspacePath: '/tmp/new-workspace' })
+    await wrapper.setProps({ entries: [entry('20261101')] })
     await flushPromises()
     expect(cell(wrapper, '20261101').attributes('data-level')).toBe('2')
 
@@ -245,7 +242,7 @@ describe('daily report heatmap', () => {
     await wrapper.setProps({ entries: [entry('20261101')] })
     await flushPromises()
     expect(cell(wrapper, '20261101').attributes('data-level')).toBe('4')
-    expect(api.dailyActivity).toHaveBeenLastCalledWith('/tmp/new-workspace', ['20261101'])
+    expect(api.dailyActivity).toHaveBeenLastCalledWith(['20261101'])
   })
 
   it('keeps recording dates visible if counts cannot be loaded and updates the window at midnight', async () => {

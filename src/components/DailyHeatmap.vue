@@ -6,7 +6,7 @@ import { heatmapGrid, type HeatmapGrid } from '../lib/heatmapLayout'
 import { api, type Entry } from '../lib/workspace'
 import { buttonTooltipPosition } from '../lib/tooltipPosition'
 
-const props = defineProps<{ today: string; entries: Entry[]; workspacePath: string }>()
+const props = defineProps<{ today: string; entries: Entry[] }>()
 const scroller = ref<HTMLElement>()
 const viewport = ref({ width: 0, height: 0, boxWidth: 0, boxHeight: 0 })
 const counts = shallowRef(new Map<string, number | null>())
@@ -160,26 +160,22 @@ onBeforeUnmount(() => {
 })
 
 watch(
-  [() => props.workspacePath, () => props.entries, dates],
-  async ([path, , visibleDates], previous, onCleanup) => {
+  [() => props.entries, dates],
+  async ([, visibleDates], _previous, onCleanup) => {
     let active = true
     onCleanup(() => {
       active = false
     })
-    if (path !== previous?.[0]) {
-      counts.value = new Map()
-      hideDayTooltip()
-    }
     error.value = false
     const requested = visibleDates.filter((date) => recorded.value.has(date))
-    if (!path || !requested.length) {
+    if (!requested.length) {
       counts.value = new Map()
       loading.value = false
       return
     }
     loading.value = true
     try {
-      const activity = await api.dailyActivity(path, requested)
+      const activity = await api.dailyActivity(requested)
       if (active) counts.value = new Map(activity.map((day) => [day.date, day.wordCount]))
     } catch {
       if (active) {

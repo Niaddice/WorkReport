@@ -1,113 +1,31 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
+import { save } from '@tauri-apps/plugin-dialog'
 import { ref } from 'vue'
 import { summaryExportContent } from './summary'
-import { DEFAULT_FILE_SETTINGS, type FileRule } from './fileSettings'
 
-export interface SummaryOutputSettings {
-  outputDirectory: string
-}
 export interface SummaryExportResult {
   filename: string
   path: string
 }
 export type SummaryExportFormat = 'md' | 'txt'
-export const DEFAULT_SUMMARY_OUTPUT_SETTINGS: SummaryOutputSettings = { outputDirectory: 'summary' }
-export const SUMMARY_OUTPUT_STORAGE_KEY = 'work-report.summary-output-preview'
-
-function cloneSettings(value: SummaryOutputSettings): SummaryOutputSettings {
-  return {
-    outputDirectory:
-      value.outputDirectory.trim() === '总结' ? DEFAULT_SUMMARY_OUTPUT_SETTINGS.outputDirectory : value.outputDirectory,
-  }
-}
-
-function readPreviewSettings(): SummaryOutputSettings {
-  const saved = globalThis.localStorage.getItem(SUMMARY_OUTPUT_STORAGE_KEY)
-  if (saved) {
-    try {
-      const value: unknown = JSON.parse(saved)
-      if (
-        value &&
-        typeof value === 'object' &&
-        'outputDirectory' in value &&
-        typeof value.outputDirectory === 'string' &&
-        value.outputDirectory.trim()
-      )
-        return cloneSettings(value as SummaryOutputSettings)
-    } catch {
-      /* An invalid browser preference falls back to the default directory. */
-    }
-  }
-  return cloneSettings(DEFAULT_SUMMARY_OUTPUT_SETTINGS)
-}
 
 export function useSummaryOutput() {
-  const settings = ref<SummaryOutputSettings>(cloneSettings(DEFAULT_SUMMARY_OUTPUT_SETTINGS))
-  const fileRule = ref<FileRule>({ ...DEFAULT_FILE_SETTINGS.summary })
   const loading = ref(false)
   const error = ref('')
   const exporting = ref(false)
   const result = ref<SummaryExportResult | null>(null)
   const exportError = ref('')
-  const opening = ref(false)
-  const openError = ref('')
-  let loadTask: Promise<boolean> | undefined
-  let scope = 0
   let presentationRevision = 0
   let operationId = 0
   let activeExport: number | undefined
-  let activeOpen: number | undefined
 
-  /** Clear a previous dialog's feedback without treating an actual file write as canceled. */
   function clearExport() {
     presentationRevision++
     result.value = null
     exportError.value = ''
-    openError.value = ''
-  }
-
-  function load(): Promise<boolean> {
-    if (loadTask) return loadTask
-    const currentScope = scope
-    loading.value = true
-    error.value = ''
-    loadTask = (async () => {
-      try {
-        const value = await (isTauri()
-          ? invoke<SummaryOutputSettings>('load_summary_settings')
-          : Promise.resolve(readPreviewSettings()))
-        if (scope === currentScope) settings.value = cloneSettings(value)
-        return scope === currentScope
-      } catch (cause) {
-        if (scope === currentScope) error.value = `读取总结输出设置失败：${String(cause)}`
-        return false
-      } finally {
-        if (scope === currentScope) {
-          loading.value = false
-          loadTask = undefined
-        }
-      }
-    })()
-    return loadTask
-  }
-
-  /** Reset state immediately so late callbacks cannot reuse another workspace's directory. */
-  function reload(): Promise<boolean> {
-    scope++
-    clearExport()
-    loadTask = undefined
-    activeExport = undefined
-    activeOpen = undefined
-    settings.value = cloneSettings(DEFAULT_SUMMARY_OUTPUT_SETTINGS)
-    fileRule.value = { ...DEFAULT_FILE_SETTINGS.summary }
-    exporting.value = false
-    opening.value = false
-    error.value = ''
-    return load()
   }
 
   async function exportSummary(
-    workspacePath: string,
     dates: string[],
     content: string,
     format: SummaryExportFormat,
@@ -120,31 +38,37 @@ export function useSummaryOutput() {
       exportError.value = '请在桌面应用中导出总结。'
       return false
     }
-    if (!workspacePath || !content.trim()) {
-      exportError.value = '请先打开工作空间并生成总结。'
+    if (!content.trim()) {
+      exportError.value = '总结内容为空，无法导出。'
       return false
     }
-    const currentScope = scope
+    const sorted = [...new Set(dates)].sort()
+    const start = sorted[0] ?? 'summary'
+    const end = sorted[sorted.length - 1] ?? start
+    const defaultName = start === end ? `总结_${start}.${format}` : `总结_${start}-${end}.${format}`
+
     const currentPresentation = presentationRevision
     const id = ++operationId
     activeExport = id
     exporting.value = true
-    const current = () => scope === currentScope && presentationRevision === currentPresentation
+    const current = () => presentationRevision === currentPresentation
     try {
-      if (!(await load()) || scope !== currentScope) {
-        if (current()) exportError.value = error.value
-        return false
-      }
-      // Closing the dialog before the write starts must not start a hidden export.
-      if (!current()) return false
-      const value = await invoke<SummaryExportResult>('export_summary', {
-        workspacePath,
-        dates: [...new Set(dates)].sort(),
-        content: summaryExportContent(content, format, mode),
-        format,
+      const targetPath = await save({
+        title: format === 'md' ? '导出总结为 Markdown' : '导出总结为纯文本',
+        defaultPath: defaultName,
+        filters: [
+          {
+            name: format === 'md' ? 'Markdown 文件' : '纯文本文件',
+            extensions: [format],
+          },
+        ],
       })
+      if (!targetPath || !current()) return false
+      const payload = summaryExportContent(content, format, mode)
+      await invoke<void>('export_text_file', { path: targetPath, content: payload })
       if (!current()) return false
-      result.value = value
+      const filename = targetPath.split(/[\\/]/).pop() || defaultName
+      result.value = { filename, path: targetPath }
       return true
     } catch (cause) {
       if (current()) exportError.value = `导出总结失败：${String(cause)}`
@@ -157,74 +81,13 @@ export function useSummaryOutput() {
     }
   }
 
-  async function openDirectory(workspacePath: string): Promise<boolean> {
-    if (activeOpen !== undefined) return false
-    openError.value = ''
-    if (!isTauri()) {
-      openError.value = '请在桌面应用中打开总结目录。'
-      return false
-    }
-    if (!workspacePath) {
-      openError.value = '请先打开工作空间。'
-      return false
-    }
-    const currentScope = scope
-    const currentPresentation = presentationRevision
-    const id = ++operationId
-    activeOpen = id
-    opening.value = true
-    const current = () => scope === currentScope && presentationRevision === currentPresentation
-    try {
-      if (!(await load()) || scope !== currentScope) {
-        if (current()) openError.value = error.value
-        return false
-      }
-      if (!current()) return false
-      await invoke<void>('open_summary_output_directory', { workspacePath })
-      return current()
-    } catch (cause) {
-      if (current()) openError.value = `打开总结目录失败：${String(cause)}`
-      return false
-    } finally {
-      if (activeOpen === id) {
-        activeOpen = undefined
-        opening.value = false
-      }
-    }
-  }
-
-  function acceptSaved(value: SummaryOutputSettings) {
-    scope++
-    clearExport()
-    loadTask = undefined
-    settings.value = cloneSettings(value)
-    loading.value = false
-    error.value = ''
-  }
-
-  function acceptFileSettings(value: FileRule) {
-    if (fileRule.value.directory === value.directory && fileRule.value.filenameTemplate === value.filenameTemplate)
-      return
-    fileRule.value = { ...value }
-    acceptSaved({ outputDirectory: value.directory })
-  }
-
   return {
-    settings,
-    fileRule,
     loading,
     error,
-    load,
-    reload,
     exportSummary,
     exporting,
     result,
     exportError,
     clearExport,
-    openDirectory,
-    opening,
-    openError,
-    acceptSaved,
-    acceptFileSettings,
   }
 }

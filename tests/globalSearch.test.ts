@@ -40,24 +40,25 @@ describe('global full-text search', () => {
     expect(searchShortcut({ key: 'k', metaKey: true, ctrlKey: false, altKey: false, shiftKey: true }, true)).toBe(false)
   })
 
-  it('shows recent journal entries when query is empty and searches journals and files with keyboard navigation', async () => {
+  it('shows recent journal entries when query is empty and searches journals and summaries with keyboard navigation', async () => {
     vi.useFakeTimers()
     const mockResults: SearchResultItem[] = [
       {
         kind: 'journal',
         date: '20261030',
-        path: '2026/20261030.md',
+        path: '20261030.md',
         title: '2026年10月30日',
         format: 'md',
         snippet: '完成了全局全文检索弹窗与后端索引',
         matchCount: 2,
       },
       {
-        kind: 'file',
-        date: null,
-        path: 'notes/架构说明.md',
-        title: '架构说明.md',
-        format: 'md',
+        kind: 'summary',
+        date: '20261028',
+        summaryId: 'sum-1',
+        path: '20261028 ~ 20261030',
+        title: '20261028 ~ 20261030 · AI',
+        format: null,
         snippet: '支持快捷键唤起全文检索',
         matchCount: 1,
       },
@@ -66,7 +67,6 @@ describe('global full-text search', () => {
 
     const wrapper = mount(GlobalSearchDialog, {
       props: {
-        workspacePath: '/tmp/demo-workspace',
         entries: demoEntries,
         isMac: true,
       },
@@ -77,19 +77,16 @@ describe('global full-text search', () => {
       wrapper.vm.open()
       await flushPromises()
 
-      // Empty query shows recent journals sorted newest first
       const initialItems = wrapper.findAll('.search-result-item')
       expect(initialItems).toHaveLength(2)
       expect(initialItems[0]!.text()).toContain('2026年10月30日')
 
-      // Type a search query
       const input = wrapper.get('input.search-input')
       await input.setValue('全文检索')
       vi.advanceTimersByTime(150)
       await flushPromises()
 
-      expect(invoke).toHaveBeenCalledWith('search_workspace', {
-        workspacePath: '/tmp/demo-workspace',
+      expect(invoke).toHaveBeenCalledWith('search_records', {
         query: '全文检索',
         limit: 50,
       })
@@ -98,11 +95,11 @@ describe('global full-text search', () => {
       expect(items).toHaveLength(2)
       expect(wrapper.findAll('mark.search-highlight').length).toBeGreaterThan(0)
 
-      // Filter by file only
+      // Filter by summary only
       const tabs = wrapper.findAll('[role="tab"]')
       await tabs[2]!.trigger('click')
       expect(wrapper.findAll('.search-result-item')).toHaveLength(1)
-      expect(wrapper.get('.search-result-item').text()).toContain('架构说明.md')
+      expect(wrapper.get('.search-result-item').text()).toContain('20261028 ~ 20261030')
 
       // Reset to all and navigate with ArrowDown + Enter
       await tabs[0]!.trigger('click')
@@ -110,7 +107,7 @@ describe('global full-text search', () => {
       await shell.trigger('keydown', { key: 'ArrowDown' })
       await shell.trigger('keydown', { key: 'Enter' })
 
-      expect(wrapper.emitted('selectFile')).toEqual([['notes/架构说明.md']])
+      expect(wrapper.emitted('selectSummary')).toEqual([['20261028']])
 
       // Navigate up to first item (journal) and press Enter
       await shell.trigger('keydown', { key: 'ArrowUp' })
@@ -118,7 +115,7 @@ describe('global full-text search', () => {
 
       expect(wrapper.emitted('selectJournal')).toEqual([['20261030']])
 
-      // Search for settings (e.g. '网络代理')
+      // Search for settings
       invoke.mockResolvedValue([])
       await input.setValue('代理')
       vi.advanceTimersByTime(150)
@@ -139,7 +136,6 @@ describe('global full-text search', () => {
         ],
       ])
 
-      // Switch to setting tab when empty
       await input.setValue('')
       vi.advanceTimersByTime(150)
       await flushPromises()

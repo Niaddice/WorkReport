@@ -25,7 +25,12 @@ import {
 import ModuleHelpPopover from './ModuleHelpPopover.vue'
 import { selectMenuPosition } from '../lib/select'
 import type { ModuleToolsMode } from '../lib/useAppearance'
-import { MODULE_PANEL_TOOLS, type PanelToolItem } from '../modules/panelTools'
+import {
+  MODULE_PANEL_HEADER_ACTIONS,
+  MODULE_PANEL_TOOLS,
+  type PanelHeaderActionItem,
+  type PanelToolItem,
+} from '../modules/panelTools'
 import type { ModuleId } from '../modules/types'
 
 const props = withDefaults(
@@ -47,7 +52,7 @@ const props = withDefaults(
     /** 悬浮功能按钮显示方式。 */
     moduleToolsMode?: ModuleToolsMode
   }>(),
-  { active: false, maximized: false, hasSettings: false, help: () => [], moduleToolsMode: 'floating' },
+  { active: false, maximized: false, hasSettings: false, help: () => [], moduleToolsMode: 'header' },
 )
 const emit = defineEmits<{
   activate: []
@@ -69,6 +74,17 @@ provide(MODULE_PANEL_TOOLS, (key, tools) => {
 })
 const registeredTools = computed(() => toolEntries.value.at(-1)?.tools.value ?? [])
 const showToolsButton = computed(() => props.moduleToolsMode === 'header' && registeredTools.value.length > 0)
+
+const headerActionEntries = shallowRef<{ key: symbol; actions: ComputedRef<PanelHeaderActionItem[]> }[]>([])
+provide(MODULE_PANEL_HEADER_ACTIONS, (key, actions) => {
+  headerActionEntries.value = [...headerActionEntries.value, { key, actions }]
+  return () => {
+    headerActionEntries.value = headerActionEntries.value.filter((entry) => entry.key !== key)
+  }
+})
+const registeredHeaderActions = computed(() => headerActionEntries.value.at(-1)?.actions.value ?? [])
+const leftHeaderActions = computed(() => registeredHeaderActions.value.filter((action) => action.placement === 'left'))
+const rightHeaderActions = computed(() => registeredHeaderActions.value.filter((action) => action.placement !== 'left'))
 
 const toolsOpened = ref(false)
 const toolsButton = ref<HTMLButtonElement>()
@@ -232,12 +248,46 @@ function openHelp() {
     @focusin="emit('activate')"
   >
     <header class="module-panel-header" @pointerdown="onPointerDown">
+      <div v-if="leftHeaderActions.length" class="module-panel-left-actions">
+        <button
+          v-for="action in leftHeaderActions"
+          :key="action.id"
+          type="button"
+          class="module-panel-action module-header-custom-action"
+          :class="{ 'is-active': action.active, 'is-highlight': action.highlight }"
+          :data-header-action-id="action.id"
+          :aria-label="action.label"
+          :title="action.label"
+          :aria-haspopup="action.hasPopup"
+          :aria-expanded="action.hasPopup ? !!action.active : undefined"
+          :disabled="action.disabled"
+          @click="action.onClick($event.currentTarget as HTMLElement)"
+        >
+          <component :is="action.icon" :size="15" aria-hidden="true" />
+        </button>
+      </div>
       <div class="module-panel-tab">
         <component :is="icon" class="module-panel-icon" :size="15" aria-hidden="true" />
         <h2 class="module-panel-title">{{ title }}</h2>
         <slot name="subtitle" />
       </div>
       <div class="module-panel-actions">
+        <button
+          v-for="action in rightHeaderActions"
+          :key="action.id"
+          type="button"
+          class="module-panel-action module-header-custom-action"
+          :class="{ 'is-active': action.active, 'is-highlight': action.highlight }"
+          :data-header-action-id="action.id"
+          :aria-label="action.label"
+          :title="action.label"
+          :aria-haspopup="action.hasPopup"
+          :aria-expanded="action.hasPopup ? !!action.active : undefined"
+          :disabled="action.disabled"
+          @click="action.onClick($event.currentTarget as HTMLElement)"
+        >
+          <component :is="action.icon" :size="15" aria-hidden="true" />
+        </button>
         <button
           v-if="showToolsButton"
           ref="toolsButton"

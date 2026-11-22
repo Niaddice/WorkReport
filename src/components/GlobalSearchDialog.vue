@@ -4,20 +4,21 @@ import {
   PhArrowElbowDownLeft,
   PhCalendarDots,
   PhCircleNotch,
-  PhFileText,
   PhGearSix,
   PhMagnifyingGlass,
+  PhSparkle,
   PhX,
 } from '@phosphor-icons/vue'
 import { createDialogMotion } from '../lib/dialogMotion'
 import { api, type Entry } from '../lib/workspace'
 import { searchSettings, SETTING_SEARCH_ENTRIES, type SettingSearchTarget } from '../lib/settingsSearch'
 
-export type SearchItemKind = 'journal' | 'file' | 'setting'
+export type SearchItemKind = 'journal' | 'summary' | 'setting'
 
 export interface UnifiedSearchItem {
   kind: SearchItemKind
   date?: string | null
+  summaryId?: string | null
   path: string
   title: string
   format?: 'md' | 'txt' | null
@@ -27,19 +28,18 @@ export interface UnifiedSearchItem {
 }
 
 const props = defineProps<{
-  workspacePath?: string
   entries: Entry[]
   isMac?: boolean
 }>()
 
 const emit = defineEmits<{
   selectJournal: [date: string]
-  selectFile: [path: string]
+  selectSummary: [date: string | null]
   selectSetting: [target: SettingSearchTarget]
   close: []
 }>()
 
-type FilterKind = 'all' | 'journal' | 'file' | 'setting'
+type FilterKind = 'all' | 'journal' | 'summary' | 'setting'
 
 const dialog = ref<HTMLDialogElement>()
 const searchInput = ref<HTMLInputElement>()
@@ -102,19 +102,19 @@ const baseItems = computed<UnifiedSearchItem[]>(() => {
 const counts = computed(() => {
   if (isSearching.value) {
     let journal = 0
-    let file = 0
+    let summary = 0
     let setting = 0
     for (const item of results.value) {
       if (item.kind === 'journal') journal++
       else if (item.kind === 'setting') setting++
-      else file++
+      else summary++
     }
-    return { all: results.value.length, journal, file, setting }
+    return { all: results.value.length, journal, summary, setting }
   }
   return {
     all: recentItems.value.length,
     journal: recentItems.value.length,
-    file: 0,
+    summary: 0,
     setting: allSettingItems.value.length,
   }
 })
@@ -160,7 +160,6 @@ function highlightText(text: string): HighlightPart[] {
 
 async function runSearch(rawQuery: string) {
   const trimmed = rawQuery.trim()
-  const workspacePath = props.workspacePath
   const revision = ++searchRevision
   if (!trimmed) {
     results.value = []
@@ -181,18 +180,10 @@ async function runSearch(rawQuery: string) {
     settingTarget: res.entry.target,
   }))
 
-  if (!workspacePath) {
-    results.value = matchedSettings
-    loading.value = false
-    error.value = ''
-    activeIndex.value = 0
-    return
-  }
-
   loading.value = true
   error.value = ''
   try {
-    const found = await api.search(workspacePath, trimmed, 50)
+    const found = await api.search(trimmed, 50)
     if (revision !== searchRevision) return
     results.value = [...matchedSettings, ...found]
     activeIndex.value = 0
@@ -224,17 +215,6 @@ watch(filter, () => {
   activeIndex.value = 0
 })
 
-watch(
-  () => props.workspacePath,
-  () => {
-    query.value = ''
-    results.value = []
-    error.value = ''
-    loading.value = false
-    activeIndex.value = 0
-  },
-)
-
 function scrollActiveIntoView() {
   void nextTick(() => {
     const activeEl = listRef.value?.querySelector<HTMLElement>(`[data-search-index="${activeIndex.value}"]`)
@@ -251,7 +231,7 @@ function chooseItem(item: UnifiedSearchItem | undefined) {
   } else if (item.kind === 'setting' && item.settingTarget) {
     emit('selectSetting', item.settingTarget)
   } else {
-    emit('selectFile', item.path)
+    emit('selectSummary', item.date ?? null)
   }
 }
 
@@ -333,7 +313,7 @@ onBeforeUnmount(() => {
             v-model="query"
             type="search"
             class="search-input"
-            placeholder="搜索设置、日报内容、日期（如 2026-10-30）或文件名…"
+            placeholder="搜索设置、日报或总结内容、日期（如 2026-10-30）…"
             aria-label="全局全文检索"
             autocomplete="off"
             spellcheck="false"
@@ -378,12 +358,12 @@ onBeforeUnmount(() => {
             type="button"
             role="tab"
             class="search-filter-pill"
-            :class="{ 'is-active': filter === 'file' }"
-            :aria-selected="filter === 'file'"
-            @click="filter = 'file'"
+            :class="{ 'is-active': filter === 'summary' }"
+            :aria-selected="filter === 'summary'"
+            @click="filter = 'summary'"
           >
-            <span>文件</span>
-            <span class="search-filter-count">{{ counts.file }}</span>
+            <span>总结</span>
+            <span class="search-filter-count">{{ counts.summary }}</span>
           </button>
           <button
             type="button"
@@ -405,10 +385,10 @@ onBeforeUnmount(() => {
       <div ref="listRef" class="search-results-body" role="listbox" aria-label="检索结果列表">
         <p v-if="error" class="search-empty-state is-error" role="alert">{{ error }}</p>
         <p v-else-if="!filteredItems.length && !loading" class="search-empty-state">
-          {{ isSearching ? '没有找到匹配的设置、日报或文件' : '当前工作空间还没有可展示的记录' }}
+          {{ isSearching ? '没有找到匹配的设置、日报或总结' : '当前数据库还没有可展示的记录' }}
         </p>
         <ul v-else class="search-result-list">
-          <li v-for="(item, index) in filteredItems" :key="`${item.kind}:${item.date ?? item.path}`">
+          <li v-for="(item, index) in filteredItems" :key="`${item.kind}:${item.summaryId ?? item.date ?? item.path}`">
             <button
               type="button"
               role="option"
@@ -422,7 +402,7 @@ onBeforeUnmount(() => {
               <span class="search-item-icon" :class="`is-${item.kind}`" aria-hidden="true">
                 <PhCalendarDots v-if="item.kind === 'journal'" :size="18" />
                 <PhGearSix v-else-if="item.kind === 'setting'" :size="18" />
-                <PhFileText v-else :size="18" />
+                <PhSparkle v-else :size="18" />
               </span>
               <span class="search-item-main">
                 <span class="search-item-title-row">
@@ -433,7 +413,7 @@ onBeforeUnmount(() => {
                     </template>
                   </strong>
                   <span class="search-item-tag">{{
-                    item.kind === 'journal' ? '日报' : item.kind === 'setting' ? '设置' : '文件'
+                    item.kind === 'journal' ? '日报' : item.kind === 'setting' ? '设置' : '总结'
                   }}</span>
                   <span class="search-item-path" :title="item.path">{{ item.path }}</span>
                   <span v-if="item.matchCount > 0" class="search-item-matches">{{ item.matchCount }} 处匹配</span>

@@ -4,7 +4,6 @@ import dayjs from 'dayjs'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { listen } from '@tauri-apps/api/event'
-import { open as pickDirectory } from '@tauri-apps/plugin-dialog'
 import { PhCircleNotch } from '@phosphor-icons/vue'
 import AppToolbar from './components/AppToolbar.vue'
 import AppRail from './components/AppRail.vue'
@@ -14,20 +13,16 @@ import ShortcutsDialog from './components/ShortcutsDialog.vue'
 import SettingsView from './components/SettingsView.vue'
 import SettingsDialog from './components/SettingsDialog.vue'
 import ModuleSettingsDialog from './components/ModuleSettingsDialog.vue'
-import WorkspaceGate from './components/WorkspaceGate.vue'
 import ConfirmDialog from './components/ConfirmDialog.vue'
 import SettingsLeaveDialog from './components/SettingsLeaveDialog.vue'
-import FileChangesDialog from './components/FileChangesDialog.vue'
-import WorkspaceSwitchDialog from './components/WorkspaceSwitchDialog.vue'
 import MessageHost from './components/MessageHost.vue'
 import ButtonTooltip from './components/ButtonTooltip.vue'
-import { api, type Document, type FileFormat } from './lib/workspace'
+import { api, type AppInfo, type Document, type FileFormat } from './lib/workspace'
 import { cheatsheetShortcut, historyShortcut, saveShortcut, searchShortcut } from './lib/shortcuts'
 import { installContextMenuGuard } from './lib/contextMenus'
 import TextContextMenu from './components/TextContextMenu.vue'
 import { useJournal } from './lib/useJournal'
-import { useWorkspaceDocument } from './lib/useWorkspaceDocument'
-import { aiSummarySource, plainTextSummary } from './lib/summary'
+import { aiSummarySource, organizeDirectSummary, plainTextSummary } from './lib/summary'
 import { aiProviderReady, useAi } from './lib/ai'
 import ModuleBoard from './components/ModuleBoard.vue'
 import LayoutDialog from './components/LayoutDialog.vue'
@@ -39,29 +34,16 @@ import type { SkinId } from './lib/skins'
 import { useAppearance } from './lib/useAppearance'
 import { validExcelDates, useExcel } from './lib/useExcel'
 import { useSummaryOutput } from './lib/useSummaryOutput'
-import { workspaceFilesApi, type FileRequest, type FileChangeResult } from './lib/workspaceFiles'
 import {
   settingsApi,
   cloneEditorSettings,
   DEFAULT_EDITOR_SETTINGS,
+  type AppSettings,
   type EditorSettings,
-  type WorkspaceSettings,
 } from './lib/settingsDraft'
 import type { GlobalSettingsSection } from './lib/settingsSections'
 import type { SettingSearchTarget } from './lib/settingsSearch'
-import {
-  cloneFileSettings,
-  fileSettingsApi,
-  FileChangesCancelled,
-  type FileSettings,
-  type FileChangesDecision,
-} from './lib/fileSettings'
-import {
-  databaseApi,
-  cloneDatabaseSettings,
-  DEFAULT_DATABASE_SETTINGS,
-  type DatabaseTransferResult,
-} from './lib/database'
+import { databaseApi, cloneDatabaseSettings, DEFAULT_DATABASE_SETTINGS } from './lib/database'
 import { dateKey } from './lib/calendar'
 import { useHolidays } from './lib/holidays'
 import { useHolidayReminder } from './lib/useHolidayReminder'
@@ -73,11 +55,9 @@ import UpdateDialog from './components/UpdateDialog.vue'
 
 const nativeApp = isTauri()
 const updater = useUpdater({ beforeInstall: prepareForUpdate })
-const workspaceDocument = useWorkspaceDocument((): string | undefined => journal.workspace.value?.path)
-const journal: ReturnType<typeof useJournal> = useJournal({ beforeFlush: workspaceDocument.flush })
-let fileOpenRevision = 0
+const journal: ReturnType<typeof useJournal> = useJournal()
 const {
-  workspace,
+  ready: journalReady,
   entries,
   selectedDate,
   document: activeDocument,
@@ -86,8 +66,6 @@ const {
   busy,
   saving,
   error,
-  backupWarning,
-  backupRetrying,
 } = journal
 const ai = useAi()
 const appearance = useAppearance()
@@ -98,8 +76,7 @@ const holidays = useHolidays()
 const git = useGit()
 const { state: holidayState, loading: holidayLoading, syncing: holidaySyncing, error: holidayError } = holidays
 const holidayReady = ref(false)
-const { settings: summaryOutputSettings } = summaryOutput
-const summaryWorkspacePath = ref('')
+const appInfo = ref<AppInfo | null>(null)
 const {
   settings: excelSettings,
   preparing: excelPreparing,
@@ -122,26 +99,10 @@ watch(
   },
   { immediate: true, flush: 'sync' },
 )
-// Settings live inside the workspace, so a newly opened workspace brings its own values.
-watch(workspace, (value, previous) => {
-  if (!value || value.path === previous?.path) return
-  moduleSettingsModule.value = null
-  workspaceDocument.clear()
-  fileOpenRevision++
-  fileSettings.value = cloneFileSettings()
-  editorSettings.value = cloneEditorSettings(DEFAULT_EDITOR_SETTINGS)
-  journal.setEditorSettings(editorSettings.value)
-  void loadWorkspaceSettings(true)
-})
 const { settings: aiSettings, error: aiSettingsError, defaultProvider, summaryVisible, summaryResult, summaryMode } = ai
 watch(summaryResult, () => summaryOutput.clearExport())
 const page = ref<'home' | 'settings'>('home')
-const recent = ref<string | null>(null)
 const startupPending = ref(nativeApp)
-const picking = ref(false)
-const workspaceSwitchDialog = ref<InstanceType<typeof WorkspaceSwitchDialog>>()
-const pendingWorkspaceSwitch = ref<{ path: string; sourcePath: string; sourceName: string } | null>(null)
-const workspaceSwitchError = ref('')
 const requestingAi = ref(false)
 const excelBusy = computed(() => excelGeneratingContent.value || excelPreparing.value || excelExporting.value)
 const summarySelectionDates = ref<string[]>([])
@@ -159,33 +120,23 @@ const settingsCloseTarget = ref<'settings' | 'close'>('settings')
 function settingsButtonRect() {
   return appRail.value?.getSettingsRect() ?? null
 }
-const fileSettings = ref<FileSettings>(cloneFileSettings())
-const settingsFilesError = ref('')
-const fileChangesDialog = ref<InstanceType<typeof FileChangesDialog>>()
-function acceptFileSettings(value: FileSettings) {
-  fileSettings.value = cloneFileSettings(value)
-  journal.setFileSettings(fileSettings.value)
-  excel.acceptFileSettings(fileSettings.value.excel)
-  summaryOutput.acceptFileSettings(fileSettings.value.summary)
-}
 const databaseSettings = ref(cloneDatabaseSettings(DEFAULT_DATABASE_SETTINGS))
 const databaseLoading = ref(false)
 const settingsDatabaseError = ref('')
 const databaseActivity = ref(false)
 const storageRefreshing = ref(false)
-const databaseBusy = computed(() => databaseActivity.value || storageRefreshing.value || backupRetrying.value)
-const storageMode = computed(() => (!databaseSettings.value.enabled ? 'files' : databaseSettings.value.mode))
+const databaseBusy = computed(() => databaseActivity.value || storageRefreshing.value)
 const editorSettings = ref(cloneEditorSettings(DEFAULT_EDITOR_SETTINGS))
 const editorLoading = ref(false)
 
-// 新建日报沿用「数据存储」里选定的默认格式；已有日报不受影响。
+// 新建日报沿用「编辑设置」里选定的默认格式；已有日报不受影响。
 watch(
   () => databaseSettings.value.defaultFormat,
   (format) => journal.setDefaultFormat(format),
   { immediate: true },
 )
 
-const workspaceSettings = computed<WorkspaceSettings>(() => ({
+const appSettings = computed<AppSettings>(() => ({
   appearance: {
     scale: appearanceScale.value,
     rail: appearanceRail.value,
@@ -195,12 +146,14 @@ const workspaceSettings = computed<WorkspaceSettings>(() => ({
   },
   ai: aiSettings.value,
   excel: excelSettings.value,
-  summary: summaryOutputSettings.value,
   database: databaseSettings.value,
   git: git.settings.value,
   editor: editorSettings.value,
-  files: fileSettings.value,
 }))
+const storageLabel = computed(() => 'SQLite 本地数据库')
+const statusStorageText = computed(
+  () => appInfo.value?.activeSqlitePath || appInfo.value?.defaultSqlitePath || 'workreport.sqlite',
+)
 const settingsReading = ref(false)
 const settingsSaving = ref(false)
 const settingsCommitting = computed(() => settingsSaving.value || (settingsView.value?.savingProxy ?? false))
@@ -211,7 +164,6 @@ const settingsLoading = computed(
     settingsReading.value ||
     appearanceLoading.value ||
     excel.loading.value ||
-    summaryOutput.loading.value ||
     databaseLoading.value ||
     git.loading.value ||
     editorLoading.value,
@@ -219,7 +171,6 @@ const settingsLoading = computed(
 const settingsDialogBusy = computed(
   () =>
     busy.value ||
-    picking.value ||
     settingsLoading.value ||
     settingsCommitting.value ||
     settingsLeaveBusy.value ||
@@ -228,7 +179,7 @@ const settingsDialogBusy = computed(
     excelBusy.value,
 )
 let settingsLoadRevision = 0
-type SettingsExit = 'home' | 'workspace' | 'close'
+type SettingsExit = 'home' | 'close'
 const settingsLeaveDialog = ref<InstanceType<typeof SettingsLeaveDialog>>()
 const skinDialog = ref<InstanceType<typeof SkinDialog>>()
 const searchDialog = ref<InstanceType<typeof GlobalSearchDialog>>()
@@ -244,7 +195,6 @@ const moduleLayout = useModuleLayout({
   onError: (message) => {
     layoutError.value = message
   },
-  workspacePath: () => workspace.value?.path ?? null,
 })
 const { layout: layoutTree, items: layoutItems, skin: activeSkin, savedLayouts } = moduleLayout
 const layoutDialog = ref<InstanceType<typeof LayoutDialog>>()
@@ -258,14 +208,6 @@ watch(
     document.documentElement.dataset.skin = skin
   },
   { immediate: true },
-)
-watch(
-  () => workspace.value?.path,
-  (path) => {
-    // 工作空间变了：先清掉旧空间布局，避免加载返回前把旧布局写进新空间。
-    moduleLayout.resetLocal()
-    if (path) void moduleLayout.load()
-  },
 )
 function openLayoutDialog() {
   layoutDialog.value?.open()
@@ -332,15 +274,7 @@ function closeSkinDialog() {
   void skinDialog.value?.close()
 }
 function openSearchDialog() {
-  if (
-    !workspace.value ||
-    page.value !== 'home' ||
-    busy.value ||
-    excelBusy.value ||
-    picking.value ||
-    moduleSettingsVisible.value
-  )
-    return
+  if (page.value !== 'home' || busy.value || excelBusy.value || moduleSettingsVisible.value) return
   searchDialog.value?.open()
 }
 function closeSearchDialog() {
@@ -354,9 +288,13 @@ async function onSearchSelectJournal(date: string) {
   moduleBoard.value?.reveal(editorModule?.id ?? 'editor', { focus: false })
   await selectReport(date)
 }
-async function onSearchSelectFile(path: string) {
+async function onSearchSelectSummary(date: string | null) {
   await searchDialog.value?.close()
-  await openWorkspaceFile(path)
+  const summaryModule = layoutItems.value.find((item) => moduleType(item.id) === 'summary')
+  if (!summaryModule) moduleLayout.add('summary')
+  await nextTick()
+  moduleBoard.value?.reveal(summaryModule?.id ?? 'summary', { focus: false })
+  if (date) await selectReport(date)
 }
 async function onSearchSelectSetting(target: SettingSearchTarget) {
   await searchDialog.value?.close()
@@ -371,10 +309,10 @@ async function onSearchSelectSetting(target: SettingSearchTarget) {
     await openModuleSettings(target.module, target.module, target.sectionId)
   }
 }
-/** 目录或历史记录里选择单篇表示聚焦这一天：先解除框选，避免总结 / Excel 仍按旧范围统计。 */
+/** 历史记录或检索选择单篇表示聚焦这一天：先解除框选，避免总结 / Excel 仍按旧范围统计。 */
 async function selectReport(date: string) {
   if (journal.appendingGit.value) return
-  if (date === selectedDate.value && !workspaceDocument.path.value && !rangeDates.value.length) return
+  if (date === selectedDate.value && !rangeDates.value.length) return
   if (rangeDates.value.length) {
     calendarHandle.value?.clearRange()
     clearRange()
@@ -395,6 +333,7 @@ const journalPreview = useJournalPreview(journal, {
   error: rangeError,
 })
 const excelBlockedReason = computed(() => {
+  if (!excelSettings.value.outputDirectory.trim()) return '使用前请先选定 Excel 输出目录。'
   if (!validExcelDates(summarySelectionDates.value)) return '请选择有效的日期或日期范围。'
   if (!defaultProvider.value) return '请先在设置中配置并选择默认 AI。'
   if (!excelSettings.value.templatePath) return '请先完成 Excel 输出设置。'
@@ -421,9 +360,8 @@ const holidayReminderText = computed(
   () =>
     `${now.value.year()} 年放假信息${holidayCurrentFailure.value ? '上次同步失败' : '尚未同步成功'}，请手动同步到日历。`,
 )
-const recentName = computed(() => recent.value?.split(/[\\/]/).filter(Boolean).at(-1))
 const greeting = computed(() => (now.value.hour() < 12 ? '上午好' : now.value.hour() < 18 ? '下午好' : '晚上好'))
-const documentKey = computed(() => `${workspace.value?.path ?? ''}/${selectedDate.value}`)
+const documentKey = computed(() => selectedDate.value)
 const backups = ref<Record<string, string>>({})
 const canRestore = computed(() => backups.value[documentKey.value] !== undefined)
 let unlistenClose: (() => void) | undefined
@@ -431,13 +369,11 @@ let unlistenHistory: (() => void) | undefined
 let removeContextMenuGuard: (() => void) | undefined
 let clockTimer: ReturnType<typeof setInterval> | undefined
 let updateTimer: ReturnType<typeof setTimeout> | undefined
-let appDisposed = false
 
 async function prepareForUpdate(): Promise<boolean> {
   if (
     journal.appendingGit.value ||
     busy.value ||
-    picking.value ||
     settingsLoading.value ||
     settingsCommitting.value ||
     settingsLeaveBusy.value ||
@@ -446,8 +382,7 @@ async function prepareForUpdate(): Promise<boolean> {
     ai.summaryGenerating.value ||
     summaryOutput.exporting.value ||
     excelBusy.value ||
-    moduleSettingsVisible.value ||
-    pendingWorkspaceSwitch.value
+    moduleSettingsVisible.value
   )
     return false
   if (!(await journal.flush())) throw new Error(error.value || '日报保存失败，请检查后重试。')
@@ -457,16 +392,12 @@ async function prepareForUpdate(): Promise<boolean> {
   return true
 }
 
-async function restoreRecentWorkspace() {
+async function refreshAppInfo() {
+  if (!nativeApp) return
   try {
-    const path = await api.recent()
-    if (appDisposed) return
-    recent.value = path
-    if (path) await openSelectedWorkspace(path)
-  } catch (cause) {
-    if (!appDisposed) journal.reportError(cause)
-  } finally {
-    if (!appDisposed) startupPending.value = false
+    appInfo.value = await api.appInfo()
+  } catch {
+    /* ignore */
   }
 }
 
@@ -475,7 +406,6 @@ async function navigate(target: 'home' | 'settings', closeTarget: 'settings' | '
   if (moduleSettingsModule.value) return
   if (
     busy.value ||
-    picking.value ||
     settingsCommitting.value ||
     settingsReading.value ||
     databaseBusy.value ||
@@ -490,7 +420,8 @@ async function navigate(target: 'home' | 'settings', closeTarget: 'settings' | '
   if (!(await journal.flush())) return
   page.value = target
   if (target === 'settings') {
-    await loadWorkspaceSettings(false)
+    await loadAllSettings(false)
+    await refreshAppInfo()
     await nextTick()
     settingsView.value?.reset()
   }
@@ -504,7 +435,6 @@ async function toggleSettings() {
   if (
     !settingsView.value ||
     busy.value ||
-    picking.value ||
     settingsLoading.value ||
     settingsCommitting.value ||
     settingsLeaveBusy.value ||
@@ -524,14 +454,14 @@ async function toggleSettings() {
 }
 /** 打开模块自己的设置弹窗；模块标题栏齿轮与模块内「设置」入口共用。 */
 async function openModuleSettings(module: ModuleType, source: ModuleId = module, initialSectionId?: string) {
-  if (busy.value || picking.value || settingsCommitting.value || databaseBusy.value || excelBusy.value) return
+  if (busy.value || settingsCommitting.value || databaseBusy.value || excelBusy.value) return
   if (page.value !== 'home') {
     await navigate('home')
     if ((page.value as string) !== 'home') return
   }
   settingsError.value = ''
-  if (!settingsReady.value) await loadWorkspaceSettings(false)
-  if (busy.value || picking.value) return
+  if (!settingsReady.value) await loadAllSettings(false)
+  if (busy.value) return
   moduleSettingsSource.value = source
   moduleSettingsInitialSection.value = initialSectionId ?? null
   moduleSettingsModule.value = module
@@ -551,9 +481,9 @@ async function openModuleGlobalSettings(section: GlobalSettingsSection) {
   await navigate('settings')
   if (page.value === 'settings') await settingsView.value?.navigate(section)
 }
-async function saveModuleSettings(settings: WorkspaceSettings): Promise<boolean> {
+async function saveModuleSettings(settings: AppSettings): Promise<boolean> {
   if (settingsCommitting.value || databaseBusy.value) return false
-  const savedOk = await saveWorkspaceSettings(settings)
+  const savedOk = await saveAppSettings(settings)
   if (savedOk) pushMessage({ tone: 'success', text: '设置已保存' })
   return savedOk
 }
@@ -563,6 +493,10 @@ async function openHolidaySettings() {
 async function openAiSettings() {
   await navigate('settings')
   if ((page.value as string) === 'settings') await settingsView.value?.navigate('ai')
+}
+async function openDatabaseSettings() {
+  await navigate('settings')
+  if ((page.value as string) === 'settings') await settingsView.value?.navigate('database', 'history-limit')
 }
 async function openExcelSettings() {
   await openModuleSettings('excel')
@@ -574,23 +508,35 @@ async function openEditorSettings() {
   await openModuleSettings('editor')
 }
 async function loadEditorSettings(): Promise<boolean> {
-  const path = workspace.value?.path
   editorLoading.value = true
   try {
     const stored = nativeApp
       ? await invoke<EditorSettings>('load_editor_settings')
       : cloneEditorSettings(DEFAULT_EDITOR_SETTINGS)
-    if (workspace.value?.path !== path) return false
     editorSettings.value = cloneEditorSettings(stored)
     journal.setEditorSettings(editorSettings.value)
     return true
   } catch {
     return false
   } finally {
-    if (workspace.value?.path === path) editorLoading.value = false
+    editorLoading.value = false
   }
 }
-async function loadWorkspaceSettings(reload: boolean): Promise<boolean> {
+async function loadDatabaseSettings(): Promise<boolean> {
+  databaseLoading.value = true
+  settingsDatabaseError.value = ''
+  try {
+    const stored = nativeApp ? await databaseApi.load() : cloneDatabaseSettings(DEFAULT_DATABASE_SETTINGS)
+    databaseSettings.value = cloneDatabaseSettings(stored)
+    return true
+  } catch (cause) {
+    settingsDatabaseError.value = `读取数据库设置失败：${String(cause)}`
+    return false
+  } finally {
+    databaseLoading.value = false
+  }
+}
+async function loadAllSettings(reload: boolean): Promise<boolean> {
   const revision = ++settingsLoadRevision
   settingsReading.value = true
   settingsReady.value = false
@@ -599,82 +545,40 @@ async function loadWorkspaceSettings(reload: boolean): Promise<boolean> {
     reload ? appearance.reload() : appearance.load(),
     reload ? ai.reload() : ai.load(),
     reload ? excel.reload() : excel.load(),
-    reload ? summaryOutput.reload() : summaryOutput.load(),
     loadDatabaseSettings(),
     git.load(),
-    loadFileSettings(revision),
     loadEditorSettings(),
   ])
   if (revision !== settingsLoadRevision) return false
   settingsReading.value = false
   settingsReady.value = results.every(Boolean)
-  if (results[6]) acceptFileSettings(fileSettings.value)
   if (!settingsReady.value)
     settingsError.value =
-      [
-        appearanceError.value,
-        aiSettingsError.value,
-        excel.error.value,
-        summaryOutput.error.value,
-        settingsDatabaseError.value,
-        settingsFilesError.value,
-        git.error.value,
-      ]
+      [appearanceError.value, aiSettingsError.value, excel.error.value, settingsDatabaseError.value, git.error.value]
         .filter(Boolean)
         .join('；') || '读取设置失败，请重新进入设置后重试。'
   return settingsReady.value
 }
-async function loadFileSettings(revision: number): Promise<boolean> {
-  const path = workspace.value?.path
-  settingsFilesError.value = ''
-  try {
-    const stored = nativeApp ? await fileSettingsApi.load() : cloneFileSettings()
-    if (workspace.value?.path !== path || revision !== settingsLoadRevision) return false
-    fileSettings.value = cloneFileSettings(stored)
-    return true
-  } catch (cause) {
-    if (workspace.value?.path === path && revision === settingsLoadRevision)
-      settingsFilesError.value = `读取目录设置失败：${String(cause)}`
-    return false
-  }
-}
-async function loadDatabaseSettings(): Promise<boolean> {
-  const path = workspace.value?.path
-  databaseLoading.value = true
-  settingsDatabaseError.value = ''
-  try {
-    const stored = nativeApp ? await databaseApi.load() : cloneDatabaseSettings(DEFAULT_DATABASE_SETTINGS)
-    if (workspace.value?.path !== path) return false
-    databaseSettings.value = cloneDatabaseSettings(stored)
-    return true
-  } catch (cause) {
-    if (workspace.value?.path === path) settingsDatabaseError.value = `读取数据库设置失败：${String(cause)}`
-    return false
-  } finally {
-    if (workspace.value?.path === path) databaseLoading.value = false
-  }
-}
-async function onDatabaseTransferred(result: DatabaseTransferResult) {
-  if (result.message) pushMessage({ tone: 'success', text: result.message })
+async function onBackupRestored() {
   storageRefreshing.value = true
   try {
-    databaseSettings.value = cloneDatabaseSettings(result.settings)
+    await loadAllSettings(true)
+    await refreshAppInfo()
     await nextTick()
     settingsView.value?.reset()
     clearRange()
     calendarHandle.value?.clearRange()
-    await journal.reload()
+    await journal.reload(true)
   } finally {
     storageRefreshing.value = false
   }
 }
-async function saveWorkspaceSettings(value: WorkspaceSettings): Promise<boolean> {
+async function saveAppSettings(value: AppSettings): Promise<boolean> {
   if (settingsCommitting.value || databaseBusy.value) return false
-  if (!workspace.value || !settingsReady.value) {
-    settingsError.value = '请先打开工作空间并完整读取设置后重试。'
+  if (!settingsReady.value) {
+    settingsError.value = '请先等待设置读取完成后重试。'
     return false
   }
-  const path = workspace.value.path
   settingsSaving.value = true
   settingsError.value = ''
   try {
@@ -683,43 +587,22 @@ async function saveWorkspaceSettings(value: WorkspaceSettings): Promise<boolean>
       return false
     }
     const storageChanged = JSON.stringify(value.database) !== JSON.stringify(databaseSettings.value)
-    const proposed = cloneFileSettings(value.files, value.summary.outputDirectory)
-    const filesChanged = JSON.stringify(proposed) !== JSON.stringify(fileSettings.value)
-    let fileChanges: FileChangesDecision | undefined
-    if (filesChanged) {
-      const plan = await fileSettingsApi.preview(path, proposed)
-      if (workspace.value?.path !== path) return false
-      let renameExisting = { journal: false, excel: false, summary: false }
-      if (
-        plan.directories.some((change) => change.fileCount > 0 || (change.targetFileCount ?? 0) > 0) ||
-        plan.filenames.length
-      ) {
-        const decision = await fileChangesDialog.value?.confirm(plan)
-        if (!decision) throw new FileChangesCancelled()
-        renameExisting = decision
-      }
-      fileChanges = { token: plan.token, renameExisting }
-    }
-    const stored = await settingsApi.save(path, { ...value, files: proposed }, fileChanges)
-    if (workspace.value?.path !== path) return false
+    const stored = await settingsApi.save(value)
     ai.acceptSaved(stored.ai)
     appearance.acceptSaved(stored.appearance)
     excel.acceptSaved(stored.excel)
-    summaryOutput.acceptSaved(stored.summary)
-    acceptFileSettings(cloneFileSettings(stored.files, stored.summary.outputDirectory))
     git.acceptSaved(stored.git)
     databaseSettings.value = cloneDatabaseSettings(stored.database)
     editorSettings.value = cloneEditorSettings(stored.editor)
     journal.setEditorSettings(editorSettings.value)
-    if (filesChanged) workspaceDocument.clear()
-    if (storageChanged || filesChanged) {
+    await refreshAppInfo()
+    if (storageChanged) {
       clearRange()
       calendarHandle.value?.clearRange()
-      await journal.reload()
+      await journal.reload(true)
     }
     return true
   } catch (cause) {
-    if (cause instanceof FileChangesCancelled) throw cause
     settingsError.value = `保存设置失败：${String(cause)}`
     return false
   } finally {
@@ -756,8 +639,7 @@ async function finishSettingsExit(save: boolean) {
     pendingSettingsExit.value = null
     const closing = settingsLeaveDialog.value?.close() ?? Promise.resolve(true)
     if (!(await closing)) return
-    if (action === 'workspace') await performChooseWorkspace()
-    else if (action === 'close') await closeWindow()
+    if (action === 'close') await closeWindow()
     else if (await journal.flush()) page.value = 'home'
   } finally {
     settingsLeaveBusy.value = false
@@ -770,115 +652,13 @@ async function closeWindow() {
   await excel.cancel()
   if (await journal.flush()) await getCurrentWindow().destroy()
 }
-async function chooseWorkspace() {
-  if (
-    picking.value ||
-    busy.value ||
-    settingsCommitting.value ||
-    settingsReading.value ||
-    databaseBusy.value ||
-    settingsLeaveBusy.value ||
-    summaryOutput.exporting.value ||
-    excelBusy.value
-  )
-    return
-  if (requestSettingsExit('workspace')) return
-  await performChooseWorkspace()
-}
-async function performChooseWorkspace() {
-  if (!nativeApp) {
-    journal.reportError('请在 Tauri 桌面应用中选择本地文件夹。使用 npm run app:dev 启动。')
-    return
-  }
-  if (!(await journal.flush())) return
-  picking.value = true
-  try {
-    const path = await pickDirectory({
-      directory: true,
-      multiple: false,
-      title: '选择 WorkReport 工作空间',
-      defaultPath: workspace.value?.path ?? recent.value ?? undefined,
-    })
-    if (appDisposed || typeof path !== 'string' || path === workspace.value?.path) return
-    if (workspace.value) {
-      pendingWorkspaceSwitch.value = { path, sourcePath: workspace.value.path, sourceName: workspace.value.name }
-      workspaceSwitchError.value = ''
-      await nextTick()
-      workspaceSwitchDialog.value?.open()
-    } else await openSelectedWorkspace(path)
-  } catch (cause) {
-    journal.reportError(cause)
-  } finally {
-    picking.value = false
-  }
-}
-async function openSelectedWorkspace(path: string, syncSettingsFrom?: string) {
-  const previous = workspace.value?.path
-  const opened = await journal.open(path, syncSettingsFrom)
-  if (!opened && (!workspace.value || workspace.value.path === previous)) return false
-  calendarHandle.value?.clearRange()
-  clearRange()
-  recent.value = workspace.value?.path ?? path
-  return true
-}
-function cancelWorkspaceSwitch() {
-  if (picking.value || busy.value) return
-  pendingWorkspaceSwitch.value = null
-  workspaceSwitchError.value = ''
-  void workspaceSwitchDialog.value?.close()
-}
-async function finishWorkspaceSwitch(sync: boolean) {
-  const pending = pendingWorkspaceSwitch.value
-  if (!pending || picking.value || busy.value) return
-  picking.value = true
-  workspaceSwitchError.value = ''
-  try {
-    if (!(await openSelectedWorkspace(pending.path, sync ? pending.sourcePath : undefined))) {
-      workspaceSwitchError.value = error.value || '工作空间未切换，请检查后重试。'
-      return
-    }
-    pendingWorkspaceSwitch.value = null
-    await workspaceSwitchDialog.value?.close()
-    if (sync) pushMessage({ tone: 'success', text: '设置已同步到新工作空间。' })
-  } finally {
-    picking.value = false
-  }
-}
 function showConfirmation() {
   confirmDialog.value?.open()
 }
 async function selectDate(date: string) {
   if (excelBusy.value || busy.value) return
   excelGenerationRevision++
-  const intent = ++fileOpenRevision
-  if (!(await workspaceDocument.flush()) || intent !== fileOpenRevision) return
-  workspaceDocument.clear()
   await journal.select(date)
-}
-async function openWorkspaceFile(path: string) {
-  if (busy.value || excelBusy.value || page.value !== 'home') return
-  const currentWorkspace = workspace.value?.path
-  const intent = ++fileOpenRevision
-  if (!(await journal.flush()) || intent !== fileOpenRevision || workspace.value?.path !== currentWorkspace) return
-  clearRange()
-  calendarHandle.value?.clearRange()
-  const editorModule = layoutItems.value.find((item) => moduleType(item.id) === 'editor')
-  if (!editorModule) moduleLayout.add('editor')
-  await nextTick()
-  if (intent !== fileOpenRevision) return
-  moduleBoard.value?.reveal(editorModule?.id ?? 'editor', { focus: false })
-  const value = await workspaceDocument.open(path)
-  if (intent !== fileOpenRevision) return
-  if (value?.journalDate) {
-    workspaceDocument.clear()
-    await selectReport(value.journalDate)
-  }
-}
-async function showJournal() {
-  if (busy.value || !(await journal.flush())) return
-  fileOpenRevision++
-  workspaceDocument.clear()
-  await journal.reload(true)
 }
 async function requestFormat(format: FileFormat) {
   if (isNewDraft.value) {
@@ -912,8 +692,7 @@ async function confirmModal() {
     }
     void confirmDialog.value?.close()
   } else {
-    if (workspaceDocument.path.value) await workspaceDocument.discardAndReload()
-    else await journal.reload()
+    await journal.reload()
     void confirmDialog.value?.close()
   }
 }
@@ -937,9 +716,7 @@ async function loadRange(dates: string[], duringGitAppend = false) {
     return
   }
   const revision = ++rangeRevision
-  fileOpenRevision++
   if (!(await journal.flush()) || revision !== rangeRevision) return
-  workspaceDocument.clear()
   excel.clearSelection()
   rangeDates.value = [...dates].sort()
   rangeDocuments.value = []
@@ -964,7 +741,6 @@ async function refreshHome() {
   if (excelBusy.value) return
   refreshRevision.value++
   if (rangeDates.value.length) await loadRange([...rangeDates.value])
-  else if (workspaceDocument.path.value) await workspaceDocument.reload()
   else await journal.refresh()
 }
 function performHistory(action: 'undo' | 'redo') {
@@ -982,17 +758,10 @@ function performHistory(action: 'undo' | 'redo') {
     document.querySelector('dialog[open]:not(.is-inline)')
   )
     return
-  if (workspaceDocument.path.value) {
-    if (workspaceDocument.document.value?.kind === 'text') {
-      if (action === 'undo') workspaceDocument.undo()
-      else workspaceDocument.redo()
-    }
-  } else if (action === 'undo') journal.undo()
+  if (action === 'undo') journal.undo()
   else journal.redo()
 }
 function onHistoryKeydown(event: KeyboardEvent) {
-  // WebKit can deliver shortcuts directly even when the native Edit menu is
-  // installed. Handle those DOM events as well as the native menu events.
   if (event.isComposing || event.keyCode === 229 || event.defaultPrevented) return
   if (searchShortcut(event, isMac)) {
     if (searchDialog.value?.isOpen()) {
@@ -1001,11 +770,9 @@ function onHistoryKeydown(event: KeyboardEvent) {
       return
     }
     if (
-      workspace.value &&
       page.value === 'home' &&
       !busy.value &&
       !excelBusy.value &&
-      !picking.value &&
       !moduleSettingsVisible.value &&
       !document.querySelector('dialog[open]:not(.is-inline)')
     ) {
@@ -1021,11 +788,7 @@ function onHistoryKeydown(event: KeyboardEvent) {
       void settingsView.value?.save()
       return
     }
-    if (workspaceDocument.path.value) {
-      void workspaceDocument.flush()
-    } else {
-      void journal.flush()
-    }
+    void journal.flush()
     pushMessage({ tone: 'success', text: '草稿已立即保存' })
     return
   }
@@ -1071,12 +834,11 @@ function onHistoryKeydown(event: KeyboardEvent) {
 }
 async function requestSummary(dates: string[]) {
   if (requestingAi.value || busy.value || excelBusy.value) return
-  const workspacePath = workspace.value?.path
   const selectionRevision = rangeRevision
   requestingAi.value = true
   try {
     if (!(await journal.flush())) return
-    if (workspace.value?.path !== workspacePath || page.value !== 'home' || selectionRevision !== rangeRevision) return
+    if (page.value !== 'home' || selectionRevision !== rangeRevision) return
     const selected = entries.value
       .filter((entry) => dates.includes(entry.date))
       .sort((left, right) => left.date.localeCompare(right.date))
@@ -1085,25 +847,24 @@ async function requestSummary(dates: string[]) {
       return
     }
     const documents = await Promise.all(selected.map((entry) => api.read(entry.date, entry.format)))
-    if (workspace.value?.path !== workspacePath || page.value !== 'home' || selectionRevision !== rangeRevision) return
+    if (page.value !== 'home' || selectionRevision !== rangeRevision) return
     if (!documents.some((document) => document.content.trim())) {
       closeSummary()
       return
     }
     const aiContent = aiSummarySource(documents)
     const directContent = plainTextSummary(documents)
-    summaryWorkspacePath.value = workspacePath ?? ''
+    const organizedContent = organizeDirectSummary(documents)
     summarySelectionDates.value = [...dates]
     summaryOutput.clearExport()
     if (summaryVisible.value) ai.closeSummary()
     ai.openSummary(
-      { ai: aiContent, direct: directContent },
+      { ai: aiContent, direct: directContent, organized: organizedContent },
       documents.map((document) => document.date),
       dates,
     )
   } catch (cause) {
-    if (workspace.value?.path === workspacePath && page.value === 'home' && selectionRevision === rangeRevision)
-      journal.reportError(cause)
+    if (page.value === 'home' && selectionRevision === rangeRevision) journal.reportError(cause)
   } finally {
     requestingAi.value = false
   }
@@ -1112,24 +873,15 @@ function closeSummary() {
   ai.closeSummary()
   summaryOutput.clearExport()
 }
-function exportSummary(format: FileFormat) {
-  if (
-    !summaryVisible.value ||
-    ai.summaryGenerating.value ||
-    summaryOutput.exporting.value ||
-    excelBusy.value ||
-    workspace.value?.path !== summaryWorkspacePath.value
-  )
-    return
-  void summaryOutput.exportSummary(
-    summaryWorkspacePath.value,
-    [...ai.summaryScopeDates.value],
-    summaryResult.value,
-    format,
-    summaryMode.value,
-  )
+function exportSummary(format: FileFormat, dates?: string[], content?: string) {
+  if (ai.summaryGenerating.value || summaryOutput.exporting.value || excelBusy.value) return
+  const targetDates = dates ?? [...ai.summaryScopeDates.value]
+  const targetContent = content ?? summaryResult.value
+  if (!targetContent.trim()) return
+  void summaryOutput.exportSummary(targetDates, targetContent, format, summaryMode.value)
 }
 function excelActionBlockedReason(dates: string[], options?: { providerId?: string; templatePath?: string }): string {
+  if (!excelSettings.value.outputDirectory.trim()) return '使用前请先选定 Excel 输出目录。'
   if (!validExcelDates(dates)) return '请选择有效的日期或日期范围。'
   const requestedProvider = options?.providerId?.trim()
   const hasProvider = requestedProvider
@@ -1145,11 +897,8 @@ async function generateExcelContent(
   prompt?: string,
   options?: { providerId?: string; templatePath?: string },
 ) {
-  if (busy.value || excelBusy.value || !workspace.value) return
+  if (busy.value || excelBusy.value) return
   const revision = ++excelGenerationRevision
-  const fileIntent = fileOpenRevision
-  const workspacePath = workspace.value.path
-  summaryWorkspacePath.value = workspacePath
   summarySelectionDates.value = [...dates].sort()
   excel.exportError.value = ''
   if (!excelSettings.value.enabled) {
@@ -1162,18 +911,12 @@ async function generateExcelContent(
     return
   }
   const flushed = await journal.flush()
-  if (
-    revision !== excelGenerationRevision ||
-    fileIntent !== fileOpenRevision ||
-    workspace.value?.path !== workspacePath ||
-    excelBusy.value
-  )
-    return
+  if (revision !== excelGenerationRevision || excelBusy.value) return
   if (!flushed) {
     excel.exportError.value = error.value || '请先保存当前日报，再生成报告内容。'
     return
   }
-  await excel.generateContent(workspacePath, [...dates], prompt, options)
+  await excel.generateContent([...dates], prompt, options)
 }
 async function prepareExcel(
   dates: string[],
@@ -1181,9 +924,7 @@ async function prepareExcel(
   content?: string,
   options?: { providerId?: string; templatePath?: string },
 ) {
-  if (busy.value || excelBusy.value || !workspace.value) return
-  const workspacePath = workspace.value.path
-  summaryWorkspacePath.value = workspacePath
+  if (busy.value || excelBusy.value) return
   summarySelectionDates.value = [...dates].sort()
   excel.exportError.value = ''
   if (!excelSettings.value.enabled) {
@@ -1195,15 +936,11 @@ async function prepareExcel(
     excel.exportError.value = blockedReason
     return
   }
-  await excel.prepareSelection(workspacePath, summarySelectionDates.value, prompt, content, options)
+  await excel.prepareSelection(summarySelectionDates.value, prompt, content, options)
 }
 async function confirmExcelPreview() {
   if (excelExporting.value || excelBusy.value || !excel.preview.value) return
-  if (summaryWorkspacePath.value !== workspace.value?.path) {
-    excel.exportError.value = '工作空间已切换，请重新生成 Excel 预览。'
-    return
-  }
-  await excel.confirmPreview(summaryWorkspacePath.value)
+  await excel.confirmPreview()
 }
 function discardExcelPreview() {
   if (excelExporting.value) return
@@ -1227,14 +964,12 @@ function cancelAiSummary() {
 async function startAiSummary(prompt?: string, providerId?: string) {
   if (requestingAi.value || ai.summaryGenerating.value || excelBusy.value || !summaryVisible.value) return
   const revision = ++summaryGenerationRevision
-  const workspacePath = workspace.value?.path
   const scope = ai.summaryScopeDates.value.join(',')
   requestingAi.value = true
   try {
     const loaded = await ai.load()
     if (
       revision !== summaryGenerationRevision ||
-      workspacePath !== workspace.value?.path ||
       scope !== ai.summaryScopeDates.value.join(',') ||
       !summaryVisible.value
     )
@@ -1266,7 +1001,7 @@ async function startAiSummary(prompt?: string, providerId?: string) {
     if (revision === summaryGenerationRevision) requestingAi.value = false
   }
 }
-async function appendGitReport(workspacePath: string, date: string, content: string): Promise<boolean> {
+async function appendGitReport(date: string, content: string): Promise<boolean> {
   if (
     !content.trim() ||
     busy.value ||
@@ -1274,7 +1009,6 @@ async function appendGitReport(workspacePath: string, date: string, content: str
     settingsLoading.value ||
     settingsCommitting.value ||
     page.value !== 'home' ||
-    workspace.value?.path !== workspacePath ||
     selectedDate.value !== date ||
     activeDocument.value?.date !== date ||
     rangeDates.value.length
@@ -1292,53 +1026,8 @@ async function appendGitReport(workspacePath: string, date: string, content: str
   return saved
 }
 const moduleDisabled = computed(() => page.value !== 'home' || busy.value || requestingAi.value)
-async function changeWorkspaceFiles(path: string, request: FileRequest, token?: string): Promise<FileChangeResult> {
-  if (
-    busy.value ||
-    settingsCommitting.value ||
-    settingsReading.value ||
-    databaseBusy.value ||
-    excelBusy.value ||
-    summaryOutput.exporting.value ||
-    requestingAi.value ||
-    ai.summaryGenerating.value
-  )
-    throw new Error('当前任务尚未完成，请稍后再操作文件。')
-  if (workspace.value?.path !== path) throw new Error('工作空间已切换，请重新打开操作窗口。')
-  busy.value = true
-  let result: FileChangeResult
-  try {
-    if (!(await journal.flush())) throw new Error(error.value || '请先保存当前日报。')
-    if (workspace.value?.path !== path) throw new Error('工作空间已切换。')
-    const approved = token ?? (await workspaceFilesApi.preview(path, request)).token
-    result = await workspaceFilesApi.apply(path, request, approved)
-    if (workspace.value?.path !== path) throw new Error('文件已处理，但工作空间已切换，请刷新目录。')
-    acceptFileSettings(result.files)
-    if (request.action === 'rename') workspaceDocument.remap(request.path, result.path)
-    if (request.action === 'delete') workspaceDocument.remap(request.path, null)
-    excel.clearExport()
-    summaryOutput.clearExport()
-  } finally {
-    busy.value = false
-  }
-  await journal.reload(true)
-  if (workspaceDocument.path.value) {
-    const value = await workspaceDocument.reload()
-    if (value?.journalDate) {
-      workspaceDocument.clear()
-      await selectReport(value.journalDate)
-    }
-  }
-  if (rangeDates.value.length) await loadRange([...rangeDates.value], true)
-  if (layoutItems.value.some((item) => moduleType(item.id) === 'excel')) await excel.loadExports(path)
-  refreshRevision.value++
-  return result
-}
 
 const moduleActions: ModuleActions = {
-  openWorkspaceFile,
-  showJournal,
-  changeWorkspaceFiles,
   selectDate,
   selectReport,
   loadRange,
@@ -1346,6 +1035,7 @@ const moduleActions: ModuleActions = {
   generateSummary: startAiSummary,
   cancelSummary: cancelAiSummary,
   directSummary: ai.directSummary,
+  organizedDirectSummary: ai.organizedDirectSummary,
   closeSummary,
   exportSummary,
   generateExcelContent,
@@ -1358,6 +1048,9 @@ const moduleActions: ModuleActions = {
   requestRestore,
   openAiSettings: () => {
     void openAiSettings()
+  },
+  openDatabaseSettings: () => {
+    void openDatabaseSettings()
   },
   openExcelSettings: () => {
     void openExcelSettings()
@@ -1381,12 +1074,10 @@ const moduleActions: ModuleActions = {
 }
 provide(MODULE_CONTEXT, {
   journal,
-  workspaceDocument,
   ai,
   holidays,
   excel,
   summaryOutput,
-  fileSettings,
   editorSettings,
   moduleToolsMode,
   git,
@@ -1394,7 +1085,6 @@ provide(MODULE_CONTEXT, {
   excelBlockedReason,
   now,
   today,
-  storageMode,
   canRestore,
   disabled: moduleDisabled,
   rangeDates,
@@ -1406,7 +1096,7 @@ provide(MODULE_CONTEXT, {
   editor: editorHandle,
   actions: moduleActions,
 })
-const messageIds: { backup: number; layout: number; holiday: number } = { backup: 0, layout: 0, holiday: 0 }
+const messageIds: { layout: number; holiday: number } = { layout: 0, holiday: 0 }
 
 async function syncHolidays(year: number) {
   if (await holidays.sync(year)) pushMessage({ tone: 'success', text: `${year} 年放假信息已同步` })
@@ -1420,31 +1110,6 @@ watch(error, (value) => {
     duration: dirty.value ? 0 : undefined,
     actions: dirty.value ? [{ label: '重试保存', run: () => void journal.flush() }] : undefined,
   })
-})
-watch(workspaceDocument.error, (value) => {
-  if (!value) return
-  pushMessage({
-    tone: 'error',
-    text: value,
-    duration: workspaceDocument.dirty.value ? 0 : undefined,
-    actions: workspaceDocument.dirty.value
-      ? [{ label: '重试保存文件', run: () => void workspaceDocument.flush() }]
-      : undefined,
-  })
-})
-watch(backupWarning, (value) => {
-  if (value) {
-    if (messageIds.backup) dismissMessage(messageIds.backup)
-    messageIds.backup = pushMessage({
-      tone: 'warning',
-      text: value,
-      duration: 0,
-      actions: [{ label: '重试数据库备份', run: () => void journal.retryBackup() }],
-    })
-  } else if (messageIds.backup) {
-    dismissMessage(messageIds.backup)
-    messageIds.backup = 0
-  }
 })
 watch(layoutError, (value) => {
   if (value) {
@@ -1462,20 +1127,7 @@ watch(
     pushMessage({
       tone: 'success',
       text: `总结已导出：${value.filename}`,
-      duration: 5000,
-      actions: [
-        {
-          label: '打开目标目录',
-          run: () => {
-            const path = workspace.value?.path
-            if (!path) return
-            void summaryOutput.openDirectory(path).then((opened) => {
-              if (!opened && summaryOutput.openError.value)
-                pushMessage({ tone: 'error', text: summaryOutput.openError.value })
-            })
-          },
-        },
-      ],
+      duration: 4000,
     })
   },
 )
@@ -1519,8 +1171,6 @@ function beforeUnload(event: BeforeUnloadEvent) {
     updater.busy.value ||
     dirty.value ||
     saving.value ||
-    workspaceDocument.dirty.value ||
-    workspaceDocument.saving.value ||
     settingsCommitting.value ||
     databaseBusy.value ||
     summaryOutput.exporting.value ||
@@ -1535,24 +1185,17 @@ function beforeUnload(event: BeforeUnloadEvent) {
 function onFocus() {
   now.value = dayjs()
   if (
+    journalReady.value &&
     !dirty.value &&
     !updater.busy.value &&
     !saving.value &&
     !error.value &&
     !confirmDialog.value?.isOpen() &&
-    !picking.value &&
     !excelBusy.value &&
     !rangeDates.value.length &&
     !databaseBusy.value
   ) {
-    if (workspaceDocument.path.value) {
-      if (
-        !workspaceDocument.dirty.value &&
-        !workspaceDocument.saving.value &&
-        workspaceDocument.document.value?.kind === 'text'
-      )
-        void workspaceDocument.reload()
-    } else void journal.refresh()
+    void journal.refresh()
   }
 }
 onMounted(async () => {
@@ -1563,26 +1206,22 @@ onMounted(async () => {
   clockTimer = setInterval(() => {
     now.value = dayjs()
   }, 60_000)
-  void appearance.load()
-  void excel.load()
+
   void holidays.load().finally(() => {
     holidayReady.value = true
   })
+
+  try {
+    await Promise.all([refreshAppInfo(), loadAllSettings(false), journal.init(), moduleLayout.load()])
+  } finally {
+    startupPending.value = false
+  }
+
   if (nativeApp) {
     if (import.meta.env.PROD) updateTimer = setTimeout(() => void updater.checkForUpdates(false), 3000)
-    void ai.load()
-    void restoreRecentWorkspace()
     try {
       unlistenClose = await getCurrentWindow().onCloseRequested(async (event) => {
         event.preventDefault()
-        if (fileChangesDialog.value?.isOpen()) {
-          await fileChangesDialog.value.close()
-          return
-        }
-        if (pendingWorkspaceSwitch.value) {
-          cancelWorkspaceSwitch()
-          return
-        }
         // 模块设置弹窗优先关闭；有未保存修改时先弹出弹窗内的放弃确认。
         if (moduleSettingsVisible.value) {
           moduleSettingsDialog.value?.requestClose()
@@ -1592,12 +1231,12 @@ onMounted(async () => {
           journal.appendingGit.value ||
           updater.busy.value ||
           busy.value ||
-          picking.value ||
           settingsCommitting.value ||
           settingsReading.value ||
           databaseBusy.value ||
           settingsLeaveBusy.value ||
-          summaryOutput.exporting.value
+          summaryOutput.exporting.value ||
+          excelBusy.value
         )
           return
         if (requestSettingsExit('close')) return
@@ -1612,7 +1251,6 @@ onMounted(async () => {
   }
 })
 onBeforeUnmount(() => {
-  appDisposed = true
   rangeRevision++
   settingsLoadRevision++
   window.removeEventListener('beforeunload', beforeUnload)
@@ -1627,7 +1265,6 @@ onBeforeUnmount(() => {
   ai.closeSummary()
   void excel.cancel()
   journal.dispose()
-  workspaceDocument.dispose()
   clearMessages()
 })
 </script>
@@ -1649,11 +1286,7 @@ onBeforeUnmount(() => {
         :is-mac="isMac"
         :greeting="greeting"
         :date-label="now.format('M 月 D 日 dddd')"
-        :has-workspace="!!workspace"
-        :workspace-name="workspace?.name"
-        :workspace-path="workspace?.path"
         :busy="busy"
-        :picking="picking"
         :excel-busy="excelBusy"
         :settings-saving="settingsCommitting"
         :settings-reading="settingsReading"
@@ -1662,20 +1295,18 @@ onBeforeUnmount(() => {
         :refresh-revision="refreshRevision"
         @navigate="navigate"
         @refresh="refreshHome"
-        @workspace="chooseWorkspace"
         @search="openSearchDialog"
         @shortcuts="shortcutsOpened = true"
       />
       <div class="app-content">
         <main v-if="startupPending" class="workspace-loading" role="status" aria-live="polite">
-          <PhCircleNotch class="spin" :size="18" aria-hidden="true" /><span>正在打开工作空间…</span>
+          <PhCircleNotch class="spin" :size="18" aria-hidden="true" /><span>正在初始化数据库…</span>
         </main>
         <Transition name="page-switch">
-          <main v-if="workspace && !startupPending" class="home" :inert="page !== 'home' || moduleSettingsVisible">
+          <main v-if="!startupPending" class="home" :inert="page !== 'home' || moduleSettingsVisible">
             <ModuleBoard
               ref="moduleBoard"
               :layout="layoutTree"
-              :workspace-path="workspace.path"
               :module-tools-mode="moduleToolsMode"
               @split="splitModule"
               @insert="insertModuleAtGutter"
@@ -1686,28 +1317,12 @@ onBeforeUnmount(() => {
             />
           </main>
         </Transition>
-        <Transition name="page-switch">
-          <WorkspaceGate
-            v-if="!startupPending && !workspace && page === 'home'"
-            :picking="picking"
-            :busy="busy"
-            :recent="recent"
-            :recent-name="recentName"
-            :error="error"
-            @choose="chooseWorkspace"
-            @open="openSelectedWorkspace"
-          />
-        </Transition>
       </div>
-      <footer v-if="workspace && !startupPending" class="app-statusbar" aria-label="工作空间状态">
-        <span class="app-statusbar-path" :title="workspace.path">{{ workspace.path }}</span>
+      <footer v-if="!startupPending" class="app-statusbar" aria-label="存储状态">
+        <span class="app-statusbar-path" :title="statusStorageText">{{ statusStorageText }}</span>
         <span>{{ entries.length }} 篇日报</span>
-        <span class="app-statusbar-document" :title="workspaceDocument.path.value || selectedDate">{{
-          workspaceDocument.path.value || activeDocument?.filename || selectedDate
-        }}</span>
-        <span v-if="!workspaceDocument.path.value && activeDocument">{{
-          activeDocument.format === 'txt' ? '纯文本' : 'Markdown'
-        }}</span>
+        <span class="app-statusbar-document" :title="selectedDate">{{ activeDocument?.filename || selectedDate }}</span>
+        <span v-if="activeDocument">{{ activeDocument.format === 'txt' ? '纯文本' : 'Markdown' }}</span>
       </footer>
       <SettingsDialog
         :visible="page === 'settings'"
@@ -1719,21 +1334,19 @@ onBeforeUnmount(() => {
         <div class="settings-viewport" :inert="page !== 'settings'">
           <SettingsView
             ref="settingsView"
-            :key="workspace?.path ?? 'no-workspace'"
-            :workspace="workspace"
-            :picking="picking || busy || excelBusy || settingsCommitting"
-            :bundle="workspaceSettings"
+            :bundle="appSettings"
+            :default-sqlite-path="appInfo?.defaultSqlitePath"
+            :sqlite-display-path="appInfo?.activeSqlitePath"
+            :storage-label="storageLabel"
             :loading="settingsLoading"
             :saving="settingsSaving"
             :database-busy="databaseBusy"
-            :before-database-transfer="journal.flush"
             :error="settingsError"
-            :save="saveWorkspaceSettings"
+            :save="saveAppSettings"
             :updater="updater"
             @database-busy="databaseActivity = $event"
-            @database-transferred="onDatabaseTransferred"
+            @restored="onBackupRestored"
             @back="navigate('home')"
-            @workspace="chooseWorkspace"
           />
         </div>
       </SettingsDialog>
@@ -1743,8 +1356,7 @@ onBeforeUnmount(() => {
         :module="moduleSettingsModule"
         :initial-section-id="moduleSettingsInitialSection"
         :button-rect="moduleSettingsButtonRect"
-        :workspace="workspace"
-        :bundle="workspaceSettings"
+        :bundle="appSettings"
         :busy="moduleSettingsBusy"
         :error="settingsError"
         :save="saveModuleSettings"
@@ -1757,7 +1369,6 @@ onBeforeUnmount(() => {
         @open-global-settings="openModuleGlobalSettings"
         @sync-holidays="syncHolidays"
       />
-      <FileChangesDialog ref="fileChangesDialog" />
       <SettingsLeaveDialog
         ref="settingsLeaveDialog"
         :action="pendingSettingsExit"
@@ -1768,24 +1379,14 @@ onBeforeUnmount(() => {
         @discard="finishSettingsExit(false)"
         @save="finishSettingsExit(true)"
       />
-      <WorkspaceSwitchDialog
-        ref="workspaceSwitchDialog"
-        :source-name="pendingWorkspaceSwitch?.sourceName ?? ''"
-        :target-path="pendingWorkspaceSwitch?.path ?? ''"
-        :busy="picking || busy"
-        :error="workspaceSwitchError"
-        @cancel="cancelWorkspaceSwitch"
-        @keep="finishWorkspaceSwitch(false)"
-        @sync="finishWorkspaceSwitch(true)"
-      />
       <ConfirmDialog
         ref="confirmDialog"
         :kind="modalKind"
         :target-format="targetFormat"
-        :filename="workspaceDocument.path.value ? workspaceDocument.document.value?.filename : activeDocument?.filename"
+        :filename="activeDocument?.filename"
         :date="selectedDate"
-        :storage-mode="workspaceDocument.path.value ? 'files' : storageMode"
-        :error="workspaceDocument.path.value ? workspaceDocument.error.value : error"
+        storage-mode="database"
+        :error="error"
         :busy="busy"
         @confirm="confirmModal"
         @cancel="cancelConfirm"
@@ -1793,11 +1394,10 @@ onBeforeUnmount(() => {
       <SkinDialog ref="skinDialog" :active="activeSkin" @select="applySkin" @close="closeSkinDialog" />
       <GlobalSearchDialog
         ref="searchDialog"
-        :workspace-path="workspace?.path"
         :entries="entries"
         :is-mac="isMac"
         @select-journal="onSearchSelectJournal"
-        @select-file="onSearchSelectFile"
+        @select-summary="onSearchSelectSummary"
         @select-setting="onSearchSelectSetting"
         @close="closeSearchDialog"
       />
@@ -1814,10 +1414,9 @@ onBeforeUnmount(() => {
       />
     </div>
     <AppRail
-      v-if="workspace"
-      :key="workspace.path"
+      v-if="!startupPending"
       ref="appRail"
-      :disabled="busy || excelBusy || picking || moduleSettingsVisible"
+      :disabled="busy || excelBusy || moduleSettingsVisible"
       :active="layoutItems.map((item) => item.id)"
       :hold-delay-ms="railHoldDelayMs"
       :hold-duration-ms="railHoldDurationMs"

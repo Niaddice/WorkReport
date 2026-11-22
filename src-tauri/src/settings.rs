@@ -6,7 +6,7 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
-/// 设置文件固定放在工作空间根目录，随工作空间一起迁移和备份。
+/// 应用级设置文件保存在应用配置目录中。
 pub const FILE_NAME: &str = "workreport.json";
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -27,16 +27,12 @@ pub fn validate_editor_settings(settings: &EditorSettings) -> Result<(), String>
 #[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StoredSettings {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub files: Option<crate::file_rules::Settings>,
     #[serde(default)]
     pub appearance: crate::appearance::Settings,
     #[serde(default)]
     pub ai: crate::ai::Settings,
     #[serde(default)]
     pub excel: crate::excel::Settings,
-    #[serde(default)]
-    pub summary: crate::summary::Settings,
     #[serde(default)]
     pub database: crate::database::Settings,
     #[serde(default)]
@@ -65,12 +61,18 @@ pub fn load(path: &Path) -> Result<Option<StoredSettings>, String> {
     }
 }
 
-pub fn save(path: &Path, settings: &StoredSettings) -> Result<(), String> {
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BootstrapDatabase<'a> {
+    database: &'a crate::database::Settings,
+}
+
+fn write_json_atomic(path: &Path, value: &impl Serialize) -> Result<(), String> {
     let directory = path
         .parent()
         .ok_or_else(|| "无法确定设置文件所在目录".to_string())?;
     fs::create_dir_all(directory).map_err(|error| format!("无法创建设置文件目录：{error}"))?;
-    let bytes = serde_json::to_vec_pretty(settings).map_err(|_| "设置内容无法序列化")?;
+    let bytes = serde_json::to_vec_pretty(value).map_err(|_| "设置内容无法序列化")?;
     // Write through a temporary file so a crash never leaves a truncated workreport.json.
     let mut file = NamedTempFile::new_in(directory)
         .map_err(|error| format!("无法创建临时设置文件：{error}"))?;
@@ -84,6 +86,18 @@ pub fn save(path: &Path, settings: &StoredSettings) -> Result<(), String> {
     file.persist(path)
         .map(|_| ())
         .map_err(|error| format!("无法保存设置文件，原设置保持不变：{}", error.error))
+}
+
+pub fn save(path: &Path, settings: &StoredSettings) -> Result<(), String> {
+    write_json_atomic(path, settings)
+}
+
+/// Persist only database connection bootstrap config to local config dir.
+pub fn save_bootstrap_database(
+    path: &Path,
+    database: &crate::database::Settings,
+) -> Result<(), String> {
+    write_json_atomic(path, &BootstrapDatabase { database })
 }
 
 #[cfg(test)]
@@ -110,16 +124,18 @@ mod tests {
     }
 
     #[test]
-    fn legacy_excel_output_directory_is_ignored_and_no_longer_saved() {
+    fn legacy_excel_output_directory_and_summary_fields_deserialize_cleanly() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join(FILE_NAME);
-        fs::write(&path, r#"{"excel":{"enabled":false,"templatePath":"/template.xlsx","prompt":"保留提示词","outputDirectory":"/old-reports"}}"#).unwrap();
+        fs::write(&path, r#"{"excel":{"enabled":false,"templatePath":"/template.xlsx","prompt":"保留提示词","outputDirectory":"/reports"},"summary":{"outputDirectory":"总结/每周"}}"#).unwrap();
         let stored = load(&path).unwrap().unwrap();
         assert_eq!(stored.excel.template_path, "/template.xlsx");
         assert_eq!(stored.excel.prompt, "保留提示词");
+        assert_eq!(stored.excel.output_directory, "/reports");
         save(&path, &stored).unwrap();
         let saved: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
-        assert!(saved["excel"].get("outputDirectory").is_none());
+        assert_eq!(saved["excel"]["outputDirectory"], "/reports");
+        assert!(saved.get("summary").is_none());
     }
 
     #[test]
@@ -143,7 +159,6 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join(FILE_NAME);
         let settings = StoredSettings {
-            files: None,
             ui: None,
             database: crate::database::Settings::default(),
             git: crate::git::Settings::default(),
@@ -162,11 +177,10 @@ mod tests {
             excel: crate::excel::Settings {
                 enabled: false,
                 template_path: "/templates/weekly.xlsx".into(),
+                output_directory: "/exports/excel".into(),
+                filename_template: "周报_{startDate}-{endDate}".into(),
                 prompt: "填写本周工作进展".into(),
                 content_prompt: "先按项目整理成果".into(),
-            },
-            summary: crate::summary::Settings {
-                output_directory: "总结/每周".into(),
             },
             editor: EditorSettings {
                 default_template_id: "standard".into(),
@@ -183,9 +197,9 @@ mod tests {
         assert_eq!(restored.ai.default_provider_id.as_deref(), Some("one"));
         assert_eq!(restored.ai.providers[0].executable, "/usr/local/bin/codex");
         assert_eq!(restored.excel.template_path, "/templates/weekly.xlsx");
+        assert_eq!(restored.excel.output_directory, "/exports/excel");
         assert_eq!(restored.excel.prompt, "填写本周工作进展");
         assert_eq!(restored.excel.content_prompt, "先按项目整理成果");
-        assert_eq!(restored.summary.output_directory, "总结/每周");
         assert_eq!(restored.editor.default_template_id, "standard");
         assert_eq!(restored.editor.custom_template, "自定义模版内容");
         assert!(restored.editor.auto_apply_template);
@@ -199,7 +213,6 @@ mod tests {
         save(
             &path,
             &StoredSettings {
-                files: None,
                 ui: None,
                 database: crate::database::Settings::default(),
                 git: crate::git::Settings::default(),
@@ -208,9 +221,6 @@ mod tests {
                 excel: crate::excel::Settings {
                     prompt: "保留输出提示词".into(),
                     ..crate::excel::Settings::default()
-                },
-                summary: crate::summary::Settings {
-                    output_directory: "报告/总结".into(),
                 },
                 editor: EditorSettings::default(),
             },
@@ -223,7 +233,6 @@ mod tests {
         assert_eq!(restored.appearance.scale, 120);
         assert_eq!(restored.ai.generation_preference, "突出进展");
         assert_eq!(restored.excel.prompt, "保留输出提示词");
-        assert_eq!(restored.summary.output_directory, "报告/总结");
     }
 
     #[test]
@@ -236,7 +245,7 @@ mod tests {
         assert!(restored.ai.providers.is_empty());
         assert!(!restored.excel.enabled);
         assert!(restored.excel.template_path.is_empty());
-        assert_eq!(restored.summary.output_directory, "summary");
+        assert!(restored.excel.output_directory.is_empty());
         assert_eq!(restored.git, crate::git::Settings::default());
         assert_eq!(restored.editor, EditorSettings::default());
         // 旧文件没有 ui 段：读取后是 None，由界面层回退默认布局。
@@ -256,44 +265,17 @@ mod tests {
         save(
             &path,
             &StoredSettings {
-                files: None,
                 ui: None,
                 database: crate::database::Settings::default(),
                 git: crate::git::Settings::default(),
                 appearance: crate::appearance::Settings { scale: 90, ..Default::default() },
                 ai: crate::ai::Settings::default(),
                 excel: crate::excel::Settings::default(),
-                summary: crate::summary::Settings::default(),
                 editor: EditorSettings::default(),
             },
         )
         .unwrap();
         assert_eq!(load(&path).unwrap().unwrap().appearance.scale, 90);
-    }
-
-    #[test]
-    fn old_settings_gain_summary_default_and_summary_updates_preserve_other_sections() {
-        let root = tempfile::tempdir().unwrap();
-        let path = root.path().join(FILE_NAME);
-        fs::write(&path, r#"{"appearance":{"scale":120},"ai":{"providers":[],"defaultProviderId":null,"generationPreference":"保留措辞","summaryPrompt":"保留总结提示词"},"excel":{"enabled":false,"templatePath":"/weekly.xlsx","prompt":"保留 Excel 提示词","outputDirectory":"/reports"}}"#).unwrap();
-        let mut stored = load(&path).unwrap().unwrap();
-        assert_eq!(stored.summary.output_directory, "summary");
-        stored.summary = crate::summary::normalize_settings(
-            root.path(),
-            &crate::summary::Settings {
-                output_directory: "总结/归档".into(),
-            },
-        )
-        .unwrap();
-        save(&path, &stored).unwrap();
-        let restored = load(&path).unwrap().unwrap();
-        assert_eq!(restored.summary.output_directory, "总结/归档");
-        assert_eq!(restored.appearance.scale, 120);
-        assert_eq!(restored.ai.generation_preference, "保留措辞");
-        assert_eq!(restored.ai.summary_prompt, "保留总结提示词");
-        assert_eq!(restored.excel.prompt, "保留 Excel 提示词");
-        assert_eq!(restored.excel.template_path, "/weekly.xlsx");
-        assert!(!root.path().join("总结").exists());
     }
 
     fn layout() -> crate::ui::Preferences {

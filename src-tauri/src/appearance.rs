@@ -15,7 +15,7 @@ fn default_rail_hold_ms() -> u32 {
 }
 
 fn default_module_tools_mode() -> String {
-    "floating".into()
+    "header".into()
 }
 
 pub const RAIL_SIDES: [&str; 2] = ["left", "right"];

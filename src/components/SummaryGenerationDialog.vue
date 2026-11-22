@@ -35,7 +35,7 @@ const props = defineProps<{
   error: string
   blockedReason: string
   exporting: boolean
-  outputDirectory: string
+  outputDirectory?: string
   outputError: string
 }>()
 const emit = defineEmits<{
@@ -268,8 +268,10 @@ async function copy() {
       </template>
       <p v-if="outputError" class="settings-error" role="alert">{{ outputError }}</p>
       <footer class="summary-generation-actions">
-        <div class="excel-preview-directory" :title="outputDirectory">
-          <PhFolderOpen :size="15" aria-hidden="true" /><span>{{ outputDirectory }}</span>
+        <div class="excel-preview-directory" :title="outputDirectory || '总结保存于数据库，导出时自选本地文件位置'">
+          <PhFolderOpen :size="15" aria-hidden="true" /><span>{{
+            outputDirectory || '数据库存储 · 导出自选路径'
+          }}</span>
         </div>
         <div class="ai-dialog-confirm-actions">
           <button

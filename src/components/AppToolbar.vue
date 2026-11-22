@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { PhCaretDown, PhHouse, PhKeyboard, PhMagnifyingGlass } from '@phosphor-icons/vue'
+import { PhHouse, PhKeyboard, PhMagnifyingGlass } from '@phosphor-icons/vue'
 
 defineProps<{
   page: 'home' | 'settings'
@@ -7,11 +7,7 @@ defineProps<{
   isMac?: boolean
   greeting: string
   dateLabel: string
-  hasWorkspace: boolean
-  workspaceName?: string
-  workspacePath?: string
   busy: boolean
-  picking: boolean
   excelBusy: boolean
   settingsSaving: boolean
   settingsReading: boolean
@@ -22,7 +18,6 @@ defineProps<{
 const emit = defineEmits<{
   navigate: [page: 'home' | 'settings']
   refresh: []
-  workspace: []
   search: []
   shortcuts: []
 }>()
@@ -37,21 +32,6 @@ const emit = defineEmits<{
     <div class="toolbar-workspace">
       <span class="toolbar-app-mark" aria-hidden="true">W</span>
       <span class="titlebar-app-name">WorkReport</span>
-      <span v-if="hasWorkspace" class="toolbar-context-divider" aria-hidden="true"></span>
-      <button
-        v-if="hasWorkspace"
-        type="button"
-        class="toolbar-workspace-button"
-        aria-label="切换工作空间"
-        :title="workspacePath || workspaceName || '切换工作空间'"
-        :disabled="
-          busy || excelBusy || picking || settingsSaving || settingsReading || settingsLeaveBusy || databaseBusy
-        "
-        @click="emit('workspace')"
-      >
-        <span>{{ workspaceName || '工作空间' }}</span
-        ><PhCaretDown :size="12" aria-hidden="true" />
-      </button>
     </div>
     <h1 class="home-greeting" :title="`${greeting}，今天是 ${dateLabel}`">
       <span class="greeting-salutation">{{ greeting }}</span
@@ -61,14 +41,12 @@ const emit = defineEmits<{
       <Transition name="toolbar-switch" mode="out-in">
         <div :key="page" class="toolbar-action-group">
           <button
-            v-if="hasWorkspace && page === 'home'"
+            v-if="page === 'home'"
             type="button"
             class="toolbar-search-button"
             aria-label="全局检索"
             :title="`全局全文检索 (${isMac ? '⌘K' : 'Ctrl+K'})`"
-            :disabled="
-              busy || excelBusy || picking || settingsSaving || settingsReading || settingsLeaveBusy || databaseBusy
-            "
+            :disabled="busy || excelBusy || settingsSaving || settingsReading || settingsLeaveBusy || databaseBusy"
             @click="emit('search')"
           >
             <PhMagnifyingGlass :size="15" aria-hidden="true" />
@@ -76,14 +54,12 @@ const emit = defineEmits<{
             <kbd aria-hidden="true">{{ isMac ? '⌘K' : 'Ctrl+K' }}</kbd>
           </button>
           <button
-            v-if="hasWorkspace && page === 'home'"
+            v-if="page === 'home'"
             type="button"
             class="toolbar-shortcuts-button"
             aria-label="快捷键速查"
             :title="`快捷键速查 (${isMac ? '⌘/' : 'Ctrl+/'})`"
-            :disabled="
-              busy || excelBusy || picking || settingsSaving || settingsReading || settingsLeaveBusy || databaseBusy
-            "
+            :disabled="busy || excelBusy || settingsSaving || settingsReading || settingsLeaveBusy || databaseBusy"
             @click="emit('shortcuts')"
           >
             <PhKeyboard :size="16" aria-hidden="true" />

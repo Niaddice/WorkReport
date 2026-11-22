@@ -10,9 +10,6 @@ import { DEFAULT_EDITOR_SETTINGS } from '../src/lib/settingsDraft'
 
 vi.mock('../src/lib/workspace', () => ({
   api: {
-    backupWarning: vi.fn(),
-    retryBackup: vi.fn(),
-    open: vi.fn(),
     list: vi.fn(),
     previews: vi.fn(),
     read: vi.fn(),
@@ -219,7 +216,6 @@ describe('useJournal template auto-apply and draft flush guard', () => {
   })
 
   it('auto-applies skeleton on empty date but does not save if unedited', async () => {
-    vi.mocked(api.open).mockResolvedValue({ path: '/workspace', name: 'workspace' })
     vi.mocked(api.list).mockResolvedValue([])
     vi.mocked(api.previews).mockResolvedValue([])
 
@@ -232,7 +228,7 @@ describe('useJournal template auto-apply and draft flush guard', () => {
     })
 
     journal.selectedDate.value = '20261108'
-    await journal.open('/workspace')
+    await journal.init()
 
     // Document is a new draft, populated with the standard template
     expect(journal.isNewDraft.value).toBe(true)

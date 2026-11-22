@@ -9,7 +9,7 @@ function document(date: string, format: 'md' | 'txt', content: string): Document
 function setup() {
   const scope = effectScope()
   const journal = {
-    workspace: ref({ path: '/test', name: 'test' }),
+    ready: ref(true),
     document: ref<Document | null>(document('20261026', 'txt', '')),
     selectedDate: ref('20261026'),
     draft: ref(''),
@@ -66,7 +66,7 @@ describe('journal preview state', () => {
     }
   })
 
-  it('clears stale scroll positions and closes when switching workspaces', async () => {
+  it('clears stale scroll positions and closes when journal is not ready', async () => {
     const { scope, journal, preview } = setup()
     try {
       journal.document.value = document('20261026', 'md', '正文')
@@ -74,7 +74,7 @@ describe('journal preview state', () => {
       preview.scrollPosition.value = { sourceKey: preview.sourceKey.value, line: 5, ratio: 0.5, atBottom: false }
       journal.selectedDate.value = '20261027'
       expect(preview.scrollPosition.value).toBeNull()
-      journal.workspace.value = { path: '/other', name: 'other' }
+      journal.ready.value = false
       await nextTick()
       expect(preview.visible.value).toBe(false)
     } finally {

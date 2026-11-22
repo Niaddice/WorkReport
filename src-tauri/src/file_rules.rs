@@ -69,14 +69,8 @@ impl Settings {
         }
     }
 }
-pub fn effective(stored: &crate::settings::StoredSettings) -> Settings {
-    stored.files.clone().unwrap_or_else(|| {
-        let mut settings = Settings::default();
-        if !stored.summary.output_directory.trim().is_empty() {
-            settings.summary.directory = stored.summary.output_directory.clone();
-        }
-        settings
-    })
+pub fn effective(_stored: &crate::settings::StoredSettings) -> Settings {
+    Settings::default()
 }
 
 fn valid_date(date: &str) -> Result<(), String> {

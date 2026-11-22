@@ -12,12 +12,9 @@ vi.mock('@tauri-apps/api/event', () => ({ listen: async () => () => {} }))
 vi.mock('@tauri-apps/plugin-dialog', () => ({ open: pickDirectory }))
 
 import App from '../src/App.vue'
-import { cloneFileSettings, type FileChangesPlan } from '../src/lib/fileSettings'
 import { DEFAULT_DATABASE_SETTINGS } from '../src/lib/database'
-import type { WorkspaceSettings } from '../src/lib/settingsDraft'
+import { cloneEditorSettings, DEFAULT_EDITOR_SETTINGS, type AppSettings } from '../src/lib/settingsDraft'
 import { MAXIMIZE_DURATION, RESTORE_DURATION, windowRectTransform } from '../src/lib/windowMotion'
-
-const DEMO_WORKSPACE = '/tmp/workreport-module-settings-demo'
 
 const leaf = (id: string) => ({ type: 'leaf', id })
 const initialLayout = {
@@ -31,22 +28,23 @@ const initialLayout = {
   skin: 'default',
 }
 
-const emptyPlan: FileChangesPlan = { token: 'plan-token', directories: [], warnings: [], filenames: [] }
-
 function commandResult(command: string): unknown {
   switch (command) {
-    case 'recent_workspace':
-      return DEMO_WORKSPACE
-    case 'open_workspace':
-      return { path: DEMO_WORKSPACE, name: 'workreport-module-settings-demo' }
+    case 'get_app_info':
+      return {
+        configDir: '/tmp/workreport-config',
+        installDir: '/tmp/workreport-app',
+        defaultSqlitePath: '/tmp/workreport-app/workreport.sqlite',
+        activeSqlitePath: '/tmp/workreport-app/workreport.sqlite',
+        databaseEngine: 'sqlite',
+        databaseError: null,
+      }
     case 'list_entries':
     case 'list_previews':
-    case 'list_workspace_files':
+    case 'list_summaries':
     case 'list_entry_history':
     case 'list_excel_exports':
       return []
-    case 'database_backup_warning':
-      return null
     case 'load_holiday_data':
       return { years: [], failures: [] }
     case 'read_entry_history':
@@ -56,17 +54,19 @@ function commandResult(command: string): unknown {
     case 'load_appearance_settings':
       return { scale: 100 }
     case 'load_excel_settings':
-      return { enabled: false, templatePath: '', prompt: '' }
-    case 'load_summary_settings':
-      return { outputDirectory: 'summary' }
+      return {
+        enabled: false,
+        templatePath: '',
+        prompt: '',
+        outputDirectory: '',
+        filenameTemplate: '{start_date}_to_{end_date}',
+      }
     case 'load_git_settings':
       return { executable: 'git', repositories: [], includeMerges: false, commitPrompt: '' }
-    case 'load_file_settings':
-      return cloneFileSettings()
-    case 'preview_file_settings':
-      return emptyPlan
     case 'load_database_settings':
       return { ...DEFAULT_DATABASE_SETTINGS }
+    case 'load_editor_settings':
+      return cloneEditorSettings(DEFAULT_EDITOR_SETTINGS)
     case 'load_ui_preferences':
       return initialLayout
     default:
@@ -99,7 +99,7 @@ beforeEach(() => {
   pickDirectory.mockReset()
   pickDirectory.mockResolvedValue(null)
   invoke.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
-    if (command === 'save_workspace_settings') return args!.settings
+    if (command === 'save_app_settings') return args!.settings
     return commandResult(command)
   })
 })
@@ -140,11 +140,11 @@ function leaveDialog(wrapper: VueWrapper) {
 }
 
 function saveCalls() {
-  return invoke.mock.calls.filter(([command]) => command === 'save_workspace_settings')
+  return invoke.mock.calls.filter(([command]) => command === 'save_app_settings')
 }
 
 function savedSettings(index = 0) {
-  return (saveCalls()[index]![1] as { settings: WorkspaceSettings }).settings
+  return (saveCalls()[index]![1] as { settings: AppSettings }).settings
 }
 
 function motionScene(wrapper: VueWrapper) {
@@ -278,7 +278,7 @@ describe('module settings entry in module title bars', () => {
     try {
       await openSettingsPage(wrapper)
       const labels = wrapper.findAll('.settings-nav-item strong').map((item) => item.text())
-      expect(labels).toEqual(['工作空间', '外观与字体', '数据存储', '网络代理', '应用更新', '模型配置'])
+      expect(labels).toEqual(['外观与字体', '数据存储', '网络代理', '应用更新', '模型配置'])
       for (const removed of ['目录设置', '放假信息', 'Git 配置', '生成提示词', '总结文件', 'Excel报告']) {
         expect(labels).not.toContain(removed)
       }
@@ -336,9 +336,8 @@ describe('module settings entry in module title bars', () => {
       const dialog = wrapper.get('.module-settings-dialog')
       expect(dialog.text()).toContain('编辑设置')
       expect(dialog.text()).toContain('新日报默认格式')
-      expect(dialog.find('#journal-filename-template').exists()).toBe(true)
 
-      await dialog.get('#journal-filename-template').setValue('工作_{date}')
+      await dialog.get('input[name="default-entry-format"][value="md"]').setValue(true)
       await dialog.get('#polish-prompt').setValue('突出进展')
       const save = dialog.get('.module-settings-save')
       expect(save.attributes('disabled')).toBeUndefined()
@@ -348,7 +347,7 @@ describe('module settings entry in module title bars', () => {
 
       expect(saveCalls()).toHaveLength(1)
       expect(savedSettings()).toMatchObject({
-        files: { journal: { filenameTemplate: '工作_{date}' } },
+        database: { defaultFormat: 'md' },
         ai: { generationPreference: '突出进展' },
       })
       expect(wrapper.get('.module-settings-dialog').isVisible()).toBe(false)
@@ -412,25 +411,7 @@ describe('module settings entry in module title bars', () => {
     }
   })
 
-  it('saves the history storage limit from the history module settings', async () => {
-    const wrapper = await openDemoWorkspace()
-    try {
-      await addModule(wrapper, '历史记录')
-      await openModuleSettings(wrapper, 'history')
-      const dialog = wrapper.get('.module-settings-dialog')
-      expect(dialog.text()).toContain('历史记录设置')
-      await dialog.get('#history-limit').setValue('3')
-      await dialog.get('.module-settings-save').trigger('click')
-      await flushPromises()
-      expect(saveCalls()).toHaveLength(1)
-      expect(savedSettings().database.historyLimitBytes).toBe(3 * 1024 * 1024 * 1024)
-      expect(wrapper.get('.module-settings-dialog').isVisible()).toBe(false)
-    } finally {
-      wrapper.unmount()
-    }
-  })
-
-  it('saves summary directory rules and jumps to the global AI settings', async () => {
+  it('saves summary prompt and jumps to the global AI settings', async () => {
     const wrapper = await openDemoWorkspace()
     try {
       await addModule(wrapper, '总结')
@@ -438,14 +419,12 @@ describe('module settings entry in module title bars', () => {
       expect(wrapper.get('.module-settings-dialog').text()).toContain('总结设置')
 
       await wrapper.get('#summary-prompt').setValue('按项目归类')
-      await wrapper.get('#summary-save-directory').setValue('归档/总结')
       await wrapper.get('.module-settings-save').trigger('click')
       await flushPromises()
       await flushPromises()
       expect(saveCalls()).toHaveLength(1)
       expect(savedSettings()).toMatchObject({
         ai: { summaryPrompt: '按项目归类' },
-        files: { summary: { directory: '归档/总结' } },
       })
 
       await openModuleSettings(wrapper, 'summary')
@@ -492,7 +471,7 @@ describe('module settings entry in module title bars', () => {
     }
   })
 
-  it('saves Excel directory rules from the Excel module settings', async () => {
+  it('saves Excel output directory from the Excel module settings', async () => {
     const wrapper = await openDemoWorkspace()
     try {
       await addModule(wrapper, 'Excel报告')
@@ -500,13 +479,13 @@ describe('module settings entry in module title bars', () => {
       const dialog = wrapper.get('.module-settings-dialog')
       expect(dialog.text()).toContain('Excel 设置')
       expect(dialog.text()).toContain('启用 Excel 输出')
-      expect(dialog.find('#excel-save-directory').exists()).toBe(true)
-      await dialog.get('#excel-save-directory').setValue('表格')
+      expect(dialog.find('#excel-output-directory').exists()).toBe(true)
+      await dialog.get('#excel-output-directory').setValue('/tmp/excel-exports')
       await dialog.get('.module-settings-save').trigger('click')
       await flushPromises()
       await flushPromises()
       expect(saveCalls()).toHaveLength(1)
-      expect(savedSettings().files!.excel.directory).toBe('表格')
+      expect(savedSettings().excel.outputDirectory).toBe('/tmp/excel-exports')
     } finally {
       wrapper.unmount()
     }
@@ -521,26 +500,25 @@ describe('module settings entry in module title bars', () => {
 
       expect(dialog.get('.module-settings-sidebar-title').text()).toBe('编辑设置')
       const editorNavItems = dialog.findAll('.module-settings-nav-item')
-      expect(editorNavItems.length).toBe(4)
+      expect(editorNavItems.length).toBe(3)
       expect(editorNavItems[0]!.text()).toContain('默认格式')
-      expect(editorNavItems[1]!.text()).toContain('保存位置')
-      expect(editorNavItems[2]!.text()).toContain('每日骨架')
-      expect(editorNavItems[3]!.text()).toContain('日报润色')
+      expect(editorNavItems[1]!.text()).toContain('每日骨架')
+      expect(editorNavItems[2]!.text()).toContain('日报润色')
       expect(editorNavItems[0]!.classes()).toContain('is-active')
 
       // 点击“每日骨架”导航项，仅滚动右侧内容容器，不滚动弹窗外壳
       const bodyEl = dialog.get<HTMLElement>('.module-settings-body').element
       const bodyScrollToSpy = vi.spyOn(bodyEl, 'scrollTo')
-      await editorNavItems[2]!.trigger('click')
+      await editorNavItems[1]!.trigger('click')
       await flushPromises()
-      expect(editorNavItems[2]!.classes()).toContain('is-active')
+      expect(editorNavItems[1]!.classes()).toContain('is-active')
       expect(bodyScrollToSpy).toHaveBeenCalled()
       expect((dialog.element as HTMLElement).scrollTop).toBe(0)
 
       // 修改润色提示词，对应的选项项显示未保存标记
       await dialog.get('#polish-prompt').setValue('测试润色提示词修改')
       await flushPromises()
-      expect(editorNavItems[3]!.find('.module-settings-dirty-dot').exists()).toBe(true)
+      expect(editorNavItems[2]!.find('.module-settings-dirty-dot').exists()).toBe(true)
 
       // 保存设置
       await dialog.get('.module-settings-save').trigger('click')
@@ -569,7 +547,7 @@ describe('module settings entry in module title bars', () => {
       const excelNavItems = dialog.findAll('.module-settings-nav-item')
       expect(excelNavItems.length).toBe(2)
       expect(excelNavItems[0]!.text()).toContain('Excel 输出')
-      expect(excelNavItems[1]!.text()).toContain('保存位置')
+      expect(excelNavItems[1]!.text()).toContain('输出目录')
     } finally {
       wrapper.unmount()
     }

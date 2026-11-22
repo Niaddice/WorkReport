@@ -51,20 +51,38 @@ function formatTime(value: string) {
 
 <template>
   <div class="holiday-settings" :aria-busy="loading || syncing">
-    <div class="holiday-sync-controls">
-      <label for="holiday-sync-year">同步年份</label>
-      <AppSelect id="holiday-sync-year" v-model="selectedValue" :options="yearOptions" :disabled="loading || syncing" />
-      <button
-        type="button"
-        class="settings-save-button holiday-sync-button"
-        :disabled="loading || syncing"
-        @click="emit('sync', selectedYear)"
-      >
-        <PhArrowClockwise :size="15" :class="{ 'holiday-sync-spinning': syncing }" aria-hidden="true" />
-        <Transition name="button-label" mode="out-in"
-          ><span :key="String(syncing)">{{ syncing ? '正在同步…' : '同步放假信息' }}</span></Transition
-        >
-      </button>
+    <div class="settings-form-grid">
+      <div class="settings-form-item">
+        <div class="settings-form-label">
+          <label for="holiday-sync-year">同步年份</label>
+        </div>
+        <div class="settings-form-control">
+          <AppSelect
+            id="holiday-sync-year"
+            v-model="selectedValue"
+            :options="yearOptions"
+            :disabled="loading || syncing"
+          />
+        </div>
+      </div>
+      <div class="settings-form-item">
+        <div class="settings-form-label">
+          <span>同步操作</span>
+        </div>
+        <div class="settings-form-control-inline">
+          <button
+            type="button"
+            class="settings-save-button holiday-sync-button"
+            :disabled="loading || syncing"
+            @click="emit('sync', selectedYear)"
+          >
+            <PhArrowClockwise :size="15" :class="{ 'holiday-sync-spinning': syncing }" aria-hidden="true" />
+            <Transition name="button-label" mode="out-in"
+              ><span :key="String(syncing)">{{ syncing ? '正在同步…' : '同步放假信息' }}</span></Transition
+            >
+          </button>
+        </div>
+      </div>
     </div>
     <div
       class="holiday-sync-status"

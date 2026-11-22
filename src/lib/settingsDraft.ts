@@ -2,11 +2,9 @@ import { computed, ref, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { cloneAiSettings, type AiSettings } from './ai'
 import { cloneExcelSettings, type ExcelSettings } from './useExcel'
-import type { SummaryOutputSettings } from './useSummaryOutput'
 import { cloneDatabaseSettings, type DatabaseSettings } from './database'
 import { normalizeAppearanceSettings, type AppearanceSettings } from './useAppearance'
 import { cloneGitSettings, type GitSettings } from './useGit'
-import { FileChangesCancelled, cloneFileSettings, type FileSettings, type FileChangesDecision } from './fileSettings'
 
 export interface EditorSettings {
   defaultTemplateId: string
@@ -28,46 +26,42 @@ export function cloneEditorSettings(value?: Partial<EditorSettings> | null): Edi
   }
 }
 
-export interface WorkspaceSettings {
+export interface AppSettings {
   appearance: AppearanceSettings
   ai: AiSettings
   excel: ExcelSettings
-  summary: SummaryOutputSettings
   database: DatabaseSettings
   git: GitSettings
   editor: EditorSettings
-  files?: FileSettings
 }
 
-export function cloneWorkspaceSettings(value: WorkspaceSettings): WorkspaceSettings {
+export type WorkspaceSettings = AppSettings
+
+export function cloneAppSettings(value: AppSettings): AppSettings {
   return {
     appearance: normalizeAppearanceSettings(value.appearance),
     ai: cloneAiSettings(value.ai),
     excel: cloneExcelSettings(value.excel),
-    summary: { outputDirectory: value.summary.outputDirectory },
     database: cloneDatabaseSettings(value.database),
     git: cloneGitSettings(value.git),
     editor: cloneEditorSettings(value.editor),
-    files: cloneFileSettings(value.files, value.summary.outputDirectory),
   }
 }
 
+export const cloneWorkspaceSettings = cloneAppSettings
+
 export const settingsApi = {
-  save: (workspacePath: string, settings: WorkspaceSettings, fileChanges?: FileChangesDecision) =>
-    invoke<WorkspaceSettings>('save_workspace_settings', {
-      workspacePath,
-      settings: cloneWorkspaceSettings(settings),
-      ...(fileChanges ? { fileChanges } : {}),
+  load: () => invoke<AppSettings>('load_app_settings'),
+  save: (settings: AppSettings) =>
+    invoke<AppSettings>('save_app_settings', {
+      settings: cloneAppSettings(settings),
     }),
 }
 
 /** Editing never persists; only save() submits the complete draft. */
-export function useSettingsDraft(
-  source: () => WorkspaceSettings,
-  persist: (settings: WorkspaceSettings) => Promise<boolean>,
-) {
-  const baseline = ref(cloneWorkspaceSettings(source()))
-  const draft = ref(cloneWorkspaceSettings(source()))
+export function useSettingsDraft(source: () => AppSettings, persist: (settings: AppSettings) => Promise<boolean>) {
+  const baseline = ref(cloneAppSettings(source()))
+  const draft = ref(cloneAppSettings(source()))
   const unchanged = computed(() => JSON.stringify(draft.value) === JSON.stringify(baseline.value))
   const saving = ref(false)
   const saved = ref(false)
@@ -79,8 +73,8 @@ export function useSettingsDraft(
     source,
     (value) => {
       if (pending || !unchanged.value) return
-      baseline.value = cloneWorkspaceSettings(value)
-      draft.value = cloneWorkspaceSettings(value)
+      baseline.value = cloneAppSettings(value)
+      draft.value = cloneAppSettings(value)
     },
     { deep: true },
   )
@@ -95,8 +89,8 @@ export function useSettingsDraft(
 
   function reset() {
     scope++
-    baseline.value = cloneWorkspaceSettings(source())
-    draft.value = cloneWorkspaceSettings(source())
+    baseline.value = cloneAppSettings(source())
+    draft.value = cloneAppSettings(source())
     saved.value = false
     error.value = ''
   }
@@ -105,7 +99,7 @@ export function useSettingsDraft(
     if (pending) return pending
     if (unchanged.value) return Promise.resolve(true)
     const currentScope = scope
-    const snapshot = cloneWorkspaceSettings(draft.value)
+    const snapshot = cloneAppSettings(draft.value)
     const sourceBefore = JSON.stringify(source())
     saving.value = true
     saved.value = false
@@ -117,15 +111,14 @@ export function useSettingsDraft(
           return false
         }
         if (scope !== currentScope) return false
-        const committed = JSON.stringify(source()) === sourceBefore ? snapshot : cloneWorkspaceSettings(source())
+        const committed = JSON.stringify(source()) === sourceBefore ? snapshot : cloneAppSettings(source())
         const editedWhileSaving = JSON.stringify(draft.value) !== JSON.stringify(snapshot)
-        baseline.value = cloneWorkspaceSettings(committed)
-        if (!editedWhileSaving) draft.value = cloneWorkspaceSettings(committed)
+        baseline.value = cloneAppSettings(committed)
+        if (!editedWhileSaving) draft.value = cloneAppSettings(committed)
         saved.value = unchanged.value
         if (!unchanged.value) error.value = '还有未保存的修改，请再次保存。'
         return unchanged.value
       } catch (cause) {
-        if (cause instanceof FileChangesCancelled) return false
         if (scope === currentScope) error.value = `保存设置失败：${String(cause)}`
         return false
       } finally {

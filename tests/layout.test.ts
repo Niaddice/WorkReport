@@ -150,13 +150,13 @@ describe('normalizeUiPreferences', () => {
       'row',
       0.4,
       leaf('editor'),
-      split('column', 0.5, leaf('editor-7'), split('row', 0.5, leaf('history'), leaf('editor-9'))),
+      split('column', 0.5, leaf('editor-7'), split('row', 0.5, leaf('git'), leaf('editor-9'))),
     )
     const normalized = normalizeUiPreferences({ layout, savedLayouts: [{ name: '旧布局', layout }] })
-    const expected = split('row', 0.4, leaf('editor'), leaf('history'))
+    const expected = split('row', 0.4, leaf('editor'), leaf('git'))
     expect(normalized.layout).toEqual(expected)
     expect(normalized.savedLayouts[0]!.layout).toEqual(expected)
-    expect(ids(layout)).toEqual(['editor', 'editor-7', 'history', 'editor-9'])
+    expect(ids(layout)).toEqual(['editor', 'editor-7', 'git', 'editor-9'])
     const legacy = normalizeUiPreferences({
       columns: 1,
       modules: [{ id: 'editor' }, { id: 'editor-9' }, { id: 'calendar' }, { id: 'editor-7' }],
@@ -173,7 +173,7 @@ describe('normalizeUiPreferences', () => {
     const normalized = normalizeUiPreferences({
       layout: leaf('overview'),
       columns: 1,
-      modules: [{ id: 'history' }],
+      modules: [{ id: 'git' }],
       skin: 'neon',
     })
     expect(normalized.skin).toBe('default')
@@ -188,7 +188,7 @@ describe('normalizeUiPreferences', () => {
         { name: '工作布局', layout: leaf('overview') },
         { name: '  每日  ', layout: split('row', 0.5, leaf('calendar'), leaf('editor')) },
         { name: '空布局', layout: null },
-        { name: '重复', layout: leaf('history') },
+        { name: '重复', layout: leaf('git') },
         { name: '重复', layout: leaf('summary') },
         { name: '   ', layout: leaf('excel') },
         { name: '非法布局', layout: rawLeaf('bogus') },
@@ -197,7 +197,7 @@ describe('normalizeUiPreferences', () => {
     expect(normalized.savedLayouts).toEqual([
       { name: '工作布局', layout: leaf('overview') },
       { name: '每日', layout: split('row', 0.5, leaf('calendar'), leaf('editor')) },
-      { name: '重复', layout: leaf('history') },
+      { name: '重复', layout: leaf('git') },
     ])
   })
 })
@@ -240,12 +240,15 @@ describe('legacy layout migration', () => {
     })
   })
 
-  it('keeps a single migrated module without adding other modules', () => {
+  it('keeps a single migrated module without adding other modules and drops removed history module', () => {
     expect(normalizeUiPreferences({ axis: 'column', order: ['calendar'], skin: 'default' }).layout).toEqual(
       leaf('calendar'),
     )
-    const normalized = normalizeUiPreferences({ columns: 1, modules: [{ id: 'history', span: 'full' }] })
-    expect(ids(normalized.layout)).toEqual(['history'])
+    const normalized = normalizeUiPreferences({ columns: 1, modules: [{ id: 'summary', span: 'full' }] })
+    expect(ids(normalized.layout)).toEqual(['summary'])
+    expect(ids(normalizeUiPreferences({ columns: 1, modules: [{ id: 'history' }, { id: 'editor' }] }).layout)).toEqual([
+      'editor',
+    ])
   })
 
   it('keeps a valid layout with only one module', () => {
@@ -263,9 +266,9 @@ describe('legacy layout migration', () => {
   })
 
   it('keeps each module at most once and respects MAX_MODULES', () => {
-    const modules = ['calendar', 'editor', 'overview', 'history', 'summary', 'excel', 'calendar', 'editor'].map(
-      (id) => ({ id }),
-    )
+    const modules = ['calendar', 'editor', 'overview', 'git', 'summary', 'excel', 'calendar', 'editor'].map((id) => ({
+      id,
+    }))
     expect(ids(normalizeUiPreferences({ columns: 1, modules }).layout)).toHaveLength(6)
   })
 
@@ -718,7 +721,7 @@ describe('resizeLayoutLocally at pixel dimensions', () => {
   ] as const)(
     'keeps non-adjacent modules fixed at the %s edge of a %s stack, requesting %s',
     (side, direction, ratio) => {
-      const stack = split('column', 0.4, leaf('editor'), leaf('history'))
+      const stack = split('column', 0.4, leaf('editor'), leaf('git'))
       const row =
         side === 'left'
           ? split('row', 0.3, leaf('calendar'), split('row', 0.6, stack, leaf('overview')))
@@ -734,7 +737,7 @@ describe('resizeLayoutLocally at pixel dimensions', () => {
       }
       const axis = direction === 'row' ? 'width' : 'height'
       const cross = direction === 'row' ? 'height' : 'width'
-      for (const id of ['editor', 'history'] as const) {
+      for (const id of ['editor', 'git'] as const) {
         expect(after.get(id)![axis]).not.toBeCloseTo(before.get(id)![axis])
         expect(after.get(id)![cross]).toBeCloseTo(before.get(id)![cross], 9)
       }

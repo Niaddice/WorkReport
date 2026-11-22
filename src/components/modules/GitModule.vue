@@ -10,12 +10,11 @@ const unavailable = computed(() => disabled.value || git.loading.value || applyi
 const selectedDateLabel = computed(() => dayjs(journal.selectedDate.value).format('YYYY年M月D日'))
 
 async function appendSelectedReport(content: string): Promise<boolean> {
-  const path = journal.workspace.value?.path
-  if (!path || unavailable.value || rangeDates.value.length || journal.saving.value) return false
+  if (!journal.ready.value || unavailable.value || rangeDates.value.length || journal.saving.value) return false
   const date = journal.selectedDate.value
   applying.value = true
   try {
-    return await actions.appendGitReport(path, date, content)
+    return await actions.appendGitReport(date, content)
   } finally {
     applying.value = false
   }
@@ -26,7 +25,6 @@ async function appendSelectedReport(content: string): Promise<boolean> {
   <div class="git-module">
     <p v-if="git.error.value" class="field-error" role="alert">{{ git.error.value }}</p>
     <GitWorkbench
-      :workspace-path="journal.workspace.value?.path ?? ''"
       :repositories="git.settings.value.repositories"
       :disabled="unavailable"
       :ai-provider-name="ai.defaultProvider.value?.name ?? null"

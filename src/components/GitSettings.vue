@@ -16,7 +16,7 @@ import {
   type GitSettings,
 } from '../lib/useGit'
 
-const props = defineProps<{ modelValue: GitSettings; busy: boolean; workspacePath: string }>()
+const props = defineProps<{ modelValue: GitSettings; busy: boolean }>()
 const emit = defineEmits<{ 'update:modelValue': [value: GitSettings] }>()
 const id = useId()
 const root = ref<HTMLElement>()
@@ -92,10 +92,9 @@ async function choose(id: string) {
   }
   picking.value = true
   localError.value = ''
-  const workspace = props.workspacePath
   try {
     const path = await open({ title: '选择本地 Git 仓库', directory: true, multiple: false })
-    if (typeof path !== 'string' || workspace !== props.workspacePath) return
+    if (typeof path !== 'string') return
     const repository = props.modelValue.repositories.find((item) => item.id === id)
     if (repository)
       updateRepository(id, { path, name: repository.name || path.split(/[\\/]/).filter(Boolean).at(-1) || 'Git 仓库' })
@@ -167,44 +166,56 @@ defineExpose({ validate, focusInvalid })
             ><small :title="repository.path">{{ repository.path || '尚未选择仓库目录' }}</small></span
           >
         </summary>
-        <div class="git-repository-body">
-          <div class="git-repositories-heading">
-            <span class="git-hint">仓库配置</span>
-            <button
-              class="text-action"
-              type="button"
-              :aria-label="`删除仓库 ${index + 1}`"
-              :disabled="formBusy"
-              @click="update({ repositories: modelValue.repositories.filter((item) => item.id !== repository.id) })"
-            >
-              <PhTrash :size="16" />删除
-            </button>
-          </div>
-          <label class="git-field"
-            ><span>项目名称</span
-            ><input
-              :value="repository.name"
-              :disabled="formBusy"
-              maxlength="100"
-              placeholder="例如：客户管理平台"
-              @input="updateRepository(repository.id, { name: ($event.target as HTMLInputElement).value })"
-          /></label>
-          <label class="git-field"
-            ><span>仓库目录</span
-            ><span class="git-path-input"
-              ><input
-                :value="repository.path"
+        <div class="git-repository-body settings-form-grid">
+          <label class="settings-form-item git-field"
+            ><span class="settings-form-label">项目名称</span>
+            <div class="settings-form-control">
+              <input
+                :value="repository.name"
                 :disabled="formBusy"
-                placeholder="本地仓库的绝对路径"
-                @input="updateRepository(repository.id, { path: ($event.target as HTMLInputElement).value })" /><button
-                type="button"
+                maxlength="100"
+                placeholder="例如：客户管理平台"
+                @input="updateRepository(repository.id, { name: ($event.target as HTMLInputElement).value })"
+              />
+            </div>
+          </label>
+          <div class="settings-form-item">
+            <div class="settings-form-label">
+              <span>仓库操作</span>
+            </div>
+            <div class="settings-form-control-inline">
+              <button
                 class="text-action"
+                type="button"
+                :aria-label="`删除仓库 ${index + 1}`"
                 :disabled="formBusy"
-                :aria-label="`选择仓库 ${index + 1} 的目录`"
-                @click="choose(repository.id)"
+                @click="update({ repositories: modelValue.repositories.filter((item) => item.id !== repository.id) })"
               >
-                <PhFolderOpen :size="18" /></button></span
-          ></label>
+                <PhTrash :size="16" />删除
+              </button>
+            </div>
+          </div>
+          <label class="settings-form-item is-full git-field"
+            ><span class="settings-form-label">仓库目录</span>
+            <div class="settings-form-control">
+              <span class="git-path-input"
+                ><input
+                  :value="repository.path"
+                  :disabled="formBusy"
+                  placeholder="本地仓库的绝对路径"
+                  @input="
+                    updateRepository(repository.id, { path: ($event.target as HTMLInputElement).value })
+                  " /><button
+                  type="button"
+                  class="text-action"
+                  :disabled="formBusy"
+                  :aria-label="`选择仓库 ${index + 1} 的目录`"
+                  @click="choose(repository.id)"
+                >
+                  <PhFolderOpen :size="18" /></button
+              ></span>
+            </div>
+          </label>
         </div>
       </details>
     </ModuleSettingsSection>
@@ -213,61 +224,67 @@ defineExpose({ validate, focusInvalid })
       :heading-id="`${id}-prompt-title`"
       description="使用默认 AI，根据已暂存的更改生成提交说明。"
     >
-      <div class="git-field git-commit-prompt">
-        <div class="git-prompt-heading">
-          <label
-            :for="`${id}-commit-prompt`"
-            title="使用默认 AI，根据已暂存的更改生成提交说明。最多 2000 字，留空使用默认提示词。"
-          >
-            提交说明提示词
-          </label>
-          <button
-            type="button"
-            class="text-action"
-            :disabled="formBusy || modelValue.commitPrompt === DEFAULT_GIT_COMMIT_PROMPT"
-            @click.prevent="choosePreset(DEFAULT_GIT_COMMIT_PROMPT)"
-          >
-            恢复默认
-          </button>
-        </div>
-        <div class="git-prompt-presets" role="group" aria-label="提交说明风格预设">
-          <button
-            v-for="preset in COMMIT_PROMPT_PRESETS"
-            :key="preset.id"
-            type="button"
-            class="prompt-preset-pill"
-            :class="{ 'is-active': !customActive && promptValue === preset.prompt }"
-            :disabled="formBusy"
-            @click.prevent="choosePreset(preset.prompt)"
-          >
-            {{ preset.label }}
-          </button>
-          <button
-            type="button"
-            class="prompt-preset-pill prompt-custom-pill"
-            :class="{ 'is-active': customActive }"
-            :disabled="formBusy"
-            title="在下方文本框中编写自己的提示词"
-            @click.prevent="chooseCustom"
-          >
-            自定义
-          </button>
-        </div>
-        <textarea
-          :id="`${id}-commit-prompt`"
-          :value="modelValue.commitPrompt ?? DEFAULT_GIT_COMMIT_PROMPT"
-          :disabled="formBusy"
-          maxlength="2000"
-          rows="5"
-          aria-label="Git 提交说明提示词"
-          placeholder="留空使用默认提示词"
-          @input="editPrompt(($event.target as HTMLTextAreaElement).value)"
-        />
-        <div class="module-settings-field-footer">
-          <small>最多 2000 字，留空使用默认提示词。</small
-          ><span class="preference-count"
-            >{{ (modelValue.commitPrompt ?? DEFAULT_GIT_COMMIT_PROMPT).length }} / 2000</span
-          >
+      <div class="settings-form-grid">
+        <div class="settings-form-item is-full is-top git-field git-commit-prompt">
+          <div class="settings-form-label">
+            <label
+              :for="`${id}-commit-prompt`"
+              title="使用默认 AI，根据已暂存的更改生成提交说明。最多 2000 字，留空使用默认提示词。"
+            >
+              提交说明
+            </label>
+          </div>
+          <div class="settings-form-control">
+            <div class="git-prompt-heading">
+              <div class="git-prompt-presets" role="group" aria-label="提交说明风格预设">
+                <button
+                  v-for="preset in COMMIT_PROMPT_PRESETS"
+                  :key="preset.id"
+                  type="button"
+                  class="prompt-preset-pill"
+                  :class="{ 'is-active': !customActive && promptValue === preset.prompt }"
+                  :disabled="formBusy"
+                  @click.prevent="choosePreset(preset.prompt)"
+                >
+                  {{ preset.label }}
+                </button>
+                <button
+                  type="button"
+                  class="prompt-preset-pill prompt-custom-pill"
+                  :class="{ 'is-active': customActive }"
+                  :disabled="formBusy"
+                  title="在下方文本框中编写自己的提示词"
+                  @click.prevent="chooseCustom"
+                >
+                  自定义
+                </button>
+              </div>
+              <button
+                type="button"
+                class="text-action"
+                :disabled="formBusy || modelValue.commitPrompt === DEFAULT_GIT_COMMIT_PROMPT"
+                @click.prevent="choosePreset(DEFAULT_GIT_COMMIT_PROMPT)"
+              >
+                恢复默认
+              </button>
+            </div>
+            <textarea
+              :id="`${id}-commit-prompt`"
+              :value="modelValue.commitPrompt ?? DEFAULT_GIT_COMMIT_PROMPT"
+              :disabled="formBusy"
+              maxlength="2000"
+              rows="5"
+              aria-label="Git 提交说明提示词"
+              placeholder="留空使用默认提示词"
+              @input="editPrompt(($event.target as HTMLTextAreaElement).value)"
+            />
+            <div class="module-settings-field-footer">
+              <small>最多 2000 字，留空使用默认提示词。</small
+              ><span class="preference-count"
+                >{{ (modelValue.commitPrompt ?? DEFAULT_GIT_COMMIT_PROMPT).length }} / 2000</span
+              >
+            </div>
+          </div>
         </div>
       </div>
     </ModuleSettingsSection>
@@ -286,23 +303,28 @@ defineExpose({ validate, focusInvalid })
     >
       <details ref="advanced" class="git-advanced" @toggle="advanced?.open && void installer?.detect()">
         <summary>高级设置<span>一键安装 Git · Git 程序路径</span></summary>
-        <GitInstaller
-          ref="installer"
-          :executable="modelValue.executable"
-          :disabled="props.busy || picking"
-          @busy="installing = $event"
-          @installed="update({ executable: $event })"
-        />
-        <label class="git-field">
-          <span>Git 程序</span>
-          <input
-            :value="modelValue.executable"
-            :disabled="formBusy"
-            placeholder="git 或可执行文件绝对路径"
-            @input="update({ executable: ($event.target as HTMLInputElement).value })"
+        <div class="git-advanced-body settings-form-grid">
+          <GitInstaller
+            ref="installer"
+            class="settings-form-span-full"
+            :executable="modelValue.executable"
+            :disabled="props.busy || picking"
+            @busy="installing = $event"
+            @installed="update({ executable: $event })"
           />
-          <small>默认使用本机 Git；找不到程序时可填写安装路径。</small>
-        </label>
+          <label class="settings-form-item is-full is-top git-field">
+            <span class="settings-form-label">Git 程序</span>
+            <div class="settings-form-control">
+              <input
+                :value="modelValue.executable"
+                :disabled="formBusy"
+                placeholder="git 或可执行文件绝对路径"
+                @input="update({ executable: ($event.target as HTMLInputElement).value })"
+              />
+              <small>默认使用本机 Git；找不到程序时可填写安装路径。</small>
+            </div>
+          </label>
+        </div>
       </details>
     </ModuleSettingsSection>
     <p v-if="localError" role="alert" class="field-error">{{ localError }}</p>
@@ -329,11 +351,13 @@ defineExpose({ validate, focusInvalid })
   gap: 20px;
 }
 .git-field {
-  display: grid;
-  gap: 8px;
   min-width: 0;
   color: var(--skin-text);
   font-size: var(--text-body);
+}
+.git-field:not(.settings-form-item) {
+  display: grid;
+  gap: 8px;
 }
 .git-field input:not([type='checkbox']),
 .git-field textarea {

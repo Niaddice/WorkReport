@@ -197,10 +197,9 @@ describe('useGitJournalDraft', () => {
     })
 
     const { generate } = useGitJournalDraft()
-    const result = await generate('/path/to/workspace', '20261108', undefined, ['repo2'])
+    const result = await generate('20261108', undefined, ['repo2'])
     expect(result?.commitCount).toBe(1)
     expect(invoke).toHaveBeenCalledWith('read_git_daily_log', {
-      workspacePath: '/path/to/workspace',
       date: '20261108',
       endDate: null,
       repositoryIds: ['repo2'],
@@ -277,7 +276,7 @@ describe('useGitJournalDraft', () => {
     })
 
     const { generate, error } = useGitJournalDraft()
-    const directResult = await generate('/path/to/workspace', '20261122', 'ignored prompt', ['repo2'], {
+    const directResult = await generate('20261122', 'ignored prompt', ['repo2'], {
       mode: 'direct',
       format: 'txt',
     })

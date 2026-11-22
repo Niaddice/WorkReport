@@ -4,25 +4,17 @@ import { computed, nextTick, ref, type App, type Component } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import CalendarModuleSettings from '../src/components/moduleSettings/CalendarModuleSettings.vue'
 import EditorModuleSettings from '../src/components/moduleSettings/EditorModuleSettings.vue'
-import HistoryModuleSettings from '../src/components/moduleSettings/HistoryModuleSettings.vue'
-import {
-  cloneDatabaseSettings,
-  DEFAULT_DATABASE_SETTINGS,
-  MAX_HISTORY_LIMIT_BYTES,
-  MIN_HISTORY_LIMIT_BYTES,
-} from '../src/lib/database'
-import { cloneFileSettings } from '../src/lib/fileSettings'
+import { cloneDatabaseSettings, DEFAULT_DATABASE_SETTINGS } from '../src/lib/database'
 import { emptyHolidayState, type HolidayState } from '../src/lib/holidays'
 import {
+  cloneAppSettings,
   cloneEditorSettings,
-  cloneWorkspaceSettings,
   DEFAULT_EDITOR_SETTINGS,
-  type WorkspaceSettings,
+  type AppSettings,
 } from '../src/lib/settingsDraft'
 import { cloneGitSettings } from '../src/lib/useGit'
 import { MODULE_SETTINGS_CONTEXT, type ModuleSettingsContext } from '../src/modules/settingsContext'
 
-const GB = 1024 * 1024 * 1024
 const wrappers: { unmount(): void }[] = []
 
 beforeAll(() => {
@@ -38,16 +30,20 @@ afterEach(() => {
   wrappers.splice(0).forEach((wrapper) => wrapper.unmount())
 })
 
-function bundle(): WorkspaceSettings {
+function bundle(): AppSettings {
   return {
     appearance: { scale: 100, rail: 'right' },
     ai: { providers: [], defaultProviderId: null, generationPreference: '', summaryPrompt: '' },
-    excel: { enabled: false, templatePath: '', prompt: '' },
-    summary: { outputDirectory: 'summary' },
+    excel: {
+      enabled: false,
+      templatePath: '',
+      prompt: '',
+      outputDirectory: '',
+      filenameTemplate: '{start_date}_to_{end_date}',
+    },
     editor: cloneEditorSettings(DEFAULT_EDITOR_SETTINGS),
     database: cloneDatabaseSettings(DEFAULT_DATABASE_SETTINGS),
     git: cloneGitSettings(),
-    files: cloneFileSettings(),
   }
 }
 
@@ -69,13 +65,12 @@ function syncedHolidays(): HolidayState {
 }
 
 function createContext(holidays: HolidayState = emptyHolidayState()) {
-  const draft = ref<WorkspaceSettings>(cloneWorkspaceSettings(bundle()))
+  const draft = ref<AppSettings>(cloneAppSettings(bundle()))
   const holidayState = ref<HolidayState>(holidays)
   const syncHolidays = vi.fn()
   const openGlobalSettings = vi.fn()
   const context: ModuleSettingsContext = {
     draft,
-    workspace: computed(() => ({ path: '/tmp/ws', name: 'ws' })),
     busy: computed(() => false),
     aiReady: computed(() => false),
     holidays: {
@@ -124,24 +119,6 @@ describe('日历模块设置', () => {
 })
 
 describe('编辑模块设置', () => {
-  it('修改日报文件名规则后写回设置草稿', async () => {
-    const { context, draft } = createContext()
-    const wrapper = mountWithContext(EditorModuleSettings, context)
-    await flushPromises()
-    await wrapper.get('#journal-filename-template').setValue('日报-{date}')
-    expect(draft.value.files?.journal.filenameTemplate).toBe('日报-{date}')
-  })
-
-  it('清空文件名后校验失败并展示错误', async () => {
-    const { context } = createContext()
-    const wrapper = mountWithContext(EditorModuleSettings, context)
-    await flushPromises()
-    await wrapper.get('#journal-filename-template').setValue('')
-    expect(wrapper.vm.validate()).toBe(false)
-    await nextTick()
-    expect(wrapper.text()).toContain('请填写文件名规则。')
-  })
-
   it('切换默认格式与编辑润色提示词都写回设置草稿', async () => {
     const { context, draft } = createContext()
     const wrapper = mountWithContext(EditorModuleSettings, context)
@@ -242,26 +219,5 @@ describe('编辑模块设置', () => {
     await nextTick()
 
     expect(draft.value.editor.customTemplate).toContain('{date}')
-  })
-})
-
-describe('历史记录模块设置', () => {
-  it('滑块输入后把历史上限收敛到合法范围并写回草稿', async () => {
-    const { context, draft } = createContext()
-    const wrapper = mountWithContext(HistoryModuleSettings, context)
-    await flushPromises()
-    expect(wrapper.get('output').text()).toBe('1 GB')
-    const slider = wrapper.get<HTMLInputElement>('#history-limit')
-    slider.element.value = '4'
-    await slider.trigger('input')
-    expect(draft.value.database.historyLimitBytes).toBe(4 * GB)
-    expect(wrapper.get('output').text()).toBe('4 GB')
-    slider.element.value = '20'
-    await slider.trigger('input')
-    expect(draft.value.database.historyLimitBytes).toBe(MAX_HISTORY_LIMIT_BYTES)
-    slider.element.value = '0'
-    await slider.trigger('input')
-    expect(draft.value.database.historyLimitBytes).toBe(MIN_HISTORY_LIMIT_BYTES)
-    expect(wrapper.vm.validate()).toBe(true)
   })
 })

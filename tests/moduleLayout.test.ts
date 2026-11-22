@@ -7,7 +7,7 @@ import { useModuleLayout } from '../src/modules/useModuleLayout'
 import { layoutGeometry, normalizeUiPreferences } from '../src/modules/layout'
 
 function makeLayout() {
-  return useModuleLayout({ workspacePath: () => '/tmp/workspace' })
+  return useModuleLayout()
 }
 
 beforeEach(() => {
@@ -30,8 +30,8 @@ describe('useModuleLayout saved layouts', () => {
     const restored = makeLayout()
     await restored.load()
     expect(restored.items.value).toEqual([])
-    restored.add('history')
-    expect(restored.items.value).toEqual([{ id: 'history' }])
+    restored.add('summary')
+    expect(restored.items.value).toEqual([{ id: 'summary' }])
     restored.applySavedLayout('空白布局')
     expect(restored.items.value).toEqual([])
     restored.remove('calendar')
@@ -81,7 +81,7 @@ describe('useModuleLayout saved layouts', () => {
             direction: 'column',
             ratio: 0.5,
             first: { type: 'leaf', id: 'editor' },
-            second: { type: 'leaf', id: 'history' },
+            second: { type: 'leaf', id: 'summary' },
           },
           second: { type: 'leaf', id: 'overview' },
         },
@@ -97,7 +97,7 @@ describe('useModuleLayout saved layouts', () => {
     for (const key of ['left', 'top', 'width', 'height'] as const) expect(far()[key]).toBeCloseTo(before[key], 9)
     await vi.waitFor(() => expect(save).toHaveBeenCalledOnce())
     expect(save.mock.calls[0]![0].layout).toEqual(state.layout.value)
-    expect(save.mock.calls[0]![1]).toBe('/tmp/workspace')
+    expect(save.mock.calls[0]).toHaveLength(1)
   })
 
   it('saves, applies and removes a named layout', () => {
@@ -109,8 +109,8 @@ describe('useModuleLayout saved layouts', () => {
     expect(layout.savedLayouts.value.map((item) => item.name)).toEqual(['工作布局'])
 
     // 继续改动当前布局，再应用保存的快照应还原到保存时的样子。
-    layout.add('history')
-    expect(layout.items.value.map((item) => item.id)).toEqual(['calendar', 'editor', 'overview', 'history'])
+    layout.add('summary')
+    expect(layout.items.value.map((item) => item.id)).toEqual(['calendar', 'editor', 'overview', 'summary'])
 
     expect(layout.applySavedLayout('工作布局')).toBe(true)
     expect(layout.items.value.map((item) => item.id)).toEqual(['calendar', 'editor', 'overview'])
@@ -125,12 +125,12 @@ describe('useModuleLayout saved layouts', () => {
 
     layout.add('overview')
     expect(layout.saveLayout('日常')).toBe(true)
-    layout.add('history')
+    layout.add('summary')
     expect(layout.saveLayout('日常')).toBe(true)
 
     expect(layout.savedLayouts.value).toHaveLength(1)
     expect(layout.savedLayouts.value[0]!.name).toBe('日常')
-    expect(layout.items.value.map((item) => item.id)).toEqual(['calendar', 'editor', 'overview', 'history'])
+    expect(layout.items.value.map((item) => item.id)).toEqual(['calendar', 'editor', 'overview', 'summary'])
 
     expect(layout.applySavedLayout('不存在')).toBe(false)
     expect(layout.removeSavedLayout('不存在')).toBe(false)

@@ -1,8 +1,10 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ref } from 'vue'
 import { DOMWrapper, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import JournalEditor from '../src/components/JournalEditor.vue'
 import RichMarkdownEditor from '../src/components/RichMarkdownEditor.vue'
+import { MODULE_CONTEXT } from '../src/modules/context'
 
 // Material Web reflects its disabled property; keep the same boolean semantics
 // while these DOM tests avoid loading the component's shadow DOM.
@@ -55,6 +57,11 @@ afterEach(() => {
 async function mountEditor(content = '今天完成接口联调', format: 'md' | 'txt' = 'md') {
   const wrapper = mount(JournalEditor, {
     attachTo: document.body,
+    global: {
+      provide: {
+        [MODULE_CONTEXT as symbol]: { moduleToolsMode: ref('floating') },
+      },
+    },
     props: {
       date: '20261026',
       document: { date: '20261026', filename: `20261026.${format}`, format, content, revision: '1' },

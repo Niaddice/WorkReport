@@ -7,10 +7,10 @@ import ExcelModuleSettings from '../src/components/moduleSettings/ExcelModuleSet
 import GitModuleSettings from '../src/components/moduleSettings/GitModuleSettings.vue'
 import { MODULE_SETTINGS_CONTEXT, type ModuleSettingsContext } from '../src/modules/settingsContext'
 import {
+  cloneAppSettings,
   cloneEditorSettings,
-  cloneWorkspaceSettings,
   DEFAULT_EDITOR_SETTINGS,
-  type WorkspaceSettings,
+  type AppSettings,
 } from '../src/lib/settingsDraft'
 import { cloneGitSettings } from '../src/lib/useGit'
 import { cloneDatabaseSettings, DEFAULT_DATABASE_SETTINGS } from '../src/lib/database'
@@ -25,27 +25,31 @@ afterEach(() => {
   wrappers.splice(0).forEach((wrapper) => wrapper.unmount())
 })
 
-/** 完整的工作空间设置；模块组件只读取其中的字段，保持结构与真实保存一致。 */
-function bundle(overrides: Partial<WorkspaceSettings> = {}): WorkspaceSettings {
-  const base: WorkspaceSettings = {
+/** 完整的应用设置；模块组件只读取其中的字段，保持结构与真实保存一致。 */
+function bundle(overrides: Partial<AppSettings> = {}): AppSettings {
+  const base: AppSettings = {
     appearance: { scale: 100, rail: 'right' },
     git: cloneGitSettings(),
     database: cloneDatabaseSettings(DEFAULT_DATABASE_SETTINGS),
     ai: { providers: [], defaultProviderId: null, generationPreference: '', summaryPrompt: '' },
-    excel: { enabled: false, templatePath: '', prompt: '' },
-    summary: { outputDirectory: 'summary' },
+    excel: {
+      enabled: false,
+      templatePath: '',
+      prompt: '',
+      outputDirectory: '',
+      filenameTemplate: '{start_date}_to_{end_date}',
+    },
     editor: cloneEditorSettings(DEFAULT_EDITOR_SETTINGS),
   }
   return Object.assign(base, overrides)
 }
 
-function createContext(overrides: Partial<WorkspaceSettings> = {}) {
-  const draft = ref(cloneWorkspaceSettings(bundle(overrides)))
+function createContext(overrides: Partial<AppSettings> = {}) {
+  const draft = ref(cloneAppSettings(bundle(overrides)))
   const openGlobalSettings = vi.fn()
   const syncHolidays = vi.fn()
   const context: ModuleSettingsContext = {
     draft,
-    workspace: computed(() => ({ path: '/tmp/workreport-workspace', name: '示例工作空间' })),
     busy: computed(() => false),
     aiReady: computed(() => true),
     holidays: {
@@ -158,7 +162,13 @@ describe('SummaryModuleSettings', () => {
 })
 
 describe('ExcelModuleSettings', () => {
-  const excelBundle = { enabled: true, templatePath: '/tmp/workreport-template.xlsx', prompt: '旧提示词' }
+  const excelBundle = {
+    enabled: true,
+    templatePath: '/tmp/workreport-template.xlsx',
+    prompt: '旧提示词',
+    outputDirectory: '/tmp/excel-out',
+    filenameTemplate: '{start_date}_to_{end_date}',
+  }
 
   it('把 Excel 输出提示词写回草稿', async () => {
     const { context, draft } = createContext({ excel: excelBundle })
@@ -181,12 +191,12 @@ describe('ExcelModuleSettings', () => {
     expect(exposed(wrapper).validate()).toBe(true)
   })
 
-  it('把 Excel 保存目录写回 files 草稿，合法时校验通过', async () => {
+  it('把 Excel 输出目录写回 excel 草稿，合法时校验通过', async () => {
     const { context, draft } = createContext({ excel: excelBundle })
     const wrapper = mountSettings(ExcelModuleSettings, context)
 
-    await wrapper.get('#excel-save-directory').setValue('reports/excel')
-    expect(draft.value.files?.excel.directory).toBe('reports/excel')
+    await wrapper.get('#excel-output-directory').setValue('/tmp/reports/excel')
+    expect(draft.value.excel.outputDirectory).toBe('/tmp/reports/excel')
     expect(exposed(wrapper).validate()).toBe(true)
   })
 

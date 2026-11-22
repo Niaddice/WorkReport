@@ -197,7 +197,7 @@ describe('multi-repository workbench', () => {
     }
   })
 
-  it('keeps separate commit drafts for each repository and clears them across workspaces', async () => {
+  it('keeps separate commit drafts for each repository and reloads when repositories change', async () => {
     const wrapper = await mountReady()
     try {
       await wrapper.get('[aria-label="提交说明"]').setValue('项目一的草稿')
@@ -208,26 +208,14 @@ describe('multi-repository workbench', () => {
       await wrapper.get('[aria-label="切换到仓库 项目一"]').trigger('click')
       await flushPromises()
       expect(wrapper.get<HTMLTextAreaElement>('[aria-label="提交说明"]').element.value).toBe('项目一的草稿')
-      await wrapper.setProps({ workspacePath: '/other-workspace' })
-      await flushPromises()
-      expect(wrapper.get<HTMLTextAreaElement>('[aria-label="提交说明"]').element.value).toBe('')
     } finally {
       wrapper.unmount()
     }
   })
 
-  it('clears collected information when the workspace or repository configuration changes', async () => {
+  it('clears collected information when the repository configuration changes', async () => {
     const wrapper = await historyView()
     try {
-      await wrapper.get('[aria-label="全选当前列表提交"]').setValue(true)
-      await button(wrapper, '获取提交信息').trigger('click')
-      await wrapper.setProps({ workspacePath: '/other-workspace' })
-      await flushPromises()
-      expect(wrapper.find('.commit-selection-bar').exists()).toBe(false)
-      expect(wrapper.findAll<HTMLInputElement>('.history-row input').every((input) => !input.element.checked)).toBe(
-        true,
-      )
-      expect(wrapper.find('[aria-label="完整提交信息"]').exists()).toBe(false)
       await wrapper.get('[aria-label="选择提交 abc1234"]').setValue(true)
       await wrapper.setProps({ repositories: repositories.map((repo) => ({ ...repo, path: `${repo.path}-moved` })) })
       await flushPromises()
@@ -318,7 +306,6 @@ describe('AI commit messages', () => {
       expect(wrapper.get<HTMLTextAreaElement>('[aria-label="提交说明"]').element.value).toBe('feat: 完成暂存区改动')
       expect(actionCalls()).toHaveLength(0)
       expect(invoke).toHaveBeenCalledWith('generate_git_commit_message', {
-        workspacePath: '/tmp/workspace',
         repositoryId: 'one',
         requestId: expect.any(String),
         onChunk: expect.any(Object),
@@ -394,7 +381,7 @@ describe('AI commit messages', () => {
     }
   })
 
-  it('keeps the draft on an AI error and clears a stale request after workspace switching', async () => {
+  it('keeps the draft on an AI error and clears a stale request after repository switching', async () => {
     const wrapper = await mountReady()
     try {
       await wrapper.get('[aria-label="提交说明"]').setValue('原有说明')
@@ -408,9 +395,9 @@ describe('AI commit messages', () => {
         command === 'generate_git_commit_message' ? pending.promise : state(),
       )
       await wrapper.get('[aria-label="AI 生成提交说明"]').trigger('click')
-      await wrapper.setProps({ workspacePath: '/tmp/next-workspace' })
+      await wrapper.setProps({ repositories: [repositories[1]!] })
       await flushPromises()
-      pending.resolve('上一个工作空间的说明')
+      pending.resolve('上一个仓库的说明')
       await flushPromises()
       expect(wrapper.get<HTMLTextAreaElement>('[aria-label="提交说明"]').element.value).toBe('')
       expect(actionCalls()).toHaveLength(0)
@@ -496,7 +483,6 @@ describe('history and action guidance', () => {
       await flushPromises()
       expect(wrapper.get('.history-entry').text()).toContain('found')
       expect(invoke).toHaveBeenLastCalledWith('read_git_history', {
-        workspacePath: '/tmp/workspace',
         repositoryId: 'one',
         query: '',
         reference: '',
@@ -685,7 +671,7 @@ describe('Git workbench context menus', () => {
       await flushPromises()
       expect(document.querySelector('.git-context-menu')).toBeNull()
       await open()
-      await wrapper.setProps({ workspacePath: '/tmp/other-workspace' })
+      await wrapper.get('[aria-label="切换到仓库 项目二"]').trigger('click')
       await flushPromises()
       expect(document.querySelector('.git-context-menu')).toBeNull()
       await open()
@@ -829,7 +815,6 @@ describe('Git workbench controls', () => {
     await wrapper.get('[aria-label="查看暂存差异 partially staged.txt"]').trigger('click')
     await flushPromises()
     expect(invoke).toHaveBeenLastCalledWith('read_git_diff', {
-      workspacePath: '/tmp/workspace',
       repositoryId: 'one',
       path: 'partially staged.txt',
       staged: true,
@@ -838,7 +823,6 @@ describe('Git workbench controls', () => {
     await wrapper.get('[aria-label="查看工作区差异 partially staged.txt"]').trigger('click')
     await flushPromises()
     expect(invoke).toHaveBeenLastCalledWith('read_git_diff', {
-      workspacePath: '/tmp/workspace',
       repositoryId: 'one',
       path: 'partially staged.txt',
       staged: false,
@@ -936,7 +920,6 @@ describe('Git workbench controls', () => {
     await flushPromises()
     expect(actionCalls()).toHaveLength(1)
     expect(actionCalls()[0]![1]).toMatchObject({
-      workspacePath: '/tmp/workspace',
       repositoryId: 'one',
       request: { operation: 'commit', message: '只提交已经暂存的修改' },
     })
@@ -1175,8 +1158,8 @@ describe('Git workbench controls', () => {
     })
     await button(wrapper, 'Push 推送').trigger('click')
     await flushPromises()
-    await wrapper.get('[aria-label="Git 密码或访问令牌"]').setValue('old-workspace-token')
-    await wrapper.setProps({ workspacePath: '/other-workspace' })
+    await wrapper.get('[aria-label="Git 密码或访问令牌"]').setValue('old-token')
+    await wrapper.setProps({ repositories: [repositories[1]!] })
     await flushPromises()
     expect(wrapper.find('[aria-label="Git 远程认证"]').exists()).toBe(false)
     expect(actionCalls()).toHaveLength(1)
@@ -1206,22 +1189,22 @@ describe('Git workbench controls', () => {
     wrapper.unmount()
   })
 
-  it('drops a pending diff when switching workspaces', async () => {
+  it('drops a pending diff when switching repositories', async () => {
     const wrapper = await mountReady()
     const previousDiff = deferred<{ text: string; truncated: boolean }>()
-    invoke.mockImplementation(async (command: string, args: { workspacePath: string }) => {
+    invoke.mockImplementation(async (command: string, args: { repositoryId: string }) => {
       if (command === 'read_git_diff') return previousDiff.promise
       if (command === 'read_git_repository')
-        return state({ root: args.workspacePath === '/tmp/new-workspace' ? '/tmp/new-project' : '/tmp/project-one' })
+        return state({ root: args.repositoryId === 'two' ? '/tmp/new-project' : '/tmp/project-one' })
       return undefined
     })
     await wrapper.get('[aria-label="查看工作区差异 partially staged.txt"]').trigger('click')
-    await wrapper.setProps({ workspacePath: '/tmp/new-workspace' })
+    await wrapper.get('[aria-label="切换到仓库 项目二"]').trigger('click')
     await flushPromises()
-    previousDiff.resolve({ text: 'content from previous workspace', truncated: false })
+    previousDiff.resolve({ text: 'content from previous repository', truncated: false })
     await flushPromises()
     expect(wrapper.text()).toContain('/tmp/new-project')
-    expect(wrapper.text()).not.toContain('content from previous workspace')
+    expect(wrapper.text()).not.toContain('content from previous repository')
     wrapper.unmount()
   })
 
@@ -1232,7 +1215,7 @@ describe('Git workbench controls', () => {
     invoke.mockClear()
     await wrapper.setProps({ active: true })
     await flushPromises()
-    expect(invoke).toHaveBeenCalledWith('read_git_repository', { workspacePath: '/tmp/workspace', repositoryId: 'one' })
+    expect(invoke).toHaveBeenCalledWith('read_git_repository', { repositoryId: 'one' })
     expect(wrapper.get<HTMLTextAreaElement>('[aria-label="提交说明"]').element.value).toBe('保留我的提交草稿')
     wrapper.unmount()
   })
@@ -1284,7 +1267,7 @@ describe('GitHub browser authorization retries', () => {
     }
   })
 
-  it('does not retry a different workspace after a late browser authorization', async () => {
+  it('does not retry a different repository after a late browser authorization', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const wrapper = await mountReady()
     const pending = deferred<unknown>()
@@ -1302,7 +1285,7 @@ describe('GitHub browser authorization retries', () => {
       await button(wrapper, '使用浏览器登录 GitHub').trigger('click')
       await flushPromises()
       await vi.advanceTimersByTimeAsync(1000)
-      await wrapper.setProps({ workspacePath: '/tmp/another-workspace' })
+      await wrapper.setProps({ repositories: [repositories[1]!] })
       await flushPromises()
       pending.resolve({
         requestId: 'old-login',

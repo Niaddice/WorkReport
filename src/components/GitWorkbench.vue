@@ -50,7 +50,6 @@ import { pushMessage } from '../lib/messages'
 
 const props = withDefaults(
   defineProps<{
-    workspacePath: string
     repositories: GitRepository[]
     disabled: boolean
     active?: boolean
@@ -64,7 +63,6 @@ const emit = defineEmits<{ changed: []; configureAi: []; configureRepositories: 
 const id = useId()
 const repositoryId = ref(props.repositories[0]?.id ?? '')
 const selection = useGitCommitSelection(() => ({
-  workspacePath: props.workspacePath,
   repositories: props.repositories,
 }))
 const { entries: selectedEntries, repositoryCount: selectedRepositoryCount, error: selectionError } = selection
@@ -74,8 +72,7 @@ const repositoryStates = ref<Record<string, { branch: string; changes: number; a
 const fetchingAll = ref(false)
 const repositoryDrafts = new Map<string, string>()
 let draftKey = ''
-let draftWorkspace = props.workspacePath
-const client = useGitWorkbench(() => ({ workspacePath: props.workspacePath, repositoryId: repositoryId.value }))
+const client = useGitWorkbench(() => ({ repositoryId: repositoryId.value }))
 const {
   repository,
   history,
@@ -163,7 +160,7 @@ const visibleSelectedCount = computed(
 const allVisibleSelected = computed(
   () => !!history.value?.commits.length && visibleSelectedCount.value === history.value.commits.length,
 )
-const available = computed(() => !!props.workspacePath && !!repositoryId.value && !props.disabled)
+const available = computed(() => !!repositoryId.value && !props.disabled)
 const staged = computed(() => repository.value?.files.filter(isGitStaged) ?? [])
 const unstaged = computed(() => repository.value?.files.filter(isGitUnstaged) ?? [])
 const untracked = computed(() => repository.value?.files.filter(isGitUntracked) ?? [])
@@ -339,24 +336,22 @@ function resizeKey(event: KeyboardEvent) {
 }
 
 watch(
-  () => [props.workspacePath, props.repositories, repositoryId.value, tab.value, props.active, lock.value],
+  () => [props.repositories, repositoryId.value, tab.value, props.active, lock.value],
   () => {
     contextMenu.value = null
   },
   { flush: 'sync', deep: true },
 )
 watch(
-  () => `${props.workspacePath}\0${JSON.stringify(props.repositories)}\0${repositoryId.value}`,
+  () => `${JSON.stringify(props.repositories)}\0${repositoryId.value}`,
   () => {
     if (!props.repositories.some((repo) => repo.id === repositoryId.value)) {
       repositoryId.value = props.repositories[0]?.id ?? ''
     }
     client.clear()
     copyRevision++
-    if (draftWorkspace !== props.workspacePath) repositoryDrafts.clear()
-    else if (draftKey) repositoryDrafts.set(draftKey, commitMessage.value)
-    draftWorkspace = props.workspacePath
-    draftKey = `${props.workspacePath}\0${repositoryId.value}\0${props.repositories.find((repo) => repo.id === repositoryId.value)?.path ?? ''}`
+    if (draftKey) repositoryDrafts.set(draftKey, commitMessage.value)
+    draftKey = `${repositoryId.value}\0${props.repositories.find((repo) => repo.id === repositoryId.value)?.path ?? ''}`
     commitMessage.value = repositoryDrafts.get(draftKey) ?? ''
     isAmend.value = false
     undoPopoverOpen.value = false
@@ -557,10 +552,10 @@ function branchActionHint(branch: GitBranch, operation: 'switch' | 'merge' | 'de
 
 async function act(request: Partial<GitActionRequest> & { operation: GitActionRequest['operation'] }) {
   if (lock.value || !available.value) return false
-  const scope = `${props.workspacePath}\0${repositoryId.value}`
+  const scope = repositoryId.value
   const currentSelectedFile = selectedFile.value
   const result = await client.runAction(request)
-  if (scope !== `${props.workspacePath}\0${repositoryId.value}`) return false
+  if (scope !== repositoryId.value) return false
   if (
     (request.operation === 'stageHunk' || request.operation === 'unstageHunk' || request.operation === 'discardHunk') &&
     currentSelectedFile
@@ -610,7 +605,7 @@ async function discardHunk(patch: string) {
 }
 
 async function fetchAllRepositories() {
-  if (fetchingAll.value || lock.value || !props.workspacePath || !props.repositories.length) return
+  if (fetchingAll.value || lock.value || !props.repositories.length) return
   fetchingAll.value = true
   let successCount = 0
   let failedCount = 0
@@ -618,12 +613,10 @@ async function fetchAllRepositories() {
     for (const repo of props.repositories) {
       try {
         await invoke('git_repository_action', {
-          workspacePath: props.workspacePath,
           repositoryId: repo.id,
           request: { operation: 'fetch', paths: [], message: '', reference: '', patch: '' },
         })
         const state = await invoke<GitRepositoryState>('read_git_repository', {
-          workspacePath: props.workspacePath,
           repositoryId: repo.id,
         })
         repositoryStates.value[repo.id] = {
@@ -863,8 +856,8 @@ function discard(file: GitFileChange) {
 
 async function copyValue(value: string, label: string) {
   const revision = ++copyRevision
-  const scope = `${props.workspacePath}\0${repositoryId.value}`
-  const current = () => revision === copyRevision && scope === `${props.workspacePath}\0${repositoryId.value}`
+  const scope = repositoryId.value
+  const current = () => revision === copyRevision && scope === repositoryId.value
   try {
     await api.copy(value)
     if (current()) pushMessage({ tone: 'success', text: `${label}已复制。` })

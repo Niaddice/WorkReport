@@ -31,25 +31,29 @@ defineExpose({ validate, focusInvalid })
     heading-id="history-limit-title"
     description="限制历史版本占用空间，超出后自动清理最旧的版本。"
   >
-    <div class="database-field">
-      <div class="setting-field-header">
-        <label class="database-field-label" for="history-limit">历史版本存储上限</label>
-        <SettingHint
-          text="默认 1 GB，滑块每格 1 GB（最大 10 GB）。历史版本超过该容量时从最旧的一天整天清理；单日最多保留 100 个版本。首次保存立即记录一份，自动保存每分钟最多记录一份；手动保存、切换日报或关闭应用时补存最终版本，内容与格式相同的版本不会重复记录。"
-        />
-      </div>
-      <div class="history-limit">
-        <input
-          id="history-limit"
-          type="range"
-          :min="MIN_HISTORY_LIMIT_BYTES / GB"
-          :max="MAX_HISTORY_LIMIT_BYTES / GB"
-          step="1"
-          :value="historyLimitGb"
-          :disabled="busy"
-          :aria-valuetext="`${historyLimitGb} GB`"
-          @input="onHistoryLimitInput"
-        /><output for="history-limit">{{ historyLimitGb }} GB</output>
+    <div class="settings-form-grid">
+      <div class="settings-form-item">
+        <div class="settings-form-label">
+          <label for="history-limit">历史版本上限</label>
+          <SettingHint
+            text="默认 1 GB，滑块每格 1 GB（最大 10 GB）。历史版本超过该容量时从最旧的一天整天清理；单日最多保留 100 个版本。首次保存立即记录一份，自动保存每分钟最多记录一份；手动保存、切换日报或关闭应用时补存最终版本，内容与格式相同的版本不会重复记录。"
+          />
+        </div>
+        <div class="settings-form-control">
+          <div class="history-limit">
+            <input
+              id="history-limit"
+              type="range"
+              :min="MIN_HISTORY_LIMIT_BYTES / GB"
+              :max="MAX_HISTORY_LIMIT_BYTES / GB"
+              step="1"
+              :value="historyLimitGb"
+              :disabled="busy"
+              :aria-valuetext="`${historyLimitGb} GB`"
+              @input="onHistoryLimitInput"
+            /><output for="history-limit">{{ historyLimitGb }} GB</output>
+          </div>
+        </div>
       </div>
     </div>
   </ModuleSettingsSection>

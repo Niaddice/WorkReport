@@ -75,7 +75,7 @@ pub fn publish_rule(
     Ok((filename, path))
 }
 
-fn publish_named(
+pub fn publish_named(
     mut temporary: NamedTempFile,
     directory: &Path,
     filename: &str,

@@ -82,7 +82,6 @@ export interface GitActionRequest {
 }
 
 export interface GitWorkbenchScope {
-  workspacePath: string
   repositoryId: string
 }
 
@@ -123,16 +122,13 @@ export function useGitWorkbench(scope: () => GitWorkbenchScope) {
     const revision = scopeRevision
     return {
       value,
-      valid: () =>
-        revision === scopeRevision &&
-        value.workspacePath === scope().workspacePath &&
-        value.repositoryId === scope().repositoryId,
+      valid: () => revision === scopeRevision && value.repositoryId === scope().repositoryId,
     }
   }
 
   function assertDesktop(value: GitWorkbenchScope) {
     if (!isTauri()) throw new Error('请在桌面应用中管理本地 Git 仓库。')
-    if (!value.workspacePath || !value.repositoryId) throw new Error('请先选择工作空间和 Git 仓库。')
+    if (!value.repositoryId) throw new Error('请先选择 Git 仓库。')
   }
 
   function clear() {

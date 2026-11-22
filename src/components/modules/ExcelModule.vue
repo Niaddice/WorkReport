@@ -20,9 +20,9 @@ import { useModuleContext } from '../../modules/context'
 import { useRegisterPanelTools } from '../../modules/panelTools'
 
 const context = useModuleContext()
-const moduleToolsMode = computed(() => context.moduleToolsMode?.value ?? 'floating')
+const moduleToolsMode = computed(() => context.moduleToolsMode?.value ?? 'header')
 const { journal, ai, excel, actions, summarySelectionDates, disabled } = context
-const { selectedDate, workspace } = journal
+const { selectedDate } = journal
 const { defaultProvider } = ai
 const {
   settings,
@@ -48,6 +48,7 @@ const {
 
 const actionError = ref('')
 const directoryOpening = ref(false)
+const pickingOutputDir = ref(false)
 const previewFilename = ref('')
 const generationOpen = ref(preparing.value || generatingContent.value || !!contentDraft.value)
 const generationDates = ref<string[]>([...summarySelectionDates.value])
@@ -127,10 +128,7 @@ const sessionTemplateOverride = computed(() => {
   if (!path || path === settings.value.templatePath.trim()) return undefined
   return path
 })
-const generationDirectory = computed(() => {
-  const directory = context.fileSettings?.value.excel.directory ?? excel.fileRule.value.directory
-  return `${(workspace.value?.path ?? '').replace(/[\\/]+$/, '')}/${directory}`
-})
+const generationDirectory = computed(() => settings.value.outputDirectory.trim())
 const elapsedSeconds = ref(0)
 let generationRevision = 0
 let progressTimer: ReturnType<typeof setInterval> | undefined
@@ -177,6 +175,7 @@ const visibleExports = computed(() => {
   return exports.value.filter((file) => reportOverlapsRange(file, current[0]!, current[current.length - 1]!))
 })
 const localBlockedReason = computed(() => {
+  if (!settings.value.outputDirectory.trim()) return '使用前请先选定 Excel 报告输出目录。'
   if (!validExcelDates(dates.value)) return '请选择有效的日期或日期范围。'
   if (!defaultProvider.value) return '请先在设置中配置并选择默认 AI。'
   if (!settings.value.enabled) return '请先在 Excel 设置中启用输出。'
@@ -184,6 +183,31 @@ const localBlockedReason = computed(() => {
   return ''
 })
 const blockedReason = localBlockedReason
+
+async function chooseOutputDirectory() {
+  if (pickingOutputDir.value || disabled.value) return
+  if (!isTauri()) {
+    actionError.value = '请在桌面应用中选择 Excel 输出目录。'
+    return
+  }
+  pickingOutputDir.value = true
+  actionError.value = ''
+  try {
+    const selected = await open({
+      title: '选择 Excel 报告输出目录',
+      directory: true,
+      multiple: false,
+      defaultPath: settings.value.outputDirectory.trim() || undefined,
+    })
+    if (typeof selected === 'string' && selected.trim()) {
+      await excel.saveOutputDirectory(selected.trim())
+    }
+  } catch (cause) {
+    actionError.value = `选定输出目录失败：${String(cause)}`
+  } finally {
+    pickingOutputDir.value = false
+  }
+}
 
 function rangeLabel(values: string[]) {
   if (!values.length) return '未选择日期'
@@ -194,26 +218,16 @@ function rangeLabel(values: string[]) {
 }
 
 function refreshExports() {
-  void loadExports(workspace.value?.path ?? '')
+  if (!settings.value.outputDirectory.trim()) {
+    exports.value = []
+    return
+  }
+  void loadExports()
 }
 
 onBeforeUnmount(() => clearInterval(progressTimer))
 watch(
-  () => workspace.value?.path,
-  () => {
-    generationRevision++
-    generationStarting.value = false
-    generationOpen.value = false
-  },
-)
-watch(
-  [
-    () => workspace.value?.path ?? '',
-    () => settings.value.enabled,
-    generationDirectory,
-    () => excel.fileRule.value.filenameTemplate,
-    dates,
-  ],
+  [() => settings.value.enabled, generationDirectory, () => settings.value.filenameTemplate, dates],
   () => refreshExports(),
   {
     immediate: true,
@@ -228,6 +242,7 @@ watch(result, (value) => {
 
 const dialogBlockedReason = computed(() => {
   const activeDates = generationDates.value.length ? generationDates.value : dates.value
+  if (!settings.value.outputDirectory.trim()) return '使用前请先选定 Excel 输出目录。'
   if (!validExcelDates(activeDates)) return '请选择有效的日期或日期范围。'
   if (!settings.value.enabled) return '请先在 Excel 设置中启用输出。'
   if (!effectiveTemplatePath.value) return '请先选择 Excel 模板。'
@@ -403,7 +418,7 @@ async function openDirectory() {
 
 function previewExport(file: ExcelExportFile) {
   previewFilename.value = file.filename
-  void openExport(workspace.value?.path ?? '', file.path)
+  void openExport(file.path)
 }
 
 function formatModified(value: number) {
@@ -451,7 +466,13 @@ useRegisterPanelTools(() => [
         <strong>{{ scopeLabel }}</strong>
         <span class="excel-module-range-days">{{ dates.length }} 天</span>
       </p>
-      <p v-if="blockedReason" class="excel-module-hint">{{ blockedReason }}</p>
+      <p v-if="!settings.outputDirectory.trim()" class="excel-module-hint">
+        使用前请先选定输出目录
+        <button type="button" class="text-action" :disabled="pickingOutputDir" @click="chooseOutputDirectory">
+          <PhFolderOpen :size="14" aria-hidden="true" />{{ pickingOutputDir ? '正在选择…' : '选择输出目录…' }}
+        </button>
+      </p>
+      <p v-else-if="blockedReason" class="excel-module-hint">{{ blockedReason }}</p>
       <p v-else-if="exportError || actionError || settingsError" class="excel-module-hint error-text" role="alert">
         {{ exportError || actionError || settingsError }}
       </p>
@@ -498,7 +519,10 @@ useRegisterPanelTools(() => [
           </div>
         </div>
         <div class="excel-exports-content">
-          <p v-if="exportsLoading" class="excel-exports-state">正在读取已导出报告…</p>
+          <p v-if="!settings.outputDirectory.trim()" class="excel-exports-state">
+            选定输出目录后将在此显示历史导出报告
+          </p>
+          <p v-else-if="exportsLoading" class="excel-exports-state">正在读取已导出报告…</p>
           <p v-else-if="exportsError" class="excel-exports-state error-text" role="alert">{{ exportsError }}</p>
           <p v-else-if="!exports.length" class="excel-exports-state">暂无已导出的报告</p>
           <p v-else-if="!visibleExports.length" class="excel-exports-state">当前选择日期没有对应的报告</p>

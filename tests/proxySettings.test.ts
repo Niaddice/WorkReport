@@ -7,7 +7,7 @@ import SettingsView from '../src/components/SettingsView.vue'
 import { cloneProxySettings, validateProxySettings } from '../src/lib/proxy'
 import { cloneDatabaseSettings, DEFAULT_DATABASE_SETTINGS } from '../src/lib/database'
 import { cloneGitSettings } from '../src/lib/useGit'
-import { cloneEditorSettings, DEFAULT_EDITOR_SETTINGS, type WorkspaceSettings } from '../src/lib/settingsDraft'
+import { cloneEditorSettings, DEFAULT_EDITOR_SETTINGS, type AppSettings } from '../src/lib/settingsDraft'
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke, isTauri: () => true }))
@@ -113,28 +113,30 @@ it('can repair an unreadable configuration by explicitly restoring defaults', as
   expect(invoke).toHaveBeenLastCalledWith('save_proxy_settings', { settings: cloneProxySettings() })
 })
 
-function bundle(): WorkspaceSettings {
+function bundle(): AppSettings {
   return {
     appearance: { scale: 100, rail: 'right' },
     git: cloneGitSettings(),
     database: cloneDatabaseSettings(DEFAULT_DATABASE_SETTINGS),
     ai: { providers: [], defaultProviderId: null, generationPreference: '', summaryPrompt: '' },
-    excel: { enabled: false, templatePath: '', prompt: '' },
-    summary: { outputDirectory: 'summary' },
+    excel: {
+      enabled: false,
+      templatePath: '',
+      prompt: '',
+      outputDirectory: '',
+      filenameTemplate: '{start_date}_to_{end_date}',
+    },
     editor: cloneEditorSettings(DEFAULT_EDITOR_SETTINGS),
   }
 }
-it('includes proxy edits in the settings save/discard flow and saves without a workspace', async () => {
+it('includes proxy edits in the settings save/discard flow and saves', async () => {
   const persist = vi.fn(async () => true)
   const wrapper = mount(SettingsView, {
     props: {
-      workspace: null,
-      picking: false,
       bundle: bundle(),
       loading: false,
       saving: false,
       databaseBusy: false,
-      beforeDatabaseTransfer: async () => true,
       error: '',
       save: persist,
     },

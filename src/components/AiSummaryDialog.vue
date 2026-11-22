@@ -11,7 +11,9 @@ import {
   PhFileText,
   PhCopy,
   PhCheck,
+  PhListChecks,
   PhSparkle,
+  PhFileText as PhMergeDoc,
   PhMicrosoftExcelLogo,
   PhX,
 } from '@phosphor-icons/vue'
@@ -51,10 +53,14 @@ const props = defineProps<{
   excelResult: ExcelExportResult | null
   excelPreview: ExcelPreview | null
   excelError: string
+  canDirectOrganize?: boolean
+  canSwitchMerged?: boolean
 }>()
 const emit = defineEmits<{
   close: []
   ai: []
+  directOrganize: []
+  switchMerged: []
   configureAi: []
   export: [format: FileFormat]
   excel: []
@@ -218,7 +224,7 @@ async function confirmExcel() {
 }
 const moduleContext = inject(MODULE_CONTEXT, null)
 const moduleToolsMode = computed(() =>
-  props.inline ? (moduleContext?.moduleToolsMode?.value ?? 'floating') : 'floating',
+  props.inline ? (moduleContext?.moduleToolsMode?.value ?? 'header') : 'floating',
 )
 
 async function copySummary() {
@@ -243,6 +249,24 @@ if (props.inline) {
         onClick: () => requestAiSummary(),
       },
     ]
+    if (props.canDirectOrganize) {
+      items.push({
+        id: 'summary-direct',
+        label: '直接总结（自动归纳）',
+        icon: PhListChecks,
+        disabled: summaryActionDisabled.value,
+        onClick: () => emit('directOrganize'),
+      })
+    }
+    if (props.canSwitchMerged) {
+      items.push({
+        id: 'summary-merged',
+        label: '当前日报合并',
+        icon: PhMergeDoc,
+        disabled: summaryActionDisabled.value,
+        onClick: () => emit('switchMerged'),
+      })
+    }
     if (props.result) {
       items.push(
         {
@@ -349,6 +373,16 @@ if (props.inline) {
               </div></Transition
             >
           </div>
+          <button
+            v-if="canDirectOrganize"
+            type="button"
+            class="summary-direct-button"
+            :disabled="summaryActionDisabled"
+            title="不调用 AI，根据内容自动归纳整理"
+            @click="emit('directOrganize')"
+          >
+            <PhListChecks :size="14" aria-hidden="true" /><span>直接总结</span>
+          </button>
           <button
             type="button"
             class="summary-run-button"

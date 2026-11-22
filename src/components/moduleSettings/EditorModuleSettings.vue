@@ -13,24 +13,21 @@ import {
   PhSlidersHorizontal,
   PhX,
 } from '@phosphor-icons/vue'
-import DirectorySettings from '../DirectorySettings.vue'
 import ModuleSettingsSection from './ModuleSettingsSection.vue'
 import SettingHint from '../SettingHint.vue'
-import { cloneFileSettings, type FileSettings } from '../../lib/fileSettings'
 import { useModuleSettingsContext } from '../../modules/settingsContext'
 import { getJournalTemplateContent, interpolateTemplate, type JournalTemplateId } from '../../lib/journalTemplates'
 import { isTauri } from '@tauri-apps/api/core'
 import { api } from '../../lib/workspace'
 
 /**
- * 编辑模块设置：新日报默认格式、保存位置与文件名、每日预设骨架、AI 润色提示词。
+ * 编辑模块设置：新日报默认格式、每日预设骨架、AI 润色提示词。
  *
  * 所有修改都直接写入弹窗提供的设置草稿，由弹窗外壳统一保存。
  */
 const context = useModuleSettingsContext()
-const { draft, busy, workspace } = context
+const { draft, busy } = context
 const openGlobalSettings = context.openGlobalSettings
-const directoryForm = ref<InstanceType<typeof DirectorySettings>>()
 const promptInput = ref<HTMLTextAreaElement>()
 const customTemplateInput = ref<HTMLTextAreaElement>()
 
@@ -127,12 +124,6 @@ const customLivePreviewContent = computed(() => {
   return interpolateTemplate(draft.value.editor.customTemplate.trim()) || '（请输入自定义模板内容后预览）'
 })
 
-const files = computed<FileSettings>({
-  get: () => cloneFileSettings(draft.value.files, draft.value.summary.outputDirectory),
-  set: (value) => {
-    draft.value.files = value
-  },
-})
 const defaultProvider = computed(() =>
   draft.value.ai.providers.find((provider) => provider.id === draft.value.ai.defaultProviderId),
 )
@@ -144,8 +135,7 @@ const templateError = computed(() =>
 )
 
 function validate() {
-  if (promptError.value || templateError.value) return false
-  return directoryForm.value?.validate() ?? true
+  return !promptError.value && !templateError.value
 }
 function focusInvalid() {
   if (templateError.value) {
@@ -154,9 +144,7 @@ function focusInvalid() {
   }
   if (promptError.value) {
     promptInput.value?.focus()
-    return
   }
-  directoryForm.value?.focusInvalid()
 }
 defineExpose({ validate, focusInvalid })
 </script>
@@ -167,51 +155,41 @@ defineExpose({ validate, focusInvalid })
     heading-id="editor-format-title"
     description="用于之后新建的日报，已有日报可在编辑区单独切换。"
   >
-    <div class="database-field">
-      <div class="database-mode-options" role="radiogroup" aria-labelledby="editor-format-title">
-        <label :class="{ selected: draft.database.defaultFormat === 'md' }" class="database-mode-label">
-          <input
-            type="radio"
-            name="default-entry-format"
-            value="md"
-            :checked="draft.database.defaultFormat === 'md'"
-            :disabled="busy"
-            @change="draft.database.defaultFormat = 'md'"
-          /><span class="database-mode-copy"
-            ><strong>Markdown（.md）</strong><span>支持标题、列表与加粗，适合结构化日报。</span></span
-          >
-        </label>
-        <label :class="{ selected: draft.database.defaultFormat === 'txt' }" class="database-mode-label">
-          <input
-            type="radio"
-            name="default-entry-format"
-            value="txt"
-            :checked="draft.database.defaultFormat === 'txt'"
-            :disabled="busy"
-            @change="draft.database.defaultFormat = 'txt'"
-          /><span class="database-mode-copy"
-            ><strong>纯文本（.txt）</strong><span>只保留纯文本，适合直接粘贴或打印。</span></span
-          >
-        </label>
+    <div class="settings-form-grid">
+      <div class="settings-form-item is-full is-top">
+        <div class="settings-form-label">
+          <span>默认格式</span>
+        </div>
+        <div class="settings-form-control">
+          <div class="database-mode-options" role="radiogroup" aria-labelledby="editor-format-title">
+            <label :class="{ selected: draft.database.defaultFormat === 'md' }" class="database-mode-label">
+              <input
+                type="radio"
+                name="default-entry-format"
+                value="md"
+                :checked="draft.database.defaultFormat === 'md'"
+                :disabled="busy"
+                @change="draft.database.defaultFormat = 'md'"
+              /><span class="database-mode-copy"
+                ><strong>Markdown（.md）</strong><span>支持标题、列表与加粗，适合结构化日报。</span></span
+              >
+            </label>
+            <label :class="{ selected: draft.database.defaultFormat === 'txt' }" class="database-mode-label">
+              <input
+                type="radio"
+                name="default-entry-format"
+                value="txt"
+                :checked="draft.database.defaultFormat === 'txt'"
+                :disabled="busy"
+                @change="draft.database.defaultFormat = 'txt'"
+              /><span class="database-mode-copy"
+                ><strong>纯文本（.txt）</strong><span>只保留纯文本，适合直接粘贴或打印。</span></span
+              >
+            </label>
+          </div>
+        </div>
       </div>
     </div>
-  </ModuleSettingsSection>
-
-  <ModuleSettingsSection
-    title="保存位置与文件名"
-    heading-id="editor-files-title"
-    description="管理日报的保存目录和日期命名规则。"
-  >
-    <DirectorySettings
-      ref="directoryForm"
-      :model-value="files"
-      :busy="busy"
-      :features="['journal']"
-      compact
-      :workspace-path="workspace?.path ?? ''"
-      :journal-format="draft.database.defaultFormat"
-      @update:model-value="files = $event"
-    />
   </ModuleSettingsSection>
 
   <ModuleSettingsSection
@@ -219,190 +197,198 @@ defineExpose({ validate, focusInvalid })
     heading-id="editor-skeleton-title"
     description="配置新建空白日报时使用的预设骨架。在编辑区也可随时通过工具栏模板按钮插入。"
   >
-    <div class="skeleton-settings-container">
-      <div class="template-preset-grid" role="radiogroup" aria-labelledby="editor-skeleton-title">
-        <label
-          v-for="item in skeletonOptions"
-          :key="item.id"
-          :class="{
-            selected: draft.editor.defaultTemplateId === item.id,
-            'is-custom': item.id === 'custom',
-            'is-blank': item.id === 'none',
-            'has-active-preview': activePreviewId === item.id,
-          }"
-          class="skeleton-card"
-        >
-          <div class="skeleton-card-top">
-            <span class="skeleton-card-icon" :class="`icon-${item.id}`">
-              <component :is="SKELETON_ICONS[item.id]" :size="16" aria-hidden="true" />
-            </span>
-            <div class="skeleton-card-title-group">
-              <span class="skeleton-card-name">{{ item.name }}</span>
-              <span v-if="draft.editor.defaultTemplateId === item.id" class="skeleton-active-pill"> 默认 </span>
-            </div>
-            <input
-              type="radio"
-              name="editor-default-template"
-              :value="item.id"
-              :checked="draft.editor.defaultTemplateId === item.id"
-              :disabled="busy"
-              class="skeleton-radio"
-              @change="draft.editor.defaultTemplateId = item.id"
-            />
-          </div>
-
-          <p class="skeleton-card-desc">{{ item.desc }}</p>
-
-          <div v-if="hasPreviewContent(item.id)" class="skeleton-card-footer">
-            <button
-              type="button"
-              class="skeleton-preview-toggle-btn"
-              :class="{ 'is-active': activePreviewId === item.id }"
-              :title="activePreviewId === item.id ? '收起骨架预览' : '展开骨架结构预览'"
-              @click.prevent.stop="togglePreview(item.id)"
-            >
-              <PhEye v-if="activePreviewId !== item.id" :size="12" aria-hidden="true" />
-              <PhEyeSlash v-else :size="12" aria-hidden="true" />
-              <span>{{ activePreviewId === item.id ? '收起预览' : '预览结构' }}</span>
-            </button>
-          </div>
-        </label>
-      </div>
-
-      <!-- 预设骨架结构预览抽屉面板 -->
-      <Transition name="settings-reveal">
-        <div v-if="activePreviewId && activePreviewContent" class="skeleton-preview-drawer">
-          <div class="skeleton-preview-header">
-            <div class="skeleton-preview-title">
-              <component :is="SKELETON_ICONS[activePreviewId]" :size="14" aria-hidden="true" />
-              <span>{{ getPresetName(activePreviewId) }} · 结构预览</span>
-              <span class="skeleton-preview-format-tag">{{
-                draft.database.defaultFormat === 'txt' ? '纯文本' : 'Markdown'
-              }}</span>
-            </div>
-            <div class="skeleton-preview-actions">
-              <button
-                type="button"
-                class="skeleton-preview-copy-btn"
-                :title="copied ? '已复制到剪贴板' : '复制骨架文本'"
-                @click="copyPreviewContent"
-              >
-                <PhCheck v-if="copied" :size="12" aria-hidden="true" />
-                <PhCopy v-else :size="12" aria-hidden="true" />
-                <span>{{ copied ? '已复制' : '复制骨架' }}</span>
-              </button>
-              <button
-                type="button"
-                class="skeleton-preview-close-btn"
-                title="关闭预览"
-                aria-label="关闭骨架预览"
-                @click="activePreviewId = null"
-              >
-                <PhX :size="12" aria-hidden="true" />
-              </button>
-            </div>
-          </div>
-          <pre class="skeleton-preview-code"><code>{{ activePreviewContent }}</code></pre>
+    <div class="settings-form-grid">
+      <div class="settings-form-item is-full is-top">
+        <div class="settings-form-label">
+          <span>预设骨架</span>
         </div>
-      </Transition>
+        <div class="settings-form-control skeleton-settings-container">
+          <div class="template-preset-grid" role="radiogroup" aria-labelledby="editor-skeleton-title">
+            <label
+              v-for="item in skeletonOptions"
+              :key="item.id"
+              :class="{
+                selected: draft.editor.defaultTemplateId === item.id,
+                'is-custom': item.id === 'custom',
+                'is-blank': item.id === 'none',
+                'has-active-preview': activePreviewId === item.id,
+              }"
+              class="skeleton-card"
+            >
+              <div class="skeleton-card-top">
+                <span class="skeleton-card-icon" :class="`icon-${item.id}`">
+                  <component :is="SKELETON_ICONS[item.id]" :size="16" aria-hidden="true" />
+                </span>
+                <div class="skeleton-card-title-group">
+                  <span class="skeleton-card-name">{{ item.name }}</span>
+                  <span v-if="draft.editor.defaultTemplateId === item.id" class="skeleton-active-pill"> 默认 </span>
+                </div>
+                <input
+                  type="radio"
+                  name="editor-default-template"
+                  :value="item.id"
+                  :checked="draft.editor.defaultTemplateId === item.id"
+                  :disabled="busy"
+                  class="skeleton-radio"
+                  @change="draft.editor.defaultTemplateId = item.id"
+                />
+              </div>
+
+              <p class="skeleton-card-desc">{{ item.desc }}</p>
+
+              <div v-if="hasPreviewContent(item.id)" class="skeleton-card-footer">
+                <button
+                  type="button"
+                  class="skeleton-preview-toggle-btn"
+                  :class="{ 'is-active': activePreviewId === item.id }"
+                  :title="activePreviewId === item.id ? '收起骨架预览' : '展开骨架结构预览'"
+                  @click.prevent.stop="togglePreview(item.id)"
+                >
+                  <PhEye v-if="activePreviewId !== item.id" :size="12" aria-hidden="true" />
+                  <PhEyeSlash v-else :size="12" aria-hidden="true" />
+                  <span>{{ activePreviewId === item.id ? '收起预览' : '预览结构' }}</span>
+                </button>
+              </div>
+            </label>
+          </div>
+
+          <!-- 预设骨架结构预览抽屉面板 -->
+          <Transition name="settings-reveal">
+            <div v-if="activePreviewId && activePreviewContent" class="skeleton-preview-drawer">
+              <div class="skeleton-preview-header">
+                <div class="skeleton-preview-title">
+                  <component :is="SKELETON_ICONS[activePreviewId]" :size="14" aria-hidden="true" />
+                  <span>{{ getPresetName(activePreviewId) }} · 结构预览</span>
+                  <span class="skeleton-preview-format-tag">{{
+                    draft.database.defaultFormat === 'txt' ? '纯文本' : 'Markdown'
+                  }}</span>
+                </div>
+                <div class="skeleton-preview-actions">
+                  <button
+                    type="button"
+                    class="skeleton-preview-copy-btn"
+                    :title="copied ? '已复制到剪贴板' : '复制骨架文本'"
+                    @click="copyPreviewContent"
+                  >
+                    <PhCheck v-if="copied" :size="12" aria-hidden="true" />
+                    <PhCopy v-else :size="12" aria-hidden="true" />
+                    <span>{{ copied ? '已复制' : '复制骨架' }}</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="skeleton-preview-close-btn"
+                    title="关闭预览"
+                    aria-label="关闭骨架预览"
+                    @click="activePreviewId = null"
+                  >
+                    <PhX :size="12" aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+              <pre class="skeleton-preview-code"><code>{{ activePreviewContent }}</code></pre>
+            </div>
+          </Transition>
+        </div>
+      </div>
 
       <!-- 自定义模板编辑区域 -->
       <Transition name="settings-reveal">
-        <div v-if="draft.editor.defaultTemplateId === 'custom'" class="settings-reveal-shell">
+        <div v-if="draft.editor.defaultTemplateId === 'custom'" class="settings-reveal-shell settings-form-span-full">
           <div class="settings-reveal-inner">
-            <div class="generation-preference custom-template-editor">
-              <div class="setting-field-header">
-                <label for="custom-template-input">自定义预设骨架</label>
-                <SettingHint text="支持变量占位符插值，切换或创建新日期时将自动替换为具体日期与星期。" />
-              </div>
-
-              <!-- 快捷变量药丸插入栏 -->
-              <div class="custom-template-chips">
-                <span class="custom-template-chips-label">快捷插入变量：</span>
-                <button
-                  v-for="chip in PLACEHOLDER_CHIPS"
-                  :key="chip.tag"
-                  type="button"
-                  class="placeholder-chip"
-                  :title="`插入 ${chip.tag}（${chip.desc}）`"
-                  :disabled="busy"
-                  @click="insertPlaceholder(chip.tag)"
-                >
-                  <code>{{ chip.tag }}</code>
-                  <span>{{ chip.label }}</span>
-                </button>
-              </div>
-
-              <textarea
-                id="custom-template-input"
-                ref="customTemplateInput"
-                v-model="draft.editor.customTemplate"
-                :disabled="busy"
-                maxlength="10000"
-                rows="6"
-                placeholder="一、{date} {weekday} 今日工作&#10;1、&#10;2、&#10;&#10;二、明日计划&#10;1、"
-                spellcheck="false"
-              ></textarea>
-
-              <div class="custom-template-meta">
-                <button
-                  type="button"
-                  class="custom-preview-toggle-btn"
-                  :class="{ 'is-active': showCustomLivePreview }"
-                  @click="showCustomLivePreview = !showCustomLivePreview"
-                >
-                  <PhEye v-if="!showCustomLivePreview" :size="12" aria-hidden="true" />
-                  <PhEyeSlash v-else :size="12" aria-hidden="true" />
-                  <span>{{ showCustomLivePreview ? '收起实时预览' : '实时渲染预览' }}</span>
-                </button>
-                <span class="preference-count">{{ draft.editor.customTemplate.length }} / 10000</span>
-              </div>
-
-              <div v-if="showCustomLivePreview" class="custom-live-preview-box">
-                <div class="custom-live-preview-header">
-                  <span
-                    >今日渲染效果预览（{{ draft.database.defaultFormat === 'txt' ? '纯文本' : 'Markdown' }}）：</span
-                  >
+            <div class="settings-form-grid">
+              <div class="settings-form-item is-full is-top">
+                <div class="settings-form-label">
+                  <label for="custom-template-input">自定义骨架</label>
+                  <SettingHint text="支持变量占位符插值，切换或创建新日期时将自动替换为具体日期与星期。" />
                 </div>
-                <pre class="skeleton-preview-code"><code>{{ customLivePreviewContent }}</code></pre>
+                <div class="settings-form-control generation-preference custom-template-editor">
+                  <!-- 快捷变量药丸插入栏 -->
+                  <div class="custom-template-chips">
+                    <span class="custom-template-chips-label">快捷插入变量：</span>
+                    <button
+                      v-for="chip in PLACEHOLDER_CHIPS"
+                      :key="chip.tag"
+                      type="button"
+                      class="placeholder-chip"
+                      :title="`插入 ${chip.tag}（${chip.desc}）`"
+                      :disabled="busy"
+                      @click="insertPlaceholder(chip.tag)"
+                    >
+                      <code>{{ chip.tag }}</code>
+                      <span>{{ chip.label }}</span>
+                    </button>
+                  </div>
+
+                  <textarea
+                    id="custom-template-input"
+                    ref="customTemplateInput"
+                    v-model="draft.editor.customTemplate"
+                    :disabled="busy"
+                    maxlength="10000"
+                    rows="6"
+                    placeholder="一、{date} {weekday} 今日工作&#10;1、&#10;2、&#10;&#10;二、明日计划&#10;1、"
+                    spellcheck="false"
+                  ></textarea>
+
+                  <div class="custom-template-meta">
+                    <button
+                      type="button"
+                      class="custom-preview-toggle-btn"
+                      :class="{ 'is-active': showCustomLivePreview }"
+                      @click="showCustomLivePreview = !showCustomLivePreview"
+                    >
+                      <PhEye v-if="!showCustomLivePreview" :size="12" aria-hidden="true" />
+                      <PhEyeSlash v-else :size="12" aria-hidden="true" />
+                      <span>{{ showCustomLivePreview ? '收起实时预览' : '实时渲染预览' }}</span>
+                    </button>
+                    <span class="preference-count">{{ draft.editor.customTemplate.length }} / 10000</span>
+                  </div>
+
+                  <div v-if="showCustomLivePreview" class="custom-live-preview-box">
+                    <div class="custom-live-preview-header">
+                      <span
+                        >今日渲染效果预览（{{
+                          draft.database.defaultFormat === 'txt' ? '纯文本' : 'Markdown'
+                        }}）：</span
+                      >
+                    </div>
+                    <pre class="skeleton-preview-code"><code>{{ customLivePreviewContent }}</code></pre>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
         </div>
       </Transition>
-      <p v-if="templateError" class="settings-error" role="alert">{{ templateError }}</p>
+      <p v-if="templateError" class="settings-error settings-form-span-full" role="alert">{{ templateError }}</p>
 
-      <!-- 自动载入开关卡片 -->
-      <div
-        class="skeleton-auto-apply-card"
-        :class="{ 'is-disabled': busy || draft.editor.defaultTemplateId === 'none' }"
-      >
-        <div class="skeleton-auto-apply-info">
-          <div class="skeleton-auto-apply-heading">
-            <strong>新建或切换空白日报时自动载入此骨架</strong>
-            <span v-if="draft.editor.defaultTemplateId === 'none'" class="skeleton-disabled-pill">
-              当前为空白，已停用
-            </span>
-            <span v-else-if="draft.editor.autoApplyTemplate" class="skeleton-enabled-pill"> 自动载入中 </span>
-          </div>
-          <p class="skeleton-auto-apply-desc">
-            打开未创建或无内容的日期时会自动填入所选骨架；在未手动编辑前不会向磁盘写入任何文件。
-          </p>
+      <!-- 自动载入开关 -->
+      <div class="settings-form-item">
+        <div class="settings-form-label">
+          <span>自动载入</span>
+          <SettingHint text="打开未创建或无内容的日期时会自动填入所选骨架；在未手动编辑前不会向磁盘写入任何文件。" />
         </div>
-        <label
-          class="skeleton-switch"
-          :title="draft.editor.defaultTemplateId === 'none' ? '选择非空白预设骨架后方可开启' : undefined"
-        >
-          <input
-            v-model="draft.editor.autoApplyTemplate"
-            type="checkbox"
-            :disabled="busy || draft.editor.defaultTemplateId === 'none'"
-            class="skeleton-switch-input"
-          />
-          <span class="skeleton-switch-track">
-            <span class="skeleton-switch-thumb"></span>
+        <div class="settings-form-control-inline">
+          <label
+            class="skeleton-switch"
+            :title="draft.editor.defaultTemplateId === 'none' ? '选择非空白预设骨架后方可开启' : undefined"
+          >
+            <input
+              v-model="draft.editor.autoApplyTemplate"
+              type="checkbox"
+              :disabled="busy || draft.editor.defaultTemplateId === 'none'"
+              class="skeleton-switch-input"
+            />
+            <span class="skeleton-switch-track">
+              <span class="skeleton-switch-thumb"></span>
+            </span>
+          </label>
+          <span v-if="draft.editor.defaultTemplateId === 'none'" class="skeleton-disabled-pill">
+            当前为空白，已停用
           </span>
-        </label>
+          <span v-else-if="draft.editor.autoApplyTemplate" class="skeleton-enabled-pill">自动载入中</span>
+          <span v-else class="field-hint">新建或切换空白日报时自动载入</span>
+        </div>
       </div>
     </div>
   </ModuleSettingsSection>
@@ -412,36 +398,49 @@ defineExpose({ validate, focusInvalid })
     heading-id="editor-prompt-title"
     description="自定义 AI 润色方式，留空时使用默认规则。"
   >
-    <div class="generation-preference">
-      <div class="setting-field-header">
-        <label for="polish-prompt">日报润色提示词</label>
-        <SettingHint text="追加在固定的事实、安全和格式规则之后；留空时使用默认润色规则。" />
+    <div class="settings-form-grid">
+      <div class="settings-form-item">
+        <div class="settings-form-label">
+          <span>默认 AI</span>
+        </div>
+        <div class="settings-form-control">
+          <div class="module-settings-ai-status" :class="{ 'is-ready': !!defaultProvider }">
+            <span>{{
+              defaultProvider ? `使用默认 AI：${defaultProvider.name || '未命名 AI'}` : '尚未配置默认 AI'
+            }}</span>
+            <button
+              v-if="!defaultProvider"
+              type="button"
+              class="text-action"
+              :disabled="busy"
+              @click="openGlobalSettings('ai')"
+            >
+              前往模型配置
+            </button>
+          </div>
+        </div>
       </div>
-      <textarea
-        id="polish-prompt"
-        ref="promptInput"
-        v-model="draft.ai.generationPreference"
-        :disabled="busy"
-        maxlength="2000"
-        rows="4"
-        placeholder="例如：简洁客观，突出已完成事项和下一步计划，保留原有条目结构。"
-        spellcheck="false"
-      ></textarea>
-      <span class="preference-count">{{ draft.ai.generationPreference.length }} / 2000</span>
+      <div class="settings-form-item is-full is-top">
+        <div class="settings-form-label">
+          <label for="polish-prompt">润色提示词</label>
+          <SettingHint text="追加在固定的事实、安全和格式规则之后；留空时使用默认润色规则。" />
+        </div>
+        <div class="settings-form-control generation-preference">
+          <textarea
+            id="polish-prompt"
+            ref="promptInput"
+            v-model="draft.ai.generationPreference"
+            :disabled="busy"
+            maxlength="2000"
+            rows="4"
+            placeholder="例如：简洁客观，突出已完成事项和下一步计划，保留原有条目结构。"
+            spellcheck="false"
+          ></textarea>
+          <span class="preference-count">{{ draft.ai.generationPreference.length }} / 2000</span>
+        </div>
+      </div>
     </div>
     <p v-if="promptError" class="settings-error" role="alert">{{ promptError }}</p>
-    <div class="module-settings-ai-status" :class="{ 'is-ready': !!defaultProvider }">
-      <span>{{ defaultProvider ? `使用默认 AI：${defaultProvider.name || '未命名 AI'}` : '尚未配置默认 AI' }}</span>
-      <button
-        v-if="!defaultProvider"
-        type="button"
-        class="text-action"
-        :disabled="busy"
-        @click="openGlobalSettings('ai')"
-      >
-        前往模型配置
-      </button>
-    </div>
   </ModuleSettingsSection>
 </template>
 

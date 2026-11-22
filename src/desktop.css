@@ -632,8 +632,8 @@
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
 }
 .app-shell .appearance-preview {
-  max-width: 840px;
-  margin-top: 24px;
+  max-width: none;
+  margin-top: 0;
   padding: 16px 18px;
   border-radius: 8px;
   background: var(--desktop-tool);
@@ -641,17 +641,11 @@
 .app-shell .appearance-preview > span {
   margin-bottom: 8px;
 }
-.app-shell .workspace-backup-card {
-  margin-bottom: 20px;
-}
-.app-shell .workspace-storage-subnote {
-  margin: 0 0 22px;
-}
 .app-shell .provider-list {
   gap: 16px;
 }
 .app-shell .custom-ai-add {
-  margin-bottom: 20px;
+  margin-bottom: 0;
 }
 .app-shell .settings-details-list {
   margin-top: 20px;

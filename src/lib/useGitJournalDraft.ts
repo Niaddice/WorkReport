@@ -122,13 +122,12 @@ export function useGitJournalDraft() {
   }
 
   async function generate(
-    workspacePath: string,
     date: string,
     customPrompt?: string,
     repositoryIds?: string[],
     options?: { mode?: GitJournalGenerationMode; format?: 'md' | 'txt' },
   ): Promise<{ content: string; commitCount: number } | null> {
-    if (generating.value || !workspacePath || !date) return null
+    if (generating.value || !date) return null
     cancel()
 
     const generationMode: GitJournalGenerationMode = options?.mode ?? 'ai'
@@ -148,7 +147,6 @@ export function useGitJournalDraft() {
       }
 
       const log = await invoke<GitDailyLogResult>('read_git_daily_log', {
-        workspacePath,
         date,
         endDate: null,
         repositoryIds: repositoryIds ?? null,

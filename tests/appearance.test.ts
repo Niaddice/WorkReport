@@ -72,17 +72,17 @@ describe('appearance settings', () => {
     expect(appearance.rail.value).toBe('left')
   })
 
-  it('defaults module tools mode to floating and validates saved modes', async () => {
+  it('defaults module tools mode to header and validates saved modes', async () => {
     const appearance = useAppearance()
-    expect(appearance.moduleToolsMode.value).toBe('floating')
-    vi.mocked(invoke).mockResolvedValueOnce({ scale: 100, moduleToolsMode: 'header' })
-    await appearance.load()
     expect(appearance.moduleToolsMode.value).toBe('header')
+    vi.mocked(invoke).mockResolvedValueOnce({ scale: 100, moduleToolsMode: 'floating' })
+    await appearance.load()
+    expect(appearance.moduleToolsMode.value).toBe('floating')
     vi.mocked(invoke).mockResolvedValueOnce({ scale: 100, moduleToolsMode: 'invalid' })
     await appearance.reload()
-    expect(appearance.moduleToolsMode.value).toBe('floating')
-    appearance.acceptSaved({ scale: 100, rail: 'right', moduleToolsMode: 'header' })
     expect(appearance.moduleToolsMode.value).toBe('header')
+    appearance.acceptSaved({ scale: 100, rail: 'right', moduleToolsMode: 'floating' })
+    expect(appearance.moduleToolsMode.value).toBe('floating')
   })
 
   it('reloads the scale saved in another workspace', async () => {

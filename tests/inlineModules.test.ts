@@ -34,14 +34,15 @@ beforeEach(() => {
 
 function context(overrides: Record<string, unknown> = {}) {
   const journal = {
+    ready: ref(true),
     selectedDate: ref('20261025'),
-    workspace: ref({ path: '/tmp/workreport-inline', name: 'inline' }),
   }
   const value = {
     journal,
     ai: useAi(),
     excel: useExcel(),
     summaryOutput: useSummaryOutput(),
+    moduleToolsMode: ref<'floating' | 'header'>('floating'),
     summarySelectionDates: ref<string[]>([]),
     excelBlockedReason: computed(() => ''),
     disabled: computed(() => false),
@@ -80,6 +81,8 @@ function configuredExcelContext() {
     templatePath: '/tmp/workreport-inline/template.xlsx',
     prompt: '填充本周工作',
     contentPrompt: '按项目提炼本周工作成果',
+    outputDirectory: '/tmp/workreport-inline/excel',
+    filenameTemplate: '{start_date}_to_{end_date}',
   }
   value.ai.settings.value = {
     providers: [
@@ -430,6 +433,10 @@ describe('inline modules', () => {
 
   it('filters by the exact selected day and by inclusive overlap for a range', async () => {
     const value = context()
+    value.excel.settings.value = {
+      ...value.excel.settings.value,
+      outputDirectory: '/reports',
+    }
     vi.spyOn(value.excel, 'loadExports').mockResolvedValue(true)
     const wrapper = mountWithContext(ExcelModule, value)
     await flushPromises()

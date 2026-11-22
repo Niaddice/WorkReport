@@ -2,7 +2,7 @@ import type { Component } from 'vue'
 import type { SkinId } from '../lib/skins'
 
 /** 内置模块 id；新增模块只需在 registry 中登记，并在持久化层保持字符串兼容。 */
-export type ModuleType = 'calendar' | 'editor' | 'overview' | 'history' | 'summary' | 'excel' | 'directory' | 'git'
+export type ModuleType = 'calendar' | 'editor' | 'overview' | 'history' | 'summary' | 'excel' | 'git'
 
 /** 保留旧独立日报预览的 id 类型供迁移读取；当前布局统一使用模块类型 id。 */
 export type ModuleId = ModuleType | `editor-${number}`
@@ -130,11 +130,10 @@ export const MODULE_IDS: readonly ModuleType[] = [
   'history',
   'summary',
   'excel',
-  'directory',
   'git',
 ]
 
-export const HIDDEN_MODULE_IDS: readonly ModuleType[] = ['directory']
+export const HIDDEN_MODULE_IDS: readonly ModuleType[] = ['history']
 
 export function isModuleId(value: unknown): value is ModuleId {
   return (

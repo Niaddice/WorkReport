@@ -31,14 +31,6 @@ export interface SettingSearchResult {
 export const SETTING_SEARCH_ENTRIES: readonly SettingSearchEntry[] = [
   // 全局设置
   {
-    id: 'global-workspace',
-    title: '工作空间',
-    category: '全局设置 · 基础设置',
-    desc: '工作空间目录保存位置与路径管理',
-    keywords: ['工作空间', '目录', '文件夹', '保存路径', 'workspace', 'folder', 'path'],
-    target: { type: 'global', section: 'workspace' },
-  },
-  {
     id: 'global-appearance',
     title: '外观与字体',
     category: '全局设置 · 基础设置',
@@ -67,8 +59,8 @@ export const SETTING_SEARCH_ENTRIES: readonly SettingSearchEntry[] = [
     id: 'global-database',
     title: '数据存储',
     category: '全局设置 · 基础设置',
-    desc: '工作空间备份迁移、恢复与 SQLite 数据库存储模式',
-    keywords: ['数据存储', '数据库', '备份', '恢复', '迁移', 'sqlite', 'database', 'backup', 'restore', 'migration'],
+    desc: '导出日报、总结与历史记录（ZIP）及 iCloud / WebDAV 云端备份',
+    keywords: ['数据存储', '导出', 'zip', '云端备份', 'icloud', 'webdav', '备份', '恢复'],
     target: { type: 'global', section: 'database' },
   },
   {
@@ -121,17 +113,9 @@ export const SETTING_SEARCH_ENTRIES: readonly SettingSearchEntry[] = [
     id: 'module-editor-format',
     title: '默认格式',
     category: '模块设置 · 日报编辑',
-    desc: 'Markdown 与纯文本文件格式设置',
+    desc: 'Markdown 与纯文本格式设置',
     keywords: ['编辑器', '格式', 'markdown', '纯文本', '默认格式', 'md', 'txt'],
     target: { type: 'module', module: 'editor', sectionId: 'editor-format' },
-  },
-  {
-    id: 'module-editor-files',
-    title: '保存位置',
-    category: '模块设置 · 日报编辑',
-    desc: '日报保存目录与文件命名规则',
-    keywords: ['编辑器', '保存位置', '保存目录', '命名规则', '文件名', '日报路径'],
-    target: { type: 'module', module: 'editor', sectionId: 'editor-files' },
   },
   {
     id: 'module-editor-skeleton',
@@ -195,10 +179,10 @@ export const SETTING_SEARCH_ENTRIES: readonly SettingSearchEntry[] = [
   },
   {
     id: 'module-excel-files',
-    title: '保存位置',
+    title: '输出目录',
     category: '模块设置 · Excel 导出',
     desc: 'Excel 导出保存目录与命名规则',
-    keywords: ['excel', '导出目录', '保存位置', '命名规则', '路径', '文件名'],
+    keywords: ['excel', '导出目录', '输出目录', '保存位置', '命名规则', '路径', '文件名'],
     target: { type: 'module', module: 'excel', sectionId: 'excel-files' },
   },
 
@@ -219,14 +203,6 @@ export const SETTING_SEARCH_ENTRIES: readonly SettingSearchEntry[] = [
     keywords: ['工作总结', '总结', '提示词', '系统设定', '方案', 'prompt'],
     target: { type: 'module', module: 'summary', sectionId: 'summary-prompt' },
   },
-  {
-    id: 'module-summary-files',
-    title: '保存位置',
-    category: '模块设置 · 工作总结',
-    desc: '工作总结保存目录与命名规则',
-    keywords: ['工作总结', '保存目录', '保存位置', '命名规则', '路径'],
-    target: { type: 'module', module: 'summary', sectionId: 'summary-files' },
-  },
 
   // 模块设置 - Calendar
   {
@@ -238,14 +214,14 @@ export const SETTING_SEARCH_ENTRIES: readonly SettingSearchEntry[] = [
     target: { type: 'module', module: 'calendar', sectionId: 'calendar-sync' },
   },
 
-  // 模块设置 - History
+  // 全局设置 - 历史总结存储上限
   {
-    id: 'module-history-limit',
-    title: '存储上限',
-    category: '模块设置 · 历史记录',
-    desc: '历史版本存储空间上限与清理',
-    keywords: ['历史记录', '历史版本', '存储上限', '版本限制', 'history', 'limit'],
-    target: { type: 'module', module: 'history', sectionId: 'history-limit' },
+    id: 'database-history-limit',
+    title: '历史记录存储上限',
+    category: '数据存储与备份',
+    desc: '设置总结历史存储空间上限（100 MB – 1 GB）及清理最久历史总结',
+    keywords: ['历史记录', '总结历史', '存储上限', '清理', 'history', 'limit'],
+    target: { type: 'global', section: 'database', targetId: 'history-limit' },
   },
 ]
 

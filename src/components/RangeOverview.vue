@@ -3,8 +3,11 @@ import { computed, inject, onBeforeUnmount, ref, useId, watch } from 'vue'
 import dayjs from 'dayjs'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
-import { PhCircleNotch, PhColumns, PhFileText } from '@phosphor-icons/vue'
-import type { Document } from '../lib/workspace'
+import { isTauri } from '@tauri-apps/api/core'
+import { save } from '@tauri-apps/plugin-dialog'
+import { PhCircleNotch, PhColumns, PhDownloadSimple, PhFileText } from '@phosphor-icons/vue'
+import { api, type Document } from '../lib/workspace'
+import { pushMessage } from '../lib/messages'
 import { useSplitPreviewScroll } from '../lib/useSplitPreviewScroll'
 import { MODULE_CONTEXT } from '../modules/context'
 import { useRegisterPanelTools } from '../modules/panelTools'
@@ -19,7 +22,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ 'update:preview': [value: boolean] }>()
 const moduleContext = inject(MODULE_CONTEXT, null)
-const moduleToolsMode = computed(() => moduleContext?.moduleToolsMode?.value ?? 'floating')
+const moduleToolsMode = computed(() => moduleContext?.moduleToolsMode?.value ?? 'header')
 type RangeRun = { start: string; end: string }
 const sortedDocuments = computed(() => [...props.documents].sort((left, right) => right.date.localeCompare(left.date)))
 const viewport = ref<HTMLElement>()
@@ -101,6 +104,33 @@ function render(content: string) {
   })
 }
 
+async function exportRange() {
+  if (!sortedDocuments.value.length) return
+  if (!isTauri()) {
+    pushMessage({ tone: 'error', text: '请在桌面应用中导出日报。' })
+    return
+  }
+  const ordered = [...sortedDocuments.value].reverse()
+  const start = ordered[0]!.date
+  const end = ordered[ordered.length - 1]!.date
+  try {
+    const targetPath = await save({
+      title: '导出所选日期日报',
+      defaultPath: start === end ? `${start}.md` : `日报_${start}_${end}.md`,
+      filters: [
+        { name: 'Markdown 文件', extensions: ['md'] },
+        { name: '纯文本文件', extensions: ['txt'] },
+      ],
+    })
+    if (!targetPath) return
+    const text = ordered.map((doc) => `# ${dateLabel(doc.date)}\n\n${doc.content.trim()}`).join('\n\n---\n\n')
+    await api.exportFile(targetPath, text)
+    pushMessage({ tone: 'success', text: `已导出 ${ordered.length} 篇日报到本地文件。` })
+  } catch (cause) {
+    pushMessage({ tone: 'error', text: `导出日报失败：${String(cause)}` })
+  }
+}
+
 useRegisterPanelTools(() => [
   {
     id: 'range-split-preview',
@@ -109,6 +139,13 @@ useRegisterPanelTools(() => [
     active: props.preview,
     disabled: props.loading || !sortedDocuments.value.length,
     onClick: () => emit('update:preview', !props.preview),
+  },
+  {
+    id: 'range-export',
+    label: '导出所选日报…',
+    icon: PhDownloadSimple,
+    disabled: props.loading || !sortedDocuments.value.length,
+    onClick: () => void exportRange(),
   },
 ])
 </script>
@@ -119,6 +156,16 @@ useRegisterPanelTools(() => [
     <header class="editor-heading range-heading">
       <h2 :title="rangeTooltip">{{ rangeLabel }}</h2>
       <div v-if="moduleToolsMode !== 'header'" class="editor-body-tools">
+        <button
+          type="button"
+          class="editor-tool-button"
+          aria-label="导出所选日报"
+          title="导出所选日报"
+          :disabled="loading || !sortedDocuments.length"
+          @click="exportRange"
+        >
+          <PhDownloadSimple :size="15" aria-hidden="true" />
+        </button>
         <button
           type="button"
           class="editor-tool-button journal-split-toggle"

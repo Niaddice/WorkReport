@@ -8,16 +8,18 @@ import {
   type ExcelSettings as ExcelSettingsData,
 } from '../src/lib/useExcel'
 
-describe('Excel settings with workspace output rules', () => {
+describe('Excel settings without workspace requirement', () => {
   it('fills the recommended rules only when requested and keeps the settings editable', async () => {
-    const original = {
+    const original: ExcelSettingsData = {
       enabled: true,
       templatePath: '/templates/report.xlsx',
       prompt: '原有提示词',
       contentPrompt: '原有整理规则',
+      outputDirectory: '/tmp/excel-out',
+      filenameTemplate: '{start_date}_to_{end_date}',
     }
     const wrapper = mount(ExcelSettings, {
-      props: { modelValue: original, busy: false, aiReady: true, workspacePath: '/workspace' },
+      props: { modelValue: original, busy: false, aiReady: true },
     })
     expect(wrapper.get<HTMLTextAreaElement>('#excel-output-prompt').element.value).toBe(original.prompt)
     expect(wrapper.emitted('update:modelValue')).toBeUndefined()
@@ -32,10 +34,17 @@ describe('Excel settings with workspace output rules', () => {
     expect(wrapper.emitted('update:modelValue')!.at(-1)![0]).toEqual({ ...original, prompt: '调整后的规则' })
     wrapper.unmount()
   })
+
   it('keeps content generation and Excel filling rules independent and migrates old settings without saving', async () => {
-    const original = { enabled: true, templatePath: '/templates/report.xlsx', prompt: 'F2 填写日期，A14 开始填明细' }
+    const original: ExcelSettingsData = {
+      enabled: true,
+      templatePath: '/templates/report.xlsx',
+      prompt: 'F2 填写日期，A14 开始填明细',
+      outputDirectory: '/tmp/excel-out',
+      filenameTemplate: '{start_date}_to_{end_date}',
+    }
     const wrapper = mount(ExcelSettings, {
-      props: { modelValue: original, busy: false, aiReady: true, workspacePath: '/workspace' },
+      props: { modelValue: original, busy: false, aiReady: true },
     })
     expect(wrapper.get<HTMLTextAreaElement>('#excel-content-prompt').element.value).toBe(
       RECOMMENDED_EXCEL_CONTENT_PROMPT,
@@ -59,34 +68,23 @@ describe('Excel settings with workspace output rules', () => {
     expect(wrapper.text()).toContain('内容生成提示词不能超过 6000 字')
     wrapper.unmount()
   })
-  it('validates template and prompt without requesting an output directory', () => {
+
+  it('shows configured output directory and opens directory configuration', async () => {
     const wrapper = mount(ExcelSettings, {
       props: {
-        modelValue: { enabled: true, templatePath: '/templates/report.xlsx', prompt: '整理工作明细' },
+        modelValue: {
+          enabled: false,
+          templatePath: '',
+          prompt: '',
+          outputDirectory: '/exports/excel',
+          filenameTemplate: '{start_date}_to_{end_date}',
+        },
         busy: false,
         aiReady: true,
-        workspacePath: '/workspace',
       },
     })
-    expect(wrapper.find('#excel-output-directory').exists()).toBe(false)
-    expect(wrapper.text()).not.toContain('选择目录')
-    expect(wrapper.text()).toContain('当前工作空间下的 excel 目录')
-    expect(wrapper.vm.validate()).toBe(true)
-    expect(wrapper.emitted('update:modelValue')).toBeUndefined()
-    wrapper.unmount()
-  })
-  it('shows the draft directory and opens the shared directory settings', async () => {
-    const wrapper = mount(ExcelSettings, {
-      props: {
-        modelValue: { enabled: false, templatePath: '', prompt: '' },
-        busy: false,
-        aiReady: true,
-        workspacePath: '/workspace',
-        outputDirectory: '输出/Excel',
-      },
-    })
-    expect(wrapper.text()).toContain('当前工作空间下的 输出/Excel 目录')
-    const button = wrapper.findAll('button').find((item) => item.text() === '设置目录和文件名')!
+    expect(wrapper.text()).toContain('输出目录：/exports/excel')
+    const button = wrapper.findAll('button').find((item) => item.text() === '调整目录与文件名')!
     await button.trigger('click')
     expect(wrapper.emitted('configureDirectories')).toHaveLength(1)
     expect(wrapper.emitted('update:modelValue')).toBeUndefined()

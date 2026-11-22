@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import dayjs from 'dayjs'
+import { isTauri } from '@tauri-apps/api/core'
+import { save as saveDialog } from '@tauri-apps/plugin-dialog'
 import {
-  PhArchive,
   PhArrowCircleDown,
   PhDatabase,
+  PhDownloadSimple,
   PhFloppyDisk,
-  PhFolderOpen,
   PhGlobe,
   PhHardDrives,
   PhMinus,
@@ -21,14 +23,13 @@ import {
 } from '@phosphor-icons/vue'
 import { isMacPlatform } from '../lib/shortcuts'
 import { aiApi, aiSettingsReady, type AiProvider, type DetectedCli, type TestProviderResult } from '../lib/ai'
-import { api, type Entry, type Workspace } from '../lib/workspace'
-import { useSettingsDraft, type WorkspaceSettings } from '../lib/settingsDraft'
+import { api } from '../lib/workspace'
+import { useSettingsDraft, type AppSettings } from '../lib/settingsDraft'
 import { pushMessage } from '../lib/messages'
+import { createDialogMotion } from '../lib/dialogMotion'
 import ModelPicker from './ModelPicker.vue'
 import CliModelPicker from './CliModelPicker.vue'
-import BackupRestoreDialog from './BackupRestoreDialog.vue'
 import SettingHint from './SettingHint.vue'
-import type { RestoreResult } from '../lib/backupMigration'
 import { APPEARANCE_SCALES, DEFAULT_APPEARANCE_SCALE, DEFAULT_MODULE_TOOLS_MODE } from '../lib/useAppearance'
 import {
   DEFAULT_RAIL_HOLD_MS,
@@ -39,29 +40,27 @@ import {
 } from '../lib/railHoldSettings'
 import DatabaseSettings from './DatabaseSettings.vue'
 import AppSelect from './AppSelect.vue'
-import type { DatabaseTransferResult } from '../lib/database'
 import UpdateSettings from './UpdateSettings.vue'
 import ProxySettings from './ProxySettings.vue'
 import type { AppUpdater } from '../lib/useUpdater'
 import type { GlobalSettingsSection } from '../lib/settingsSections'
 
 const props = defineProps<{
-  workspace: Workspace | null
-  picking: boolean
-  bundle: WorkspaceSettings
+  bundle: AppSettings
+  defaultSqlitePath?: string
+  sqliteDisplayPath?: string
+  storageLabel?: string
   loading: boolean
   saving: boolean
   databaseBusy: boolean
-  beforeDatabaseTransfer: () => Promise<boolean>
   error: string
-  save: (settings: WorkspaceSettings) => Promise<boolean>
+  save: (settings: AppSettings) => Promise<boolean>
   updater?: AppUpdater
 }>()
 const emit = defineEmits<{
   back: []
-  workspace: []
   databaseBusy: [value: boolean]
-  databaseTransferred: [result: DatabaseTransferResult]
+  restored: []
 }>()
 const {
   draft,
@@ -177,11 +176,6 @@ async function performSave(): Promise<boolean> {
     return false
   }
   if (workspaceUnchanged.value) return saveProxy()
-  if (!props.workspace) {
-    validationError.value = '请先选择工作空间，再保存设置。'
-    navigate('workspace')
-    return false
-  }
   if (databaseForm.value && !databaseForm.value.validate()) {
     validationError.value = '请检查数据库存储配置。'
     void navigate('database')
@@ -229,9 +223,8 @@ const navigation = [
   {
     label: '基础设置',
     items: [
-      { id: 'workspace', title: '工作空间', description: '日报与配置的保存位置', icon: PhFolderOpen },
       { id: 'appearance', title: '外观与字体', description: '字号、功能栏与长按关闭', icon: PhMonitor },
-      { id: 'database', title: '数据存储', description: '工作空间备份迁移、数据库存储', icon: PhDatabase },
+      { id: 'database', title: '数据存储', description: '数据导出与云端自动备份', icon: PhDatabase },
       { id: 'proxy', title: '网络代理', description: '本机连接方式与代理服务器', icon: PhGlobe },
       { id: 'updates', title: '应用更新', description: '查看版本与检查更新', icon: PhArrowCircleDown },
     ],
@@ -242,35 +235,73 @@ const navigation = [
   },
 ] satisfies {
   label: string
-  items: { id: GlobalSettingsSection; title: string; description: string; icon: typeof PhFolderOpen }[]
+  items: { id: GlobalSettingsSection; title: string; description: string; icon: typeof PhMonitor }[]
 }[]
-const activeSection = ref<GlobalSettingsSection>('workspace')
-const backupDialogVisible = ref(false)
-const workspaceEntries = ref<Entry[]>([])
+const activeSection = ref<GlobalSettingsSection>('appearance')
+const exportingAll = ref(false)
+const exportDialog = ref<HTMLDialogElement>()
+const exportMotion = createDialogMotion(() => exportDialog.value)
+const exportChoices = ref({
+  journals: true,
+  summaries: true,
+  history: true,
+})
+const exportSelectionError = ref('')
+const hasExportChoice = computed(
+  () => exportChoices.value.journals || exportChoices.value.summaries || exportChoices.value.history,
+)
 
-async function openBackupDialog() {
-  try {
-    workspaceEntries.value = await api.list()
-  } catch {
-    workspaceEntries.value = []
+function openExportDialog() {
+  if (busy.value || exportingAll.value) return
+  exportSelectionError.value = ''
+  exportMotion.open()
+}
+
+async function closeExportDialog() {
+  if (exportingAll.value) return
+  exportSelectionError.value = ''
+  await exportMotion.close()
+}
+
+async function confirmExportToZip() {
+  if (busy.value || exportingAll.value) return
+  if (!hasExportChoice.value) {
+    exportSelectionError.value = '请至少选择一项要导出的数据。'
+    return
   }
-  backupDialogVisible.value = true
+  if (!isTauri()) {
+    exportSelectionError.value = '请在桌面应用中导出 ZIP 压缩包。'
+    return
+  }
+  exportingAll.value = true
+  exportSelectionError.value = ''
+  try {
+    const targetPath = await saveDialog({
+      title: '导出数据为 ZIP 压缩包',
+      defaultPath: `workreport-export-${dayjs().format('YYYYMMDD-HHmmss')}.zip`,
+      filters: [{ name: 'ZIP 压缩包', extensions: ['zip'] }],
+    })
+    if (typeof targetPath !== 'string' || !targetPath.trim()) return
+    const result = await api.exportAllZip(targetPath, exportChoices.value)
+    await exportMotion.close()
+    const parts: string[] = []
+    if (exportChoices.value.journals) parts.push(`日报 ${result.journals} 篇`)
+    if (exportChoices.value.summaries) parts.push(`总结 ${result.summaries} 份`)
+    if (exportChoices.value.history) parts.push(`历史记录 ${result.history} 条`)
+    pushMessage({
+      tone: 'success',
+      text: `已打包导出到 ZIP：${parts.join(' · ')}。`,
+    })
+  } catch (cause) {
+    exportSelectionError.value = `导出 ZIP 失败：${String(cause)}`
+  } finally {
+    exportingAll.value = false
+  }
 }
 
-function onBackupRestored(result: RestoreResult) {
-  emit('databaseTransferred', {
-    copied: result.totalRestored,
-    skipped: result.skippedCount,
-    mode: 'database',
-    enabled: true,
-    settings: draft.value.database,
-    message: `成功恢复 ${result.totalRestored} 篇日报`,
-  })
-}
-
-async function getSettingsForBackup() {
-  return props.bundle
-}
+onBeforeUnmount(() => {
+  exportMotion.dispose()
+})
 const activeGroup = computed(() =>
   navigation.find((group) => group.items.some((item) => item.id === activeSection.value))!,
 )
@@ -280,7 +311,6 @@ const sectionChanges = computed<Record<GlobalSettingsSection, boolean>>(() => {
   const stored = props.bundle
   const differs = (left: unknown, right: unknown) => JSON.stringify(left) !== JSON.stringify(right)
   return {
-    workspace: false,
     updates: false,
     proxy: !(proxyForm.value?.unchanged ?? true),
     database: differs(current.database, stored.database),
@@ -525,8 +555,8 @@ async function testConnection(provider: AiProvider) {
         </nav>
         <div class="settings-sidebar-note">
           <PhHardDrives :size="17" aria-hidden="true" /><span
-            ><strong>{{ workspace?.name ?? '尚未选择工作空间' }}</strong
-            ><br />设置随工作空间保存，代理仅本机</span
+            ><strong>{{ storageLabel || 'SQLite 数据库' }}</strong
+            ><br />app设置保存在数据库，代理仅本机</span
           >
         </div>
       </aside>
@@ -537,39 +567,6 @@ async function testConnection(provider: AiProvider) {
           <p>{{ activeItem.description }}</p>
         </header>
         <div class="settings-panels">
-          <Transition name="settings-panel">
-            <section
-              v-show="activeSection === 'workspace'"
-              id="settings-panel-workspace"
-              tabindex="0"
-              class="settings-section settings-panel"
-              :inert="activeSection !== 'workspace'"
-              aria-labelledby="workspace-settings-title"
-            >
-              <div class="settings-section-heading">
-                <div>
-                  <h3 id="workspace-settings-title">当前工作空间</h3>
-                  <p>每天的记录集中保存在这里。</p>
-                </div>
-                <button class="text-action" :disabled="picking || busy" @click="emit('workspace')">
-                  <Transition name="button-label" mode="out-in"
-                    ><span :key="String(picking)">{{ picking ? '正在打开…' : '切换工作空间' }}</span></Transition
-                  >
-                </button>
-              </div>
-              <div class="workspace-location">
-                <PhFolderOpen :size="24" />
-                <div>
-                  <strong>{{ workspace?.name ?? '尚未选择工作空间' }}</strong
-                  ><span>{{ workspace?.path ?? '请先选择一个本地文件夹' }}</span>
-                </div>
-              </div>
-              <div class="settings-details-list">
-                <div><strong>日报文件</strong><span>按年份归档，每天一份 Markdown 或 TXT 文件。</span></div>
-                <div><strong>专属配置</strong><span>字体、AI 与输出设置保存在当前工作空间，切换时同步切换。</span></div>
-              </div>
-            </section>
-          </Transition>
           <Transition name="settings-panel">
             <section
               v-show="activeSection === 'appearance'"
@@ -585,136 +582,147 @@ async function testConnection(provider: AiProvider) {
                   <p>调整界面字号、功能栏位置与长按关闭交互，保存后生效。</p>
                 </div>
               </div>
-              <div class="appearance-setting-row">
-                <div class="appearance-setting-copy">
-                  <div class="setting-field-header">
-                    <h4 id="appearance-scale-label">界面缩放</h4>
+              <div class="settings-form-grid">
+                <div class="settings-form-item is-top">
+                  <div class="settings-form-label">
+                    <span id="appearance-scale-label">界面缩放</span>
                     <SettingHint text="仅调整字体大小，保存后应用到整个 App。" />
                   </div>
-                  <span class="appearance-scale-range">80%–120% · 每次 10%</span>
-                </div>
-                <div class="appearance-scale-actions">
-                  <div
-                    class="appearance-stepper"
-                    role="group"
-                    aria-labelledby="appearance-scale-label"
-                    @keydown="onScaleKeydown"
-                  >
-                    <button
-                      type="button"
-                      aria-label="缩小字体"
-                      title="缩小字体"
-                      :disabled="busy || draft.appearance.scale <= APPEARANCE_SCALES[0]"
-                      @click="changeScale(-1)"
-                    >
-                      <PhMinus :size="18" aria-hidden="true" />
-                    </button>
-                    <output class="appearance-scale-value" aria-live="polite" aria-atomic="true"
-                      ><Transition name="button-label" mode="out-in"
-                        ><span :key="draft.appearance.scale">{{ draft.appearance.scale }}%</span></Transition
-                      ></output
-                    >
-                    <button
-                      type="button"
-                      aria-label="放大字体"
-                      title="放大字体"
-                      :disabled="busy || draft.appearance.scale >= APPEARANCE_SCALES[APPEARANCE_SCALES.length - 1]"
-                      @click="changeScale(1)"
-                    >
-                      <PhPlus :size="18" aria-hidden="true" />
-                    </button>
+                  <div class="settings-form-control">
+                    <div class="appearance-scale-actions">
+                      <div
+                        class="appearance-stepper"
+                        role="group"
+                        aria-labelledby="appearance-scale-label"
+                        @keydown="onScaleKeydown"
+                      >
+                        <button
+                          type="button"
+                          aria-label="缩小字体"
+                          title="缩小字体"
+                          :disabled="busy || draft.appearance.scale <= APPEARANCE_SCALES[0]"
+                          @click="changeScale(-1)"
+                        >
+                          <PhMinus :size="14" aria-hidden="true" />
+                        </button>
+                        <output class="appearance-scale-value" aria-live="polite" aria-atomic="true"
+                          ><Transition name="button-label" mode="out-in"
+                            ><span :key="draft.appearance.scale">{{ draft.appearance.scale }}%</span></Transition
+                          ></output
+                        >
+                        <button
+                          type="button"
+                          aria-label="放大字体"
+                          title="放大字体"
+                          :disabled="busy || draft.appearance.scale >= APPEARANCE_SCALES[APPEARANCE_SCALES.length - 1]"
+                          @click="changeScale(1)"
+                        >
+                          <PhPlus :size="14" aria-hidden="true" />
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        class="text-action appearance-reset"
+                        :disabled="busy || draft.appearance.scale === DEFAULT_APPEARANCE_SCALE"
+                        @click="draft.appearance.scale = DEFAULT_APPEARANCE_SCALE"
+                      >
+                        恢复默认
+                      </button>
+                    </div>
+                    <span class="field-hint">80%–120% · 每次 10%</span>
                   </div>
-                  <button
-                    type="button"
-                    class="text-action appearance-reset"
-                    :disabled="busy || draft.appearance.scale === DEFAULT_APPEARANCE_SCALE"
-                    @click="draft.appearance.scale = DEFAULT_APPEARANCE_SCALE"
-                  >
-                    恢复默认
-                  </button>
                 </div>
-              </div>
-              <div class="appearance-setting-row">
-                <div class="appearance-setting-copy">
-                  <div class="setting-field-header">
-                    <h4 id="appearance-rail-label">功能栏位置</h4>
+                <div class="settings-form-item">
+                  <div class="settings-form-label">
+                    <span id="appearance-rail-label">功能栏位置</span>
                     <SettingHint text="模块侧边栏停靠在窗口左侧或右侧，默认在右侧。" />
                   </div>
+                  <div class="settings-form-control">
+                    <div class="appearance-rail-actions" role="group" aria-labelledby="appearance-rail-label">
+                      <button
+                        v-for="option in RAIL_OPTIONS"
+                        :key="option.id"
+                        type="button"
+                        class="appearance-rail-option"
+                        :class="{ 'is-active': draft.appearance.rail === option.id }"
+                        :aria-pressed="draft.appearance.rail === option.id"
+                        :disabled="busy"
+                        @click="draft.appearance.rail = option.id"
+                      >
+                        {{ option.label }}
+                      </button>
+                    </div>
+                  </div>
                 </div>
-                <div class="appearance-rail-actions" role="group" aria-labelledby="appearance-rail-label">
-                  <button
-                    v-for="option in RAIL_OPTIONS"
-                    :key="option.id"
-                    type="button"
-                    class="appearance-rail-option"
-                    :class="{ 'is-active': draft.appearance.rail === option.id }"
-                    :aria-pressed="draft.appearance.rail === option.id"
-                    :disabled="busy"
-                    @click="draft.appearance.rail = option.id"
-                  >
-                    {{ option.label }}
-                  </button>
-                </div>
-              </div>
-              <div class="appearance-setting-row">
-                <div class="appearance-setting-copy">
-                  <div class="setting-field-header">
-                    <h4 id="appearance-module-tools-label">模块功能按钮</h4>
+                <div class="settings-form-item">
+                  <div class="settings-form-label">
+                    <span id="appearance-module-tools-label">模块功能按钮</span>
                     <SettingHint
                       text="切换各个模块的悬浮功能按钮显示逻辑：悬浮显示在模块内部右上角，或收缩在各模块顶部标题栏齿轮左侧的下拉按钮中。"
                     />
                   </div>
+                  <div class="settings-form-control">
+                    <div class="appearance-rail-actions" role="group" aria-labelledby="appearance-module-tools-label">
+                      <button
+                        v-for="option in MODULE_TOOLS_OPTIONS"
+                        :key="option.id"
+                        type="button"
+                        class="appearance-rail-option"
+                        :class="{
+                          'is-active': (draft.appearance.moduleToolsMode ?? DEFAULT_MODULE_TOOLS_MODE) === option.id,
+                        }"
+                        :aria-pressed="(draft.appearance.moduleToolsMode ?? DEFAULT_MODULE_TOOLS_MODE) === option.id"
+                        :disabled="busy"
+                        @click="draft.appearance.moduleToolsMode = option.id"
+                      >
+                        {{ option.label }}
+                      </button>
+                    </div>
+                  </div>
                 </div>
-                <div class="appearance-rail-actions" role="group" aria-labelledby="appearance-module-tools-label">
-                  <button
-                    v-for="option in MODULE_TOOLS_OPTIONS"
-                    :key="option.id"
-                    type="button"
-                    class="appearance-rail-option"
-                    :class="{
-                      'is-active': (draft.appearance.moduleToolsMode ?? DEFAULT_MODULE_TOOLS_MODE) === option.id,
-                    }"
-                    :aria-pressed="(draft.appearance.moduleToolsMode ?? DEFAULT_MODULE_TOOLS_MODE) === option.id"
-                    :disabled="busy"
-                    @click="draft.appearance.moduleToolsMode = option.id"
-                  >
-                    {{ option.label }}
-                  </button>
-                </div>
-              </div>
-              <div v-for="option in railHoldOptions" :key="option.key" class="appearance-setting-row">
-                <div class="appearance-setting-copy">
-                  <div class="setting-field-header">
-                    <h4 :id="`${option.key}-label`">{{ option.label }}</h4>
+                <div v-for="option in railHoldOptions" :key="option.key" class="settings-form-item is-top">
+                  <div class="settings-form-label">
+                    <label :id="`${option.key}-label`" :for="option.key">{{ option.label }}</label>
                     <SettingHint :text="option.description" />
                   </div>
-                  <span class="appearance-scale-range">0.5–10 秒 · 每次 0.1 秒 · 默认 2 秒</span>
+                  <div class="settings-form-control">
+                    <div class="history-limit rail-hold-slider">
+                      <input
+                        :id="option.key"
+                        type="range"
+                        :min="MIN_RAIL_HOLD_MS / 1000"
+                        :max="MAX_RAIL_HOLD_MS / 1000"
+                        :step="RAIL_HOLD_STEP_MS / 1000"
+                        :value="(draft.appearance[option.key] ?? DEFAULT_RAIL_HOLD_MS) / 1000"
+                        :aria-labelledby="`${option.key}-label`"
+                        :aria-valuetext="`${(draft.appearance[option.key] ?? DEFAULT_RAIL_HOLD_MS) / 1000} 秒`"
+                        :disabled="busy"
+                        @input="onRailHoldInput($event, option.key)"
+                      />
+                      <output :for="option.key"
+                        >{{ (draft.appearance[option.key] ?? DEFAULT_RAIL_HOLD_MS) / 1000 }} 秒</output
+                      >
+                    </div>
+                    <span class="field-hint">0.5–10 秒 · 每次 0.1 秒 · 默认 2 秒</span>
+                  </div>
                 </div>
-                <div class="history-limit rail-hold-slider">
-                  <input
-                    :id="option.key"
-                    type="range"
-                    :min="MIN_RAIL_HOLD_MS / 1000"
-                    :max="MAX_RAIL_HOLD_MS / 1000"
-                    :step="RAIL_HOLD_STEP_MS / 1000"
-                    :value="(draft.appearance[option.key] ?? DEFAULT_RAIL_HOLD_MS) / 1000"
-                    :aria-labelledby="`${option.key}-label`"
-                    :aria-valuetext="`${(draft.appearance[option.key] ?? DEFAULT_RAIL_HOLD_MS) / 1000} 秒`"
-                    :disabled="busy"
-                    @input="onRailHoldInput($event, option.key)"
-                  />
-                  <output :for="option.key"
-                    >{{ (draft.appearance[option.key] ?? DEFAULT_RAIL_HOLD_MS) / 1000 }} 秒</output
-                  >
+                <div class="settings-form-item is-full is-top">
+                  <div class="settings-form-label">
+                    <span>字体预览</span>
+                  </div>
+                  <div class="settings-form-control">
+                    <div
+                      class="appearance-preview"
+                      :style="{
+                        '--preview-font-unit': `calc(var(--fluid-font-unit) * ${draft.appearance.scale / 100})`,
+                      }"
+                    >
+                      <span>字体预览 · {{ draft.appearance.scale }}%</span>
+                      <strong>每一天，一份工作记录</strong>
+                      <p>记录今天的进展，让明天的工作更从容。</p>
+                    </div>
+                  </div>
                 </div>
-              </div>
-              <div
-                class="appearance-preview"
-                :style="{ '--preview-font-unit': `calc(var(--fluid-font-unit) * ${draft.appearance.scale / 100})` }"
-              >
-                <span>字体预览 · {{ draft.appearance.scale }}%</span>
-                <strong>每一天，一份工作记录</strong>
-                <p>记录今天的进展，让明天的工作更从容。</p>
               </div>
             </section>
           </Transition>
@@ -729,47 +737,30 @@ async function testConnection(provider: AiProvider) {
             >
               <div class="settings-section-heading">
                 <div>
-                  <h3 id="database-settings-title">数据存储与备份迁移</h3>
-                  <p>管理工作空间完整备份、跨设备一键迁移与多引擎数据库存储。</p>
+                  <h3 id="database-settings-title">数据存储、导出与云端备份</h3>
+                  <p>数据默认存储在应用安装目录的 SQLite 数据库中，支持按需导出 ZIP 压缩包与云端自动备份。</p>
                 </div>
               </div>
-              <div class="workspace-backup-card">
-                <div class="backup-card-main">
-                  <div class="backup-card-icon" aria-hidden="true">
-                    <PhArchive :size="22" />
+              <div class="settings-form-grid">
+                <div class="settings-form-item">
+                  <div class="settings-form-label">
+                    <span>导出数据</span>
+                    <SettingHint text="选择导出日报、总结或历史记录（按原保存格式），自动打包为 ZIP 压缩包。" />
                   </div>
-                  <div class="backup-card-info">
-                    <div class="setting-field-header">
-                      <h4>工作空间全量备份与跨设备迁移</h4>
-                      <SettingHint
-                        text="一键打包导出包含所有历史日报与模板/偏好设置的独立备份包 (.json)，或导入备份快速还原工作空间。"
-                      />
-                    </div>
+                  <div class="settings-form-control-inline">
+                    <button
+                      type="button"
+                      class="settings-action-button"
+                      :disabled="busy || exportingAll"
+                      @click="openExportDialog"
+                    >
+                      <PhDownloadSimple :size="15" aria-hidden="true" />
+                      <span>{{ exportingAll ? '正在导出…' : '导出数据…' }}</span>
+                    </button>
                   </div>
                 </div>
-                <div class="backup-card-actions">
-                  <button type="button" class="backup-action-button" :disabled="busy" @click="openBackupDialog">
-                    <PhArchive :size="15" aria-hidden="true" />
-                    <span>备份与恢复…</span>
-                  </button>
-                </div>
               </div>
-              <div class="workspace-storage-subnote">
-                <SettingHint
-                  text="新日报默认格式在「编辑」模块设置中调整；历史版本存储上限在「历史记录」模块设置中调整。"
-                />
-                <span>新日报格式与版本上限在对应模块设置中独立配置</span>
-              </div>
-              <DatabaseSettings
-                ref="databaseForm"
-                v-model="draft.database"
-                :busy="busy"
-                :workspace-path="workspace?.path ?? ''"
-                :unchanged="unchanged"
-                :before-transfer="beforeDatabaseTransfer"
-                @busy="emit('databaseBusy', $event)"
-                @transferred="emit('databaseTransferred', $event)"
-              />
+              <DatabaseSettings ref="databaseForm" v-model="draft.database" :busy="busy" @restored="emit('restored')" />
             </section>
           </Transition>
           <Transition name="settings-panel">
@@ -874,15 +865,37 @@ async function testConnection(provider: AiProvider) {
                   </div>
                 </div>
               </Transition>
-              <div class="custom-ai-add">
-                <label for="ai-preset">添加 AI</label
-                ><AppSelect id="ai-preset" v-model="preset" :options="presetOptions" :disabled="busy" /><button
-                  class="text-action"
-                  :disabled="busy"
-                  @click="addCustom"
-                >
-                  添加
-                </button>
+              <div class="settings-form-grid" style="margin-bottom: 20px">
+                <div class="settings-form-item">
+                  <div class="settings-form-label">
+                    <label for="ai-preset">添加 AI</label>
+                  </div>
+                  <div class="settings-form-control-inline custom-ai-add">
+                    <AppSelect id="ai-preset" v-model="preset" :options="presetOptions" :disabled="busy" /><button
+                      class="text-action"
+                      :disabled="busy"
+                      @click="addCustom"
+                    >
+                      添加
+                    </button>
+                  </div>
+                </div>
+                <div class="settings-form-item">
+                  <div class="settings-form-label">
+                    <span>默认 AI</span>
+                  </div>
+                  <div class="settings-form-control-inline">
+                    <span class="field-hint">{{ aiReady ? '就绪：是' : '就绪：否' }}</span>
+                    <button
+                      v-if="draft.ai.providers.length"
+                      class="text-action muted-action"
+                      :disabled="busy || !draft.ai.defaultProviderId"
+                      @click="draft.ai.defaultProviderId = null"
+                    >
+                      暂不设置默认 AI
+                    </button>
+                  </div>
+                </div>
               </div>
               <Transition name="status-fade">
                 <div v-if="!draft.ai.providers.length" class="settings-empty-card">
@@ -952,70 +965,122 @@ async function testConnection(provider: AiProvider) {
                       :inert="editingId !== provider.id"
                     >
                       <div class="settings-reveal-inner">
-                        <div class="provider-fields">
-                          <label
-                            >名称<input
-                              v-model="provider.name"
-                              :disabled="busy"
-                              type="text"
-                              placeholder="为这项 AI 起个名字"
-                          /></label>
-                          <template v-if="provider.kind === 'http' || provider.kind === 'anthropic'"
-                            ><label
-                              >接口地址<input
-                                v-model="provider.baseUrl"
+                        <div class="provider-fields settings-form-grid">
+                          <label class="settings-form-item"
+                            ><span class="settings-form-label">名称</span>
+                            <div class="settings-form-control">
+                              <input
+                                v-model="provider.name"
                                 :disabled="busy"
-                                type="url"
-                                :placeholder="
-                                  provider.kind === 'anthropic'
-                                    ? 'https://api.anthropic.com/v1'
-                                    : 'https://example.com/v1'
-                                "
-                                spellcheck="false"
+                                type="text"
+                                placeholder="为这项 AI 起个名字"
                               />
-                            </label>
-                            <label class="setting-secret-field">
-                              <span class="setting-field-title">API Key</span>
-                              <div class="setting-secret-input-wrap">
+                            </div>
+                          </label>
+                          <template v-if="provider.kind === 'http' || provider.kind === 'anthropic'">
+                            <label class="settings-form-item"
+                              ><span class="settings-form-label">接口地址</span>
+                              <div class="settings-form-control">
                                 <input
-                                  v-model="provider.apiKey"
+                                  v-model="provider.baseUrl"
                                   :disabled="busy"
-                                  :type="visibleKeyProviderIds[provider.id] ? 'text' : 'password'"
-                                  placeholder="填写 API Key，本地服务可留空"
-                                  autocomplete="off"
+                                  type="url"
+                                  :placeholder="
+                                    provider.kind === 'anthropic'
+                                      ? 'https://api.anthropic.com/v1'
+                                      : 'https://example.com/v1'
+                                  "
                                   spellcheck="false"
                                 />
-                                <div class="setting-secret-actions">
-                                  <button
-                                    v-if="provider.apiKey"
-                                    type="button"
-                                    class="secret-action-btn"
-                                    :title="copiedKeyProviderId === provider.id ? '已复制' : '复制 API Key'"
-                                    :aria-label="copiedKeyProviderId === provider.id ? '已复制' : '复制 API Key'"
+                              </div>
+                            </label>
+                            <label class="settings-form-item setting-secret-field">
+                              <span class="settings-form-label">API Key</span>
+                              <div class="settings-form-control">
+                                <div class="setting-secret-input-wrap">
+                                  <input
+                                    v-model="provider.apiKey"
                                     :disabled="busy"
-                                    @click="copyApiKey(provider.apiKey, provider.id)"
-                                  >
-                                    <PhCheck v-if="copiedKeyProviderId === provider.id" :size="14" aria-hidden="true" />
-                                    <PhCopy v-else :size="14" aria-hidden="true" />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    class="secret-action-btn"
-                                    :title="visibleKeyProviderIds[provider.id] ? '隐藏 API Key' : '显示 API Key'"
-                                    :aria-label="visibleKeyProviderIds[provider.id] ? '隐藏 API Key' : '显示 API Key'"
-                                    :disabled="busy"
-                                    @click="toggleKeyVisibility(provider.id)"
-                                  >
-                                    <PhEyeSlash
-                                      v-if="visibleKeyProviderIds[provider.id]"
-                                      :size="14"
-                                      aria-hidden="true"
-                                    />
-                                    <PhEye v-else :size="14" aria-hidden="true" />
-                                  </button>
+                                    :type="visibleKeyProviderIds[provider.id] ? 'text' : 'password'"
+                                    placeholder="填写 API Key，本地服务可留空"
+                                    autocomplete="off"
+                                    spellcheck="false"
+                                  />
+                                  <div class="setting-secret-actions">
+                                    <button
+                                      v-if="provider.apiKey"
+                                      type="button"
+                                      class="secret-action-btn"
+                                      :title="copiedKeyProviderId === provider.id ? '已复制' : '复制 API Key'"
+                                      :aria-label="copiedKeyProviderId === provider.id ? '已复制' : '复制 API Key'"
+                                      :disabled="busy"
+                                      @click="copyApiKey(provider.apiKey, provider.id)"
+                                    >
+                                      <PhCheck
+                                        v-if="copiedKeyProviderId === provider.id"
+                                        :size="14"
+                                        aria-hidden="true"
+                                      />
+                                      <PhCopy v-else :size="14" aria-hidden="true" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      class="secret-action-btn"
+                                      :title="visibleKeyProviderIds[provider.id] ? '隐藏 API Key' : '显示 API Key'"
+                                      :aria-label="visibleKeyProviderIds[provider.id] ? '隐藏 API Key' : '显示 API Key'"
+                                      :disabled="busy"
+                                      @click="toggleKeyVisibility(provider.id)"
+                                    >
+                                      <PhEyeSlash
+                                        v-if="visibleKeyProviderIds[provider.id]"
+                                        :size="14"
+                                        aria-hidden="true"
+                                      />
+                                      <PhEye v-else :size="14" aria-hidden="true" />
+                                    </button>
+                                  </div>
                                 </div>
                               </div>
                             </label>
+                            <div class="settings-form-item is-top">
+                              <div class="settings-form-label">
+                                <span>连接测试</span>
+                              </div>
+                              <div class="settings-form-control">
+                                <div class="provider-test-bar">
+                                  <button
+                                    type="button"
+                                    class="text-action test-provider-btn"
+                                    :disabled="busy || testingProviderId === provider.id"
+                                    @click="testConnection(provider)"
+                                  >
+                                    <PhCircleNotch
+                                      v-if="testingProviderId === provider.id"
+                                      class="spin"
+                                      :size="14"
+                                      aria-hidden="true"
+                                    />
+                                    <span>{{ testingProviderId === provider.id ? '正在测试…' : '测试连接' }}</span>
+                                  </button>
+                                  <span
+                                    v-if="testResults[provider.id]"
+                                    class="provider-test-result"
+                                    :class="{
+                                      'is-success': testResults[provider.id]?.success,
+                                      'is-error': !testResults[provider.id]?.success,
+                                    }"
+                                  >
+                                    <PhCheck v-if="testResults[provider.id]?.success" :size="14" aria-hidden="true" />
+                                    <PhX v-else :size="14" aria-hidden="true" />
+                                    <span>{{
+                                      testResults[provider.id]?.success
+                                        ? `连接成功 (${testResults[provider.id]?.latencyMs}ms)`
+                                        : testResults[provider.id]?.error || '连接失败'
+                                    }}</span>
+                                  </span>
+                                </div>
+                              </div>
+                            </div>
                             <ModelPicker
                               v-model="provider.model"
                               :base-url="provider.baseUrl"
@@ -1023,100 +1088,92 @@ async function testConnection(provider: AiProvider) {
                               :kind="provider.kind"
                               :disabled="busy"
                             />
-                            <p class="field-hint">
+                            <p class="field-hint settings-form-span-full">
                               {{
                                 provider.kind === 'anthropic'
                                   ? '支持 Anthropic Messages 兼容接口'
                                   : '支持 Chat Completions（OpenAI）兼容接口'
                               }}，密钥保存在本机应用配置中。
-                            </p></template
-                          >
-                          <template v-else
-                            ><label
-                              >{{ isDesktopClientProvider(provider) ? '客户端内置路径' : 'CLI 路径'
-                              }}<input
-                                v-model="provider.executable"
-                                :disabled="busy"
-                                type="text"
-                                spellcheck="false" /></label
-                            ><CliModelPicker
+                            </p>
+                          </template>
+                          <template v-else>
+                            <div class="settings-form-item is-top">
+                              <div class="settings-form-label">
+                                <span>连接测试</span>
+                              </div>
+                              <div class="settings-form-control">
+                                <div class="provider-test-bar">
+                                  <button
+                                    type="button"
+                                    class="text-action test-provider-btn"
+                                    :disabled="busy || testingProviderId === provider.id"
+                                    @click="testConnection(provider)"
+                                  >
+                                    <PhCircleNotch
+                                      v-if="testingProviderId === provider.id"
+                                      class="spin"
+                                      :size="14"
+                                      aria-hidden="true"
+                                    />
+                                    <span>{{ testingProviderId === provider.id ? '正在测试…' : '测试连接' }}</span>
+                                  </button>
+                                  <button
+                                    v-if="isDesktopClientProvider(provider)"
+                                    type="button"
+                                    class="text-action muted-action"
+                                    :disabled="busy"
+                                    @click="openClientApp(provider.executable)"
+                                  >
+                                    打开客户端
+                                  </button>
+                                  <span
+                                    v-if="testResults[provider.id]"
+                                    class="provider-test-result"
+                                    :class="{
+                                      'is-success': testResults[provider.id]?.success,
+                                      'is-error': !testResults[provider.id]?.success,
+                                    }"
+                                  >
+                                    <PhCheck v-if="testResults[provider.id]?.success" :size="14" aria-hidden="true" />
+                                    <PhX v-else :size="14" aria-hidden="true" />
+                                    <span>{{
+                                      testResults[provider.id]?.success
+                                        ? `连接成功 (${testResults[provider.id]?.latencyMs}ms)`
+                                        : testResults[provider.id]?.error || '连接失败'
+                                    }}</span>
+                                  </span>
+                                </div>
+                              </div>
+                            </div>
+                            <label class="settings-form-item is-full"
+                              ><span class="settings-form-label">{{
+                                isDesktopClientProvider(provider) ? '客户端内置路径' : 'CLI 路径'
+                              }}</span>
+                              <div class="settings-form-control">
+                                <input v-model="provider.executable" :disabled="busy" type="text" spellcheck="false" />
+                              </div>
+                            </label>
+                            <CliModelPicker
                               v-model="provider.model"
                               :kind="provider.kind"
                               :executable="provider.executable"
                               :disabled="busy"
                             />
-                            <p v-if="isDesktopClientProvider(provider)" class="field-hint">
+                            <p v-if="isDesktopClientProvider(provider)" class="field-hint settings-form-span-full">
                               直接复用 Codex / ChatGPT 桌面客户端内置引擎与登录状态，无需在终端安装
                               CLI。如连接测试失败，请打开客户端确认已登录。
                             </p>
-                            <p v-else class="field-hint">
+                            <p v-else class="field-hint settings-form-span-full">
                               使用 CLI 已有的登录状态。首次使用前请在终端完成登录。本机 CLI
                               每次调用都要启动子进程，通常比模型接口慢，请预留等待时间。
-                            </p></template
-                          >
-                          <div class="provider-test-bar">
-                            <button
-                              type="button"
-                              class="text-action test-provider-btn"
-                              :disabled="busy || testingProviderId === provider.id"
-                              @click="testConnection(provider)"
-                            >
-                              <PhCircleNotch
-                                v-if="testingProviderId === provider.id"
-                                class="spin"
-                                :size="14"
-                                aria-hidden="true"
-                              />
-                              <span>{{ testingProviderId === provider.id ? '正在测试…' : '测试连接' }}</span>
-                            </button>
-                            <button
-                              v-if="isDesktopClientProvider(provider)"
-                              type="button"
-                              class="text-action muted-action"
-                              :disabled="busy"
-                              @click="openClientApp(provider.executable)"
-                            >
-                              打开客户端
-                            </button>
-                            <span
-                              v-if="testResults[provider.id]"
-                              class="provider-test-result"
-                              :class="{
-                                'is-success': testResults[provider.id]?.success,
-                                'is-error': !testResults[provider.id]?.success,
-                              }"
-                            >
-                              <PhCheck v-if="testResults[provider.id]?.success" :size="14" aria-hidden="true" />
-                              <PhX v-else :size="14" aria-hidden="true" />
-                              <span>{{
-                                testResults[provider.id]?.success
-                                  ? `连接成功 (${testResults[provider.id]?.latencyMs}ms)`
-                                  : testResults[provider.id]?.error || '连接失败'
-                              }}</span>
-                            </span>
-                          </div>
+                            </p>
+                          </template>
                         </div>
                       </div>
                     </div>
                   </Transition>
                 </article>
               </TransitionGroup>
-              <Transition name="status-fade"
-                ><div v-if="draft.ai.providers.length" class="default-ai-control">
-                  <button
-                    class="text-action muted-action"
-                    :disabled="busy || !draft.ai.defaultProviderId"
-                    @click="draft.ai.defaultProviderId = null"
-                  >
-                    暂不设置默认 AI</button
-                  ><Transition name="status-fade"
-                    ><span v-if="!draft.ai.defaultProviderId">尚未选择默认 AI</span></Transition
-                  >
-                </div></Transition
-              >
-              <p v-if="!workspace" class="settings-muted workspace-settings-note">
-                尚未选择工作空间，AI 设置暂时无法保存。请先在“工作空间”中选择文件夹。
-              </p>
               <div class="ai-settings-footer">
                 <span
                   >默认 AI 就绪：{{
@@ -1151,12 +1208,7 @@ async function testConnection(provider: AiProvider) {
           </p>
           <span>{{ unchanged ? '修改设置后，在这里统一保存。' : '切换分类会保留修改，点击保存后统一生效。' }}</span>
         </div>
-        <button
-          type="button"
-          class="settings-save-button"
-          :disabled="busy || unchanged || (!workspace && !workspaceUnchanged)"
-          @click="saveAll"
-        >
+        <button type="button" class="settings-save-button" :disabled="busy || unchanged" @click="saveAll">
           <PhFloppyDisk :size="18" aria-hidden="true" /><Transition name="button-label" mode="out-in"
             ><span :key="String(busy)">{{ busy ? '正在保存…' : '保存设置' }}</span></Transition
           >
@@ -1164,18 +1216,58 @@ async function testConnection(provider: AiProvider) {
         </button>
       </div>
     </footer>
-    <BackupRestoreDialog
-      :visible="backupDialogVisible"
-      :workspace-name="workspace?.name ?? '工作空间'"
-      :workspace-path="workspace?.path"
-      :entries="workspaceEntries"
-      :read-entry="api.read"
-      :create-entry="api.create"
-      :save-entry="api.save"
-      :get-settings="getSettingsForBackup"
-      :save-settings="props.save"
-      @close="backupDialogVisible = false"
-      @restored="onBackupRestored"
-    />
+    <dialog
+      ref="exportDialog"
+      tabindex="-1"
+      role="dialog"
+      aria-modal="true"
+      class="confirmation-dialog export-options-dialog"
+      aria-labelledby="export-options-title"
+      aria-describedby="export-options-description"
+      @cancel.prevent="!exportingAll && closeExportDialog()"
+    >
+      <div class="dialog-icon"><PhDownloadSimple :size="26" weight="light" /></div>
+      <h2 id="export-options-title">导出数据</h2>
+      <p id="export-options-description">选择要导出的数据内容，将按原保存格式打包为 ZIP 压缩包。</p>
+      <div class="export-options-list">
+        <label class="export-option-row">
+          <span class="export-option-check">
+            <input v-model="exportChoices.journals" type="checkbox" :disabled="exportingAll" />
+            <span>日报</span>
+          </span>
+          <span class="export-option-desc">.md / .txt 原格式</span>
+        </label>
+        <label class="export-option-row">
+          <span class="export-option-check">
+            <input v-model="exportChoices.summaries" type="checkbox" :disabled="exportingAll" />
+            <span>总结</span>
+          </span>
+          <span class="export-option-desc">.md 原格式</span>
+        </label>
+        <label class="export-option-row">
+          <span class="export-option-check">
+            <input v-model="exportChoices.history" type="checkbox" :disabled="exportingAll" />
+            <span>历史记录</span>
+          </span>
+          <span class="export-option-desc">.md / .txt 原格式</span>
+        </label>
+      </div>
+      <p v-if="exportSelectionError" class="error-text dialog-error" role="alert">{{ exportSelectionError }}</p>
+      <div class="dialog-actions">
+        <md-text-button
+          class="dialog-button dialog-button-secondary"
+          data-window-close="default"
+          :disabled="exportingAll"
+          @click="closeExportDialog"
+          >取消</md-text-button
+        >
+        <md-filled-button
+          class="dialog-button dialog-button-primary"
+          :disabled="exportingAll || !hasExportChoice"
+          @click="confirmExportToZip"
+          >{{ exportingAll ? '正在导出…' : '导出 ZIP' }}</md-filled-button
+        >
+      </div>
+    </dialog>
   </div>
 </template>

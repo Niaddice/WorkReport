@@ -1,25 +1,16 @@
 import { computed, ref } from 'vue'
-import {
-  api,
-  type Document,
-  type Entry,
-  type Workspace,
-  type FileFormat,
-  type GitAppendResult,
-  type GitReportEntry,
-} from './workspace'
+import { api, type Document, type Entry, type FileFormat, type GitAppendResult, type GitReportEntry } from './workspace'
 import { dateKey } from './calendar'
 import { DEFAULT_DATABASE_SETTINGS } from './database'
-import { DEFAULT_FILE_SETTINGS, formatFileName, type FileSettings } from './fileSettings'
 import { cloneEditorSettings, DEFAULT_EDITOR_SETTINGS, type EditorSettings } from './settingsDraft'
 import { getJournalTemplateContent } from './journalTemplates'
 
-function emptyDocument(date: string, format: FileFormat, template: string): Document {
-  return { date, filename: formatFileName(template, { date }, format), format, content: '', revision: '' }
+function emptyDocument(date: string, format: FileFormat): Document {
+  return { date, filename: `${date}.${format}`, format, content: '', revision: '' }
 }
 
 export function useJournal(options: { beforeFlush?: () => Promise<boolean> } = {}) {
-  const workspace = ref<Workspace | null>(null)
+  const ready = ref(false)
   const entries = ref<Entry[]>([])
   const previews = ref<Record<string, string>>({})
   const selectedDate = ref(dateKey())
@@ -30,8 +21,6 @@ export function useJournal(options: { beforeFlush?: () => Promise<boolean> } = {
   const saving = ref(false)
   const appendingGit = ref(false)
   const error = ref('')
-  const backupWarning = ref('')
-  const backupRetrying = ref(false)
   const savedAt = ref<Date | null>(null)
   const canUndo = ref(false)
   const canRedo = ref(false)
@@ -46,21 +35,9 @@ export function useJournal(options: { beforeFlush?: () => Promise<boolean> } = {
   let previewRevision = 0
   const pendingPreviews = new Map<string, object>()
   const previewVersions = new Map<string, number>()
-  /** 新建日报使用的格式，由「数据存储」中的默认格式设置驱动。 */
   let defaultFormat: FileFormat = DEFAULT_DATABASE_SETTINGS.defaultFormat
-  let filenameTemplate = DEFAULT_FILE_SETTINGS.journal.filenameTemplate
   let editorSettings: EditorSettings = cloneEditorSettings(DEFAULT_EDITOR_SETTINGS)
   let initialDraftContent = ''
-
-  function setFileSettings(settings: Pick<FileSettings, 'journal'>) {
-    filenameTemplate = settings.journal.filenameTemplate
-    if (isNewDraft.value && document.value) {
-      document.value = {
-        ...document.value,
-        filename: formatFileName(filenameTemplate, { date: document.value.date }, document.value.format),
-      }
-    }
-  }
 
   function setEditorSettings(settings: EditorSettings) {
     editorSettings = cloneEditorSettings(settings)
@@ -84,11 +61,6 @@ export function useJournal(options: { beforeFlush?: () => Promise<boolean> } = {
   async function refreshIndex() {
     clearPreviews()
     entries.value = await api.list()
-    try {
-      backupWarning.value = (await api.backupWarning()) ?? ''
-    } catch {
-      /* Status cannot block reading the primary store. */
-    }
   }
 
   function invalidatePreview(date: string) {
@@ -129,7 +101,6 @@ export function useJournal(options: { beforeFlush?: () => Promise<boolean> } = {
     pendingHistory = false
     initialDraftContent = ''
     document.value = value
-    if (value) backupWarning.value = value.backupWarning ?? ''
     draft.value = value?.content ?? ''
     savedAt.value = null
     if (!preserveHistory) resetHistory()
@@ -138,7 +109,7 @@ export function useJournal(options: { beforeFlush?: () => Promise<boolean> } = {
   function applyDraft(date: string, format: FileFormat = defaultFormat) {
     isNewDraft.value = true
     pendingHistory = false
-    document.value = emptyDocument(date, format, filenameTemplate)
+    document.value = emptyDocument(date, format)
     if (editorSettings.autoApplyTemplate && editorSettings.defaultTemplateId !== 'none') {
       const template = getJournalTemplateContent(
         editorSettings.defaultTemplateId,
@@ -157,7 +128,7 @@ export function useJournal(options: { beforeFlush?: () => Promise<boolean> } = {
   }
 
   async function loadPreviews(dates: string[]) {
-    if (!workspace.value) return
+    if (!ready.value) return
     const requested = [...new Set(dates)].filter(
       (date) => previews.value[date] === undefined && !pendingPreviews.has(date),
     )
@@ -187,11 +158,9 @@ export function useJournal(options: { beforeFlush?: () => Promise<boolean> } = {
   }
 
   async function readPreviousReport(): Promise<Document | null> {
-    if (!workspace.value || !document.value || busy.value) return null
-    const path = workspace.value.path
+    if (!ready.value || !document.value || busy.value) return null
     const date = selectedDate.value
-    const current = () => workspace.value?.path === path && selectedDate.value === date && !busy.value
-    // Read a fresh index so reports created outside the app can also be reused.
+    const current = () => ready.value && selectedDate.value === date && !busy.value
     const index = await api.list()
     if (!current()) return null
     const candidates = index
@@ -220,12 +189,10 @@ export function useJournal(options: { beforeFlush?: () => Promise<boolean> } = {
         if (isNewDraft.value && document.value) {
           const created = await api.create(document.value.date, document.value.format, draft.value)
           document.value = created
-          backupWarning.value = created.backupWarning ?? ''
           isNewDraft.value = false
           savedAt.value = new Date()
           lastSaved = created
         }
-        // Serialize writes and keep saving if typing continued during a write.
         while (document.value && dirty.value) {
           const snapshot = draft.value
           const { date, revision, format } = document.value
@@ -234,12 +201,9 @@ export function useJournal(options: { beforeFlush?: () => Promise<boolean> } = {
             : api.save(date, snapshot, revision, format))
           document.value = saved
           pendingHistory = automatic
-          backupWarning.value = saved.backupWarning ?? ''
           savedAt.value = new Date()
           lastSaved = saved
         }
-        // Autosave is frequent; explicit saves and navigation also checkpoint
-        // the final stored contents, even when autosave already cleared dirty.
         if (!automatic && pendingHistory && document.value) {
           try {
             await api.checkpointHistory(document.value.date, document.value.format)
@@ -270,7 +234,6 @@ export function useJournal(options: { beforeFlush?: () => Promise<boolean> } = {
         saving.value = false
       }
     })
-    // Preview reads can outlive the write; include any edits made during them.
     return task.then((success) => (success && dirty.value ? flushJournal(automatic) : success))
   }
 
@@ -281,7 +244,6 @@ export function useJournal(options: { beforeFlush?: () => Promise<boolean> } = {
 
   function scheduleSave() {
     clearTimeout(timer)
-    // A failed save needs a deliberate retry; keep the draft intact.
     if (!error.value)
       timer = setTimeout(() => {
         void flush(true)
@@ -325,7 +287,7 @@ export function useJournal(options: { beforeFlush?: () => Promise<boolean> } = {
 
   async function select(date: string): Promise<boolean> {
     if (busy.value) return false
-    if (date === selectedDate.value) return true
+    if (date === selectedDate.value && document.value) return true
     busy.value = true
     try {
       if (!(await flush())) return false
@@ -343,27 +305,23 @@ export function useJournal(options: { beforeFlush?: () => Promise<boolean> } = {
     }
   }
 
-  async function open(path: string, syncSettingsFrom?: string) {
+  async function init(): Promise<boolean> {
     if (busy.value) return false
     busy.value = true
     try {
-      if (!(await flush())) return false
-      // 每次重试都重新报告失败，避免相同错误无法再次触发通知。
       error.value = ''
-      const nextWorkspace = await api.open(path, syncSettingsFrom)
-      workspace.value = nextWorkspace
-      filenameTemplate = DEFAULT_FILE_SETTINGS.journal.filenameTemplate
-      backupWarning.value = ''
-      // Clear the old draft immediately after the backend changes workspace.
       applyDocument(null)
       entries.value = []
       await refreshIndex()
+      ready.value = true
       const entry = entries.value.find((entry) => entry.date === selectedDate.value)
       if (entry) applyDocument(await api.read(selectedDate.value, entry.format))
       else applyDraft(selectedDate.value)
       error.value = ''
       return true
     } catch (cause) {
+      ready.value = false
+      applyDocument(null)
       reportError(cause)
       return false
     } finally {
@@ -372,11 +330,12 @@ export function useJournal(options: { beforeFlush?: () => Promise<boolean> } = {
   }
 
   async function reload(preserveUnchangedHistory = false) {
-    if (busy.value || saving.value || !workspace.value) return
+    if (busy.value || saving.value) return
     busy.value = true
     try {
       const format = isNewDraft.value && document.value ? document.value.format : defaultFormat
       await refreshIndex()
+      ready.value = true
       const entry =
         entries.value.find((entry) => entry.date === selectedDate.value && entry.format === document.value?.format) ??
         entries.value.find((entry) => entry.date === selectedDate.value)
@@ -391,7 +350,6 @@ export function useJournal(options: { beforeFlush?: () => Promise<boolean> } = {
           draft.value === value.content
         applyDocument(value, unchanged)
       } else {
-        // Returning to the app after undoing a new draft to empty must keep redo.
         const unchangedDraft =
           preserveUnchangedHistory &&
           isNewDraft.value &&
@@ -409,28 +367,23 @@ export function useJournal(options: { beforeFlush?: () => Promise<boolean> } = {
   }
 
   async function refresh() {
-    if (busy.value || !workspace.value) return
-    // A focus refresh updates revisions and the index without erasing local
-    // editing history when the same report's saved contents have not changed.
+    if (busy.value || !ready.value) return
     if (await flush()) await reload(true)
   }
 
-  /** Save the visible draft before appending other dates, keeping navigation locked until views are current. */
   async function appendGitReports(
-    workspacePath: string,
     reports: GitReportEntry[],
     options: { isCurrent?: () => boolean; afterSave?: () => Promise<void> } = {},
   ): Promise<GitAppendResult | null> {
-    if (busy.value || saving.value || workspace.value?.path !== workspacePath || !reports.length) return null
+    if (busy.value || saving.value || !ready.value || !reports.length) return null
     const date = selectedDate.value
-    const current = () =>
-      workspace.value?.path === workspacePath && selectedDate.value === date && (options.isCurrent?.() ?? true)
+    const current = () => ready.value && selectedDate.value === date && (options.isCurrent?.() ?? true)
     const requested = reports.map((report) => ({ ...report }))
     busy.value = true
     appendingGit.value = true
     try {
       if (!(await flush()) || !current()) return null
-      const result = await api.appendGitReports(workspacePath, requested)
+      const result = await api.appendGitReports(requested)
       if (!current()) return null
 
       const acceptDocument = (value: Document) => {
@@ -445,14 +398,12 @@ export function useJournal(options: { beforeFlush?: () => Promise<boolean> } = {
         invalidatePreview(value.date)
         acceptDocument(value)
       }
-      const backupWarnings = result.documents.flatMap((value) => (value.backupWarning ? [value.backupWarning] : []))
       let refreshError = ''
       try {
         const nextEntries = await api.list()
         if (!current()) return null
         clearPreviews()
         entries.value = nextEntries
-        // A skipped date may have changed outside the app before the batch.
         if (result.skippedDates.includes(date)) {
           const entry = nextEntries.find((entry) => entry.date === date)
           if (entry) {
@@ -468,15 +419,8 @@ export function useJournal(options: { beforeFlush?: () => Promise<boolean> } = {
             if (!current()) return null
             for (const preview of nextPreviews) previews.value[preview.date] = preview.preview
           } catch {
-            // Calendar snippets are optional; still refresh the selected journals.
+            // Calendar snippets are optional.
           }
-        }
-        try {
-          const warning = await api.backupWarning()
-          if (!current()) return null
-          backupWarning.value = warning ?? ''
-        } catch {
-          // Reading backup status cannot change the result of persisted writes.
         }
       } catch (cause) {
         refreshError = `Git 工作记录已处理，但刷新日报失败：${String(cause)}`
@@ -490,11 +434,9 @@ export function useJournal(options: { beforeFlush?: () => Promise<boolean> } = {
           .join('\n')
       }
       if (!current()) return null
-      if (backupWarnings.length) backupWarning.value = [...new Set(backupWarnings)].join('\n')
       error.value = [...result.failed.map((failure) => `${failure.date}：${failure.error}`), refreshError]
         .filter(Boolean)
         .join('\n')
-      // Refresh errors do not turn successful writes into failed appends.
       return result
     } catch (cause) {
       if (current()) reportError(cause)
@@ -514,7 +456,7 @@ export function useJournal(options: { beforeFlush?: () => Promise<boolean> } = {
         document.value = {
           ...document.value,
           format,
-          filename: formatFileName(filenameTemplate, { date: document.value.date }, format),
+          filename: `${document.value.date}.${format}`,
         }
         error.value = ''
         return true
@@ -533,31 +475,12 @@ export function useJournal(options: { beforeFlush?: () => Promise<boolean> } = {
     }
   }
 
-  async function retryBackup(): Promise<boolean> {
-    if (!workspace.value || backupRetrying.value || busy.value) return false
-    const path = workspace.value.path
-    backupRetrying.value = true
-    try {
-      if (!(await flush())) return false
-      await api.retryBackup(path)
-      if (workspace.value?.path !== path) return false
-      backupWarning.value = ''
-      if (document.value) document.value = { ...document.value, backupWarning: undefined }
-      return true
-    } catch (cause) {
-      if (workspace.value?.path === path) backupWarning.value = `文件已保存，数据库备份未完成：${String(cause)}`
-      return false
-    } finally {
-      backupRetrying.value = false
-    }
-  }
-
   function dispose() {
     clearTimeout(timer)
   }
 
   return {
-    workspace,
+    ready,
     entries,
     previews,
     selectedDate,
@@ -571,9 +494,6 @@ export function useJournal(options: { beforeFlush?: () => Promise<boolean> } = {
     saving,
     appendingGit,
     error,
-    backupWarning,
-    backupRetrying,
-    retryBackup,
     savedAt,
     edit,
     undo,
@@ -581,9 +501,8 @@ export function useJournal(options: { beforeFlush?: () => Promise<boolean> } = {
     flush,
     select,
     setDefaultFormat,
-    setFileSettings,
     setEditorSettings,
-    open,
+    init,
     switchFormat,
     reload,
     refresh,

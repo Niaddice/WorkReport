@@ -3,7 +3,11 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import dayjs from 'dayjs'
 
-const { invoke, pickDirectory } = vi.hoisted(() => ({ invoke: vi.fn(), pickDirectory: vi.fn() }))
+const { invoke, pickDirectory, saveDialog } = vi.hoisted(() => ({
+  invoke: vi.fn(),
+  pickDirectory: vi.fn(),
+  saveDialog: vi.fn(),
+}))
 
 vi.mock('@tauri-apps/api/core', () => {
   class MockChannel {
@@ -15,10 +19,9 @@ vi.mock('@tauri-apps/api/window', () => ({
   getCurrentWindow: () => ({ onCloseRequested: async () => () => {}, destroy: async () => {} }),
 }))
 vi.mock('@tauri-apps/api/event', () => ({ listen: async () => () => {} }))
-vi.mock('@tauri-apps/plugin-dialog', () => ({ open: pickDirectory }))
+vi.mock('@tauri-apps/plugin-dialog', () => ({ open: pickDirectory, save: saveDialog }))
 
 import App from '../src/App.vue'
-import ModuleBoard from '../src/components/ModuleBoard.vue'
 import SettingsDialog from '../src/components/SettingsDialog.vue'
 import AiSummaryDialog from '../src/components/AiSummaryDialog.vue'
 import RichMarkdownEditor from '../src/components/RichMarkdownEditor.vue'
@@ -27,11 +30,8 @@ import AppSelect from '../src/components/AppSelect.vue'
 import CliModelPicker from '../src/components/CliModelPicker.vue'
 import { flattenLayout } from '../src/modules/layout'
 import { DEFAULT_DATABASE_SETTINGS } from '../src/lib/database'
-import { cloneFileSettings, type FileChangesPlan } from '../src/lib/fileSettings'
-import { cloneEditorSettings, DEFAULT_EDITOR_SETTINGS, type WorkspaceSettings } from '../src/lib/settingsDraft'
+import { cloneEditorSettings, DEFAULT_EDITOR_SETTINGS, type AppSettings } from '../src/lib/settingsDraft'
 import type { Document } from '../src/lib/workspace'
-
-const DEMO_WORKSPACE = '/tmp/workreport-module-demo'
 
 const leaf = (id: string) => ({ type: 'leaf', id })
 const initialLayout = {
@@ -47,16 +47,19 @@ const initialLayout = {
 
 function commandResult(command: string): unknown {
   switch (command) {
-    case 'recent_workspace':
-      return DEMO_WORKSPACE
-    case 'open_workspace':
-      return { path: DEMO_WORKSPACE, name: 'workreport-module-demo' }
+    case 'get_app_info':
+      return {
+        configDir: '/tmp/workreport-config',
+        installDir: '/tmp/workreport-app',
+        defaultSqlitePath: '/tmp/workreport-app/workreport.sqlite',
+        activeSqlitePath: '/tmp/workreport-app/workreport.sqlite',
+        databaseEngine: 'sqlite',
+        databaseError: null,
+      }
     case 'list_entries':
     case 'list_previews':
-    case 'list_workspace_files':
+    case 'list_summaries':
       return []
-    case 'database_backup_warning':
-      return null
     case 'load_holiday_data':
       return { years: [], failures: [] }
     case 'list_entry_history':
@@ -66,13 +69,17 @@ function commandResult(command: string): unknown {
     case 'load_ai_settings':
       return { providers: [], defaultProviderId: null, generationPreference: '', summaryPrompt: '' }
     case 'load_appearance_settings':
-      return { scale: 100 }
+      return { scale: 100, moduleToolsMode: 'floating' }
     case 'load_excel_settings':
-      return { enabled: false, templatePath: '', prompt: '' }
+      return {
+        enabled: false,
+        templatePath: '',
+        prompt: '',
+        outputDirectory: '',
+        filenameTemplate: '{start_date}_to_{end_date}',
+      }
     case 'list_excel_exports':
       return []
-    case 'load_summary_settings':
-      return { outputDirectory: 'summary' }
     case 'load_database_settings':
       return { ...DEFAULT_DATABASE_SETTINGS }
     case 'load_editor_settings':
@@ -150,7 +157,7 @@ describe('additional local AI integrations', () => {
           },
         ]
       if (command === 'list_cli_models') return [{ id: 'composer-2', name: 'Composer 2' }]
-      if (command === 'save_workspace_settings') return args!.settings
+      if (command === 'save_app_settings') return args!.settings
       return commandResult(command)
     })
     const wrapper = await openDemoWorkspace()
@@ -173,8 +180,7 @@ describe('additional local AI integrations', () => {
       await wrapper.get('input[name="default-ai"]').setValue(true)
       await wrapper.get('.app-rail [aria-label="设置"]').trigger('click')
       await flushPromises()
-      const saved = invoke.mock.calls.find(([command]) => command === 'save_workspace_settings')![1]
-        .settings as WorkspaceSettings
+      const saved = invoke.mock.calls.find(([command]) => command === 'save_app_settings')![1].settings as AppSettings
       expect(saved.ai.providers).toHaveLength(1)
       expect(saved.ai.providers[0]).toMatchObject({
         kind: 'cursor',
@@ -202,7 +208,7 @@ describe('additional local AI integrations', () => {
           },
         ]
       if (command === 'open_ai_client_app') return undefined
-      if (command === 'save_workspace_settings') return args!.settings
+      if (command === 'save_app_settings') return args!.settings
       return commandResult(command)
     })
     const wrapper = await openDemoWorkspace()
@@ -228,7 +234,7 @@ describe('additional local AI integrations', () => {
 
   it('allows manually adding Cursor and Grok CLI paths when detection cannot find them', async () => {
     invoke.mockImplementation(async (command: string, args?: Record<string, unknown>) =>
-      command === 'save_workspace_settings' ? args!.settings : commandResult(command),
+      command === 'save_app_settings' ? args!.settings : commandResult(command),
     )
     const wrapper = await openDemoWorkspace()
     try {
@@ -249,8 +255,7 @@ describe('additional local AI integrations', () => {
       }
       await wrapper.get('.app-rail [aria-label="设置"]').trigger('click')
       await flushPromises()
-      const saved = invoke.mock.calls.find(([command]) => command === 'save_workspace_settings')![1]
-        .settings as WorkspaceSettings
+      const saved = invoke.mock.calls.find(([command]) => command === 'save_app_settings')![1].settings as AppSettings
       expect(saved.ai.providers.map(({ kind, executable }) => ({ kind, executable }))).toEqual([
         { kind: 'cursor', executable: '/tools/cursor' },
         { kind: 'grok', executable: '/tools/grok' },
@@ -423,7 +428,7 @@ describe('Git journal integration', () => {
 
   it('shows the conflicting repository names and keeps the draft when duplicate identity validation rejects a save', async () => {
     invoke.mockImplementation(async (command: string) => {
-      if (command === 'save_workspace_settings')
+      if (command === 'save_app_settings')
         throw new Error('仓库“项目克隆”与“项目仓库”指向同一 Git 仓库，不能重复添加，请只保留一个')
       return commandResult(command)
     })
@@ -448,7 +453,7 @@ describe('Git journal integration', () => {
       expect(wrapper.get('.module-settings-dialog').isVisible()).toBe(true)
       expect(wrapper.get('.module-settings-footer').text()).toContain('仓库“项目克隆”与“项目仓库”指向同一 Git 仓库')
       expect(wrapper.findAll('.git-repository-form')).toHaveLength(2)
-      expect(invoke.mock.calls.filter(([command]) => command === 'save_workspace_settings')).toHaveLength(1)
+      expect(invoke.mock.calls.filter(([command]) => command === 'save_app_settings')).toHaveLength(1)
     } finally {
       wrapper.unmount()
     }
@@ -456,7 +461,7 @@ describe('Git journal integration', () => {
 
   it('saves Git configuration in the unified settings transaction and applies it to the module', async () => {
     invoke.mockImplementation(async (command: string, args?: Record<string, unknown>) =>
-      command === 'save_workspace_settings' ? args!.settings : commandResult(command),
+      command === 'save_app_settings' ? args!.settings : commandResult(command),
     )
     const wrapper = await openDemoWorkspace()
     try {
@@ -467,14 +472,13 @@ describe('Git journal integration', () => {
       const fields = dialog.findAll('.git-repository-form input')
       await fields[0]!.setValue('项目仓库')
       await fields[1]!.setValue('/tmp/project')
-      expect(invoke.mock.calls.some(([command]) => command === 'save_workspace_settings')).toBe(false)
+      expect(invoke.mock.calls.some(([command]) => command === 'save_app_settings')).toBe(false)
       await dialog.get('.module-settings-save').trigger('click')
       await flushPromises()
       await flushPromises()
-      const saves = invoke.mock.calls.filter(([command]) => command === 'save_workspace_settings')
+      const saves = invoke.mock.calls.filter(([command]) => command === 'save_app_settings')
       expect(saves).toHaveLength(1)
       expect(saves[0]![1]).toMatchObject({
-        workspacePath: DEMO_WORKSPACE,
         settings: {
           git: {
             executable: 'git',
@@ -496,8 +500,6 @@ describe('Git journal integration', () => {
 function savedPreferences() {
   const calls = invoke.mock.calls.filter(([command]) => command === 'save_ui_preferences')
   expect(calls.length).toBeGreaterThan(0)
-  // 每次布局保存都带工作空间路径，后端据此拒绝迟到的旧空间写入。
-  expect((calls.at(-1)![1] as { workspacePath: string }).workspacePath).toBe(DEMO_WORKSPACE)
   return calls.at(-1)![1]!.preferences as {
     layout: Parameters<typeof flattenLayout>[0]
     skin: string
@@ -507,93 +509,6 @@ function savedPreferences() {
 function savedIds() {
   return flattenLayout(savedPreferences().layout).map((item) => item.id)
 }
-
-async function chooseAnotherWorkspace(wrapper: Awaited<ReturnType<typeof openDemoWorkspace>>, path: string | null) {
-  await wrapper.find('.app-rail [aria-label="设置"]').trigger('click')
-  await flushPromises()
-  pickDirectory.mockResolvedValueOnce(path)
-  await wrapper.find('#settings-panel-workspace .text-action').trigger('click')
-  await flushPromises()
-}
-
-function mockWorkspaceSwitch() {
-  invoke.mockImplementation(async (command: string, args?: { path: string; syncSettingsFrom?: string }) =>
-    command === 'open_workspace' ? { path: args!.path, name: args!.path.split('/').at(-1) } : commandResult(command),
-  )
-}
-
-describe('workspace settings sync confirmation', () => {
-  const target = '/tmp/workreport-next'
-
-  it('asks before switching and passes the source only after sync is confirmed', async () => {
-    mockWorkspaceSwitch()
-    const wrapper = await openDemoWorkspace()
-    await chooseAnotherWorkspace(wrapper, target)
-    expect((wrapper.find('.workspace-switch-dialog').element as HTMLDialogElement).open).toBe(true)
-    expect(wrapper.find('.workspace-switch-path').text()).toBe(target)
-    expect(invoke.mock.calls.filter(([command]) => command === 'open_workspace')).toHaveLength(1)
-    expect(wrapper.getComponent(ModuleBoard).props('workspacePath')).toBe(DEMO_WORKSPACE)
-
-    await wrapper.find('.workspace-switch-dialog md-filled-button').trigger('click')
-    await flushPromises()
-    expect(invoke).toHaveBeenCalledWith('open_workspace', { path: target, syncSettingsFrom: DEMO_WORKSPACE })
-    expect(wrapper.getComponent(ModuleBoard).props('workspacePath')).toBe(target)
-    expect((wrapper.find('.workspace-switch-dialog').element as HTMLDialogElement).open).toBe(false)
-    wrapper.unmount()
-  })
-
-  it('switches without importing settings when only switching is selected', async () => {
-    mockWorkspaceSwitch()
-    const wrapper = await openDemoWorkspace()
-    await chooseAnotherWorkspace(wrapper, target)
-    await wrapper.findAll('.workspace-switch-dialog md-text-button')[1]!.trigger('click')
-    await flushPromises()
-    expect(invoke.mock.calls.filter(([command]) => command === 'open_workspace').at(-1)).toEqual([
-      'open_workspace',
-      { path: target },
-    ])
-    expect(wrapper.getComponent(ModuleBoard).props('workspacePath')).toBe(target)
-    wrapper.unmount()
-  })
-
-  it('keeps the original workspace when the confirmation is cancelled', async () => {
-    const wrapper = await openDemoWorkspace()
-    await chooseAnotherWorkspace(wrapper, target)
-    await wrapper.findAll('.workspace-switch-dialog md-text-button')[0]!.trigger('click')
-    await flushPromises()
-    expect(invoke.mock.calls.filter(([command]) => command === 'open_workspace')).toHaveLength(1)
-    expect(wrapper.getComponent(ModuleBoard).props('workspacePath')).toBe(DEMO_WORKSPACE)
-    expect((wrapper.find('.workspace-switch-dialog').element as HTMLDialogElement).open).toBe(false)
-    wrapper.unmount()
-  })
-
-  it.each([null, DEMO_WORKSPACE])('does not prompt or reopen after choosing %s', async (path) => {
-    const wrapper = await openDemoWorkspace()
-    await chooseAnotherWorkspace(wrapper, path)
-    expect(invoke.mock.calls.filter(([command]) => command === 'open_workspace')).toHaveLength(1)
-    expect((wrapper.find('.workspace-switch-dialog').element as HTMLDialogElement).open).toBe(false)
-    wrapper.unmount()
-  })
-
-  it('keeps a failed sync reviewable and allows switching without syncing instead', async () => {
-    invoke.mockImplementation(async (command: string, args?: { path: string; syncSettingsFrom?: string }) => {
-      if (command !== 'open_workspace') return commandResult(command)
-      if (args?.syncSettingsFrom) throw new Error('目标设置无法写入')
-      return { path: args!.path, name: args!.path.split('/').at(-1) }
-    })
-    const wrapper = await openDemoWorkspace()
-    await chooseAnotherWorkspace(wrapper, target)
-    await wrapper.find('.workspace-switch-dialog md-filled-button').trigger('click')
-    await flushPromises()
-    expect(wrapper.getComponent(ModuleBoard).props('workspacePath')).toBe(DEMO_WORKSPACE)
-    expect(wrapper.find('.workspace-switch-dialog .dialog-error').text()).toContain('目标设置无法写入')
-    expect((wrapper.find('.workspace-switch-dialog').element as HTMLDialogElement).open).toBe(true)
-    await wrapper.findAll('.workspace-switch-dialog md-text-button')[1]!.trigger('click')
-    await flushPromises()
-    expect(wrapper.getComponent(ModuleBoard).props('workspacePath')).toBe(target)
-    wrapper.unmount()
-  })
-})
 
 describe('modular home integration', () => {
   it('keeps summary prompt edits temporary and cancels a confirmation while AI settings are still loading', async () => {
@@ -737,6 +652,8 @@ describe('modular home integration', () => {
     const configured = {
       enabled: true,
       templatePath: '/templates/report.xlsx',
+      outputDirectory: '/tmp/excel-out',
+      filenameTemplate: '{start_date}_to_{end_date}',
       contentPrompt: '设置中的内容规则',
       prompt: '设置中的填充规则',
     }
@@ -764,7 +681,7 @@ describe('modular home integration', () => {
         return {
           id: 'temporary-preview',
           templateName: 'report.xlsx',
-          outputDirectory: `${DEMO_WORKSPACE}/excel`,
+          outputDirectory: '/tmp/excel-out',
           start: dayjs().format('YYYYMMDD'),
           end: dayjs().format('YYYYMMDD'),
           cells: [],
@@ -783,7 +700,6 @@ describe('modular home integration', () => {
       await wrapper.get('.excel-start-generation').trigger('click')
       await flushPromises()
       expect(invoke).toHaveBeenCalledWith('generate_excel_content', {
-        workspacePath: DEMO_WORKSPACE,
         dates: [dayjs().format('YYYYMMDD')],
         requestId: expect.any(String),
         prompt: '本次只提炼项目成果',
@@ -797,7 +713,6 @@ describe('modular home integration', () => {
       await wrapper.get('.excel-confirm-content').trigger('click')
       await flushPromises()
       expect(invoke).toHaveBeenCalledWith('prepare_excel', {
-        workspacePath: DEMO_WORKSPACE,
         dates: [dayjs().format('YYYYMMDD')],
         requestId: expect.any(String),
         prompt: '将确认正文写入工作表 B5',
@@ -805,7 +720,7 @@ describe('modular home integration', () => {
       })
       expect(invoke.mock.calls.filter(([command]) => command === 'generate_excel_content')).toHaveLength(1)
       expect(invoke.mock.calls.some(([command]) => command === 'confirm_excel')).toBe(false)
-      expect(invoke.mock.calls.some(([command]) => command === 'save_workspace_settings')).toBe(false)
+      expect(invoke.mock.calls.some(([command]) => command === 'save_app_settings')).toBe(false)
       await wrapper.get('.excel-preview-dialog [aria-label="关闭 Excel报告"]').trigger('click')
       await flushPromises()
       await wrapper.get('.excel-generate-button').trigger('click')
@@ -824,6 +739,8 @@ describe('modular home integration', () => {
       templatePath: '/templates/weekly.xlsx',
       contentPrompt: '设置中的内容规则',
       prompt: '设置中的填充规则',
+      outputDirectory: '/tmp/excel-out',
+      filenameTemplate: '{start_date}_to_{end_date}',
     }
     invoke.mockImplementation(async (command: string) => {
       if (command === 'load_excel_settings') return configured
@@ -858,7 +775,7 @@ describe('modular home integration', () => {
         return {
           id: 'override-preview',
           templateName: 'monthly.xlsx',
-          outputDirectory: `${DEMO_WORKSPACE}/excel`,
+          outputDirectory: '/tmp/excel-out',
           start: dayjs().format('YYYYMMDD'),
           end: dayjs().format('YYYYMMDD'),
           cells: [],
@@ -894,7 +811,6 @@ describe('modular home integration', () => {
       await wrapper.get('.excel-start-generation').trigger('click')
       await flushPromises()
       expect(invoke).toHaveBeenCalledWith('generate_excel_content', {
-        workspacePath: DEMO_WORKSPACE,
         dates: [dayjs().format('YYYYMMDD')],
         requestId: expect.any(String),
         prompt: configured.contentPrompt,
@@ -905,7 +821,6 @@ describe('modular home integration', () => {
       await wrapper.get('.excel-confirm-content').trigger('click')
       await flushPromises()
       expect(invoke).toHaveBeenCalledWith('prepare_excel', {
-        workspacePath: DEMO_WORKSPACE,
         dates: [dayjs().format('YYYYMMDD')],
         requestId: expect.any(String),
         prompt: configured.prompt,
@@ -913,7 +828,7 @@ describe('modular home integration', () => {
         providerId: 'alt',
         templatePath: '/templates/monthly.xlsx',
       })
-      expect(invoke.mock.calls.some(([command]) => command === 'save_workspace_settings')).toBe(false)
+      expect(invoke.mock.calls.some(([command]) => command === 'save_app_settings')).toBe(false)
 
       await wrapper.get('.excel-preview-dialog .excel-preview-actions .text-action').trigger('click')
       await flushPromises()
@@ -943,6 +858,8 @@ describe('modular home integration', () => {
         return {
           enabled: true,
           templatePath: '/templates/report.xlsx',
+          outputDirectory: '/tmp/excel-out',
+          filenameTemplate: '{start_date}_to_{end_date}',
           contentPrompt: '归纳项目成果',
           prompt: '写入 B5',
         }
@@ -993,11 +910,10 @@ describe('modular home integration', () => {
     const end = start.add(2, 'day')
     const date = middle.format('YYYYMMDD')
     const entry = { date, filename: `${date}.md`, format: 'md' }
+    saveDialog.mockResolvedValueOnce('/tmp/总结_export.md')
     invoke.mockImplementation(async (command: string) => {
       if (command === 'list_entries') return [entry]
       if (command === 'read_entry') return { ...entry, content: '完成范围内的任务', revision: 'v1' }
-      if (command === 'export_summary')
-        return { filename: '总结_export.md', path: `${DEMO_WORKSPACE}/summary/总结_export.md` }
       return commandResult(command)
     })
     const wrapper = await openDemoWorkspace()
@@ -1014,11 +930,9 @@ describe('modular home integration', () => {
       expect(wrapper.get('.summary-module .summary-export-icon').attributes('disabled')).toBeUndefined()
       wrapper.getComponent(AiSummaryDialog).vm.$emit('export', 'md')
       await flushPromises()
-      expect(invoke).toHaveBeenCalledWith('export_summary', {
-        workspacePath: DEMO_WORKSPACE,
-        dates: [start, middle, end].map((value) => value.format('YYYYMMDD')),
+      expect(invoke).toHaveBeenCalledWith('export_text_file', {
+        path: '/tmp/总结_export.md',
         content: expect.stringContaining('完成范围内的任务'),
-        format: 'md',
       })
     } finally {
       wrapper.unmount()
@@ -1032,16 +946,25 @@ describe('modular home integration', () => {
       const end = target.add(2, 'day')
       const filename = `总结_${target.format('YYYYMMDD')}-${end.format('YYYYMMDD')}_calendar.xlsx`
       let diskReports: { filename: string; path: string; modified: number; size: number }[] = []
-      invoke.mockImplementation(async (command: string) =>
-        command === 'list_excel_exports' ? [...diskReports] : commandResult(command),
-      )
+      invoke.mockImplementation(async (command: string) => {
+        if (command === 'load_excel_settings')
+          return {
+            enabled: true,
+            templatePath: '',
+            prompt: '',
+            outputDirectory: '/tmp/excel',
+            filenameTemplate: '{start_date}_to_{end_date}',
+          }
+        if (command === 'list_excel_exports') return [...diskReports]
+        return commandResult(command)
+      })
       const wrapper = await openDemoWorkspace()
       try {
         await wrapper.get('.app-rail [aria-label="Excel报告"]').trigger('click')
         await flushPromises()
         expect(wrapper.findAll('.excel-export-name')).toHaveLength(0)
         const reads = invoke.mock.calls.filter(([command]) => command === 'list_excel_exports').length
-        diskReports = [{ filename, path: `${DEMO_WORKSPACE}/excel/${filename}`, modified: 0, size: 100 }]
+        diskReports = [{ filename, path: `/tmp/excel/${filename}`, modified: 0, size: 100 }]
         const day = (date: ReturnType<typeof dayjs>) =>
           wrapper.get(`.calendar-panel .day-cell[aria-label^="${date.format('YYYY年M月D日 ')}"]`)
         if (selection === 'range') {
@@ -1452,130 +1375,15 @@ describe('modular home integration', () => {
     wrapper.unmount()
   })
 
-  it('automatically restores the saved workspace without flashing the welcome screen', async () => {
-    let resolveRecent!: (path: string) => void
-    const recent = new Promise<string>((resolve) => {
-      resolveRecent = resolve
-    })
-    invoke.mockImplementation(async (command: string) =>
-      command === 'recent_workspace' ? recent : commandResult(command),
-    )
+  it('opens the modular home directly after database initialization', async () => {
     const wrapper = mount(App)
-    expect(wrapper.find('.workspace-gate').exists()).toBe(false)
-    expect(wrapper.find('.workspace-loading').exists()).toBe(true)
-    expect(invoke.mock.calls.some(([command]) => command === 'open_workspace')).toBe(false)
-
-    resolveRecent(DEMO_WORKSPACE)
     await flushPromises()
-    expect(invoke.mock.calls.filter(([command]) => command === 'open_workspace')).toEqual([
-      ['open_workspace', { path: DEMO_WORKSPACE }],
-    ])
     expect(wrapper.find('.module-board').exists()).toBe(true)
-    expect(wrapper.find('.workspace-gate').exists()).toBe(false)
     expect(wrapper.find('.workspace-loading').exists()).toBe(false)
     wrapper.unmount()
   })
 
-  it('shows the workspace picker on the first launch', async () => {
-    invoke.mockImplementation(async (command: string) =>
-      command === 'recent_workspace' ? null : commandResult(command),
-    )
-    const wrapper = mount(App)
-    await flushPromises()
-    expect(wrapper.find('.workspace-gate').exists()).toBe(true)
-    expect(wrapper.find('.workspace-loading').exists()).toBe(false)
-    expect(invoke.mock.calls.some(([command]) => command === 'open_workspace')).toBe(false)
-    wrapper.unmount()
-  })
-
-  it('returns to the workspace picker when the saved directory cannot be opened', async () => {
-    invoke.mockImplementation(async (command: string) => {
-      if (command === 'open_workspace') throw new Error('工作空间目录已不存在')
-      return commandResult(command)
-    })
-    const wrapper = mount(App)
-    await flushPromises()
-    expect(wrapper.find('.workspace-gate').exists()).toBe(true)
-    expect(wrapper.find('.workspace-loading').exists()).toBe(false)
-    expect(wrapper.find('.app-message').text()).toContain('工作空间目录已不存在')
-    expect(wrapper.find('.workspace-gate .gate-error').text()).toContain('工作空间目录已不存在')
-    expect(wrapper.find('.recent-workspace').attributes('disabled')).toBeUndefined()
-    wrapper.unmount()
-  })
-
-  it('keeps the workspace failure visible and reports the same error again after retrying', async () => {
-    let attempts = 0
-    let rejectOpen!: (error: Error) => void
-    invoke.mockImplementation(async (command: string) => {
-      if (command !== 'open_workspace') return commandResult(command)
-      if (++attempts === 1) throw new Error('工作空间目录已不存在')
-      return new Promise<never>((_, reject) => {
-        rejectOpen = reject
-      })
-    })
-    const wrapper = await openDemoWorkspace()
-    await wrapper.find('.app-message-close').trigger('click')
-    await flushPromises()
-    expect(wrapper.find('.app-message').exists()).toBe(false)
-    expect(wrapper.find('.workspace-gate .gate-error').text()).toContain('工作空间目录已不存在')
-
-    await wrapper.find('.recent-workspace').trigger('click')
-    await flushPromises()
-    expect(wrapper.find('.recent-workspace').text()).toContain('正在打开工作空间')
-    expect(wrapper.find('.workspace-gate .gate-error').exists()).toBe(false)
-    expect(wrapper.find('.recent-workspace').attributes('disabled')).toBeDefined()
-    expect(wrapper.find('.workspace-gate md-filled-button').attributes('disabled')).toBeDefined()
-    await wrapper.find('.recent-workspace').trigger('click')
-    expect(attempts).toBe(2)
-
-    rejectOpen(new Error('工作空间目录已不存在'))
-    await flushPromises()
-    expect(wrapper.find('.workspace-gate .gate-error').text()).toContain('工作空间目录已不存在')
-    expect(wrapper.find('.app-message').text()).toContain('工作空间目录已不存在')
-    expect(wrapper.find('.recent-workspace').attributes('disabled')).toBeUndefined()
-    wrapper.unmount()
-  })
-
-  it.each(['retry', 'choose'])('recovers from an unavailable recent workspace by %s', async (action) => {
-    let attempts = 0
-    invoke.mockImplementation(async (command: string, args?: { path: string }) => {
-      if (command !== 'open_workspace') return commandResult(command)
-      if (++attempts === 1) throw new Error('工作空间目录已不存在')
-      return { path: args!.path, name: args!.path.split('/').at(-1) }
-    })
-    const wrapper = await openDemoWorkspace()
-    const target = action === 'retry' ? DEMO_WORKSPACE : '/tmp/workreport-recovered'
-    if (action === 'choose') pickDirectory.mockResolvedValueOnce(target)
-    await wrapper.find(action === 'retry' ? '.recent-workspace' : '.workspace-gate md-filled-button').trigger('click')
-    await flushPromises()
-
-    expect(invoke.mock.calls.filter(([command]) => command === 'open_workspace')).toEqual([
-      ['open_workspace', { path: DEMO_WORKSPACE }],
-      ['open_workspace', { path: target }],
-    ])
-    expect(wrapper.getComponent(ModuleBoard).props('workspacePath')).toBe(target)
-    expect(wrapper.find('.module-board').exists()).toBe(true)
-    expect(wrapper.find('.workspace-gate').exists()).toBe(false)
-    wrapper.unmount()
-  })
-
-  it('does not open a late workspace after the app has unmounted', async () => {
-    let resolveRecent!: (path: string) => void
-    const recent = new Promise<string>((resolve) => {
-      resolveRecent = resolve
-    })
-    invoke.mockImplementation(async (command: string) =>
-      command === 'recent_workspace' ? recent : commandResult(command),
-    )
-    const wrapper = mount(App)
-    await flushPromises()
-    wrapper.unmount()
-    resolveRecent(DEMO_WORKSPACE)
-    await flushPromises()
-    expect(invoke.mock.calls.some(([command]) => command === 'open_workspace')).toBe(false)
-  })
-
-  it('opens a workspace with a non-default persisted module layout', async () => {
+  it('opens with a non-default persisted module layout', async () => {
     const persisted = {
       // Rust 返回的新载荷同时含 layout 与旧 columns/modules 回填字段，layout 必须优先。
       columns: 2,
@@ -1603,34 +1411,44 @@ describe('modular home integration', () => {
     wrapper.unmount()
   })
 
-  it('adds history, AI summary and Excel modules from the right rail', async () => {
+  it('adds overview, AI summary and Excel modules from the right rail while removing history module', async () => {
     const wrapper = await openDemoWorkspace()
-    for (const label of ['历史记录', '总结', 'Excel报告']) {
+    expect(wrapper.find('.app-rail [aria-label="历史记录"]').exists()).toBe(false)
+    for (const label of ['数据概览', '总结', 'Excel报告']) {
       await wrapper.find(`.app-rail [aria-label="${label}"]`).trigger('click')
       await flushPromises()
     }
     expect(wrapper.findAll('.module-panel')).toHaveLength(5)
-    expect(savedIds()).toEqual(['calendar', 'editor', 'history', 'summary', 'excel'])
-    expect(wrapper.find('.history-module').exists()).toBe(true)
+    expect(savedIds()).toEqual(['calendar', 'editor', 'overview', 'summary', 'excel'])
+    expect(wrapper.find('.history-module').exists()).toBe(false)
+    expect(wrapper.find('.overview-module').exists()).toBe(true)
     expect(wrapper.find('.summary-module').exists()).toBe(true)
     expect(wrapper.find('.excel-module').exists()).toBe(true)
     expect(wrapper.find('.app-rail [aria-label="总结"]').attributes('aria-pressed')).toBe('true')
     wrapper.unmount()
   })
 
-  it('hides the workspace directory rail entry and strips persisted directory modules from layouts', async () => {
+  it('hides the workspace directory and legacy history rail entries and strips them from persisted layouts', async () => {
     invoke.mockImplementation(async (command: string) => {
       if (command === 'load_ui_preferences')
         return {
           skin: 'default',
-          layout: { type: 'split', direction: 'row', ratio: 0.5, first: leaf('directory'), second: leaf('editor') },
+          layout: {
+            type: 'split',
+            direction: 'row',
+            ratio: 0.5,
+            first: leaf('directory'),
+            second: { type: 'split', direction: 'row', ratio: 0.5, first: leaf('history'), second: leaf('editor') },
+          },
         }
       return commandResult(command)
     })
     const wrapper = await openDemoWorkspace()
     try {
       expect(wrapper.find('.app-rail [aria-label="工作空间目录"]').exists()).toBe(false)
+      expect(wrapper.find('.app-rail [aria-label="历史记录"]').exists()).toBe(false)
       expect(wrapper.find('[data-module-id="directory"]').exists()).toBe(false)
+      expect(wrapper.find('[data-module-id="history"]').exists()).toBe(false)
       expect(wrapper.find('[data-module-id="editor"]').exists()).toBe(true)
       expect(wrapper.findAll('.module-panel').map((item) => item.attributes('data-module-id'))).toEqual(['editor'])
     } finally {
@@ -1638,25 +1456,57 @@ describe('modular home integration', () => {
     }
   })
 
-  it('groups history for the dates selected by dragging in the calendar', async () => {
+  it('shows summary history header action only for single-date selection, previews history, and preserves replaced summary', async () => {
+    const todayStr = dayjs().format('YYYYMMDD')
     const first = dayjs().startOf('month').date(5)
-    const middle = first.add(1, 'day')
     const last = first.add(2, 'day')
-    const versions = [
-      { id: 'last-new', date: last.format('YYYYMMDD'), savedAt: Date.now(), format: 'md', bytes: 300 },
-      { id: 'last-old', date: last.format('YYYYMMDD'), savedAt: Date.now() - 1000, format: 'txt', bytes: 200 },
-      { id: 'first', date: first.format('YYYYMMDD'), savedAt: Date.now() - 2000, format: 'md', bytes: 100 },
-      { id: 'outside', date: last.add(1, 'day').format('YYYYMMDD'), savedAt: Date.now(), format: 'md', bytes: 400 },
+    const storedSummaries = [
+      {
+        id: 'sum-current',
+        startDate: todayStr,
+        endDate: todayStr,
+        dates: [todayStr],
+        mode: 'ai',
+        prompt: '当前提示词',
+        providerName: 'OpenAI',
+        content: '当前正在展示的总结',
+        createdAt: 2_000,
+        updatedAt: 2_000,
+      },
+      {
+        id: 'sum-older',
+        startDate: todayStr,
+        endDate: todayStr,
+        dates: [todayStr],
+        mode: 'ai',
+        prompt: '旧提示词',
+        providerName: 'Claude',
+        content: '早期生成的历史总结内容',
+        createdAt: 1_000,
+        updatedAt: 1_000,
+      },
     ]
-    invoke.mockImplementation(async (command: string, args?: { date?: string }) => {
-      if (command === 'list_entry_history')
-        return args?.date ? versions.filter((version) => version.date === args.date) : versions
+    invoke.mockImplementation(async (command: string, args?: { record?: (typeof storedSummaries)[number] }) => {
+      if (command === 'list_summaries') return [...storedSummaries].sort((a, b) => b.updatedAt - a.updatedAt)
+      if (command === 'save_summary' && args?.record) {
+        const idx = storedSummaries.findIndex((item) => item.id === args.record!.id)
+        if (idx >= 0) storedSummaries[idx] = args.record
+        else storedSummaries.push(args.record)
+        return args.record
+      }
+      if (command === 'get_summary_storage_stats')
+        return { usedBytes: 256, limitBytes: 100 * 1024 * 1024, count: storedSummaries.length, nearLimit: false }
       return commandResult(command)
     })
+
     const wrapper = await openDemoWorkspace()
-    await wrapper.find('.app-rail [aria-label="历史记录"]').trigger('click')
+    await wrapper.find('.app-rail [aria-label="总结"]').trigger('click')
     await flushPromises()
 
+    const summaryPanel = wrapper.get('[data-module-id="summary"]')
+    expect(summaryPanel.find('[data-header-action-id="summary-history"]').exists()).toBe(true)
+
+    // 框选多日后，标题栏历史功能隐藏
     const cells = wrapper.findAll('.calendar-panel .day-cell')
     const start = cells.find((cell) => cell.attributes('aria-label')?.startsWith(first.format('YYYY年M月D日 ')))!
     const end = cells.find((cell) => cell.attributes('aria-label')?.startsWith(last.format('YYYY年M月D日 ')))!
@@ -1664,24 +1514,33 @@ describe('modular home integration', () => {
     await end.trigger('pointerenter')
     window.dispatchEvent(new Event('pointerup'))
     await flushPromises()
+    expect(summaryPanel.find('[data-header-action-id="summary-history"]').exists()).toBe(false)
 
-    const groups = wrapper.findAll('.history-module-group')
-    expect(groups).toHaveLength(3)
-    expect(groups.map((group) => group.find('.history-module-group-title > span').text())).toEqual(
-      [last, middle, first].map((date) => date.format('YYYY 年 M 月 D 日 dddd')),
-    )
-    expect(groups[0]!.findAll('.history-module-item')).toHaveLength(2)
-    expect(groups[1]!.find('.history-module-group-empty').exists()).toBe(true)
-    expect(groups[2]!.findAll('.history-module-item')).toHaveLength(1)
-    expect(wrapper.findAll('.history-module-item')).toHaveLength(3)
-
+    // 取消框选回到单日后，历史功能恢复可见并打开弹窗
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
     await flushPromises()
-    expect(wrapper.find('.history-module-group-title').exists()).toBe(false)
-    expect(invoke.mock.calls.filter(([command]) => command === 'list_entry_history').at(-1)).toEqual([
-      'list_entry_history',
-      { date: dayjs().format('YYYYMMDD') },
-    ])
+    const historyBtn = summaryPanel.get('[data-header-action-id="summary-history"]')
+    await historyBtn.trigger('click')
+    await flushPromises()
+
+    const dialog = document.body.querySelector('.summary-history-dialog')!
+    expect(dialog).not.toBeNull()
+    expect(dialog.textContent).toContain('早期生成的历史总结内容')
+    const items = Array.from(dialog.querySelectorAll<HTMLButtonElement>('.summary-history-item'))
+    expect(items).toHaveLength(2)
+    items[1]!.click()
+    await flushPromises()
+    expect(dialog.querySelector('.summary-history-content')?.textContent).toContain('早期生成的历史总结内容')
+
+    const replaceBtn = dialog.querySelector<HTMLElement>('.summary-history-replace-btn')!
+    replaceBtn.click()
+    await flushPromises()
+
+    expect(storedSummaries).toHaveLength(2)
+    expect(storedSummaries.some((item) => item.id === 'sum-current' && item.content === '当前正在展示的总结')).toBe(
+      true,
+    )
+    expect(wrapper.get('.summary-module').text()).toContain('早期生成的历史总结内容')
     wrapper.unmount()
   })
 
@@ -1734,7 +1593,10 @@ describe('modular home integration', () => {
 
       const range = wrapper.find('.range-overview')
       expect(range.find('.range-heading').text()).toBe(`${first.format('M 月 D 日')} – ${last.format('D 日')}`)
-      expect(range.findAll('button').map((button) => button.attributes('aria-label'))).toEqual(['左右分栏预览'])
+      expect(range.findAll('button').map((button) => button.attributes('aria-label'))).toEqual([
+        '导出所选日报',
+        '左右分栏预览',
+      ])
       const preview = range.find('.editor-body-tools .journal-split-toggle')
       expect(preview.text()).toBe('')
       await preview.trigger('click')
@@ -1824,7 +1686,7 @@ describe('modular home integration', () => {
       await flushPromises()
       expect(wrapper.get('.settings-dialog').isVisible()).toBe(false)
       expect(wrapper.get('.home').attributes('inert')).toBeUndefined()
-      expect(invoke.mock.calls.some(([command]) => command === 'save_workspace_settings')).toBe(false)
+      expect(invoke.mock.calls.some(([command]) => command === 'save_app_settings')).toBe(false)
     } finally {
       wrapper.unmount()
     }
@@ -1833,8 +1695,8 @@ describe('modular home integration', () => {
   it.each([false, true])(
     'keeps the window close button as the shrink target after confirming save=%s',
     async (save) => {
-      invoke.mockImplementation(async (command: string, args?: { settings: WorkspaceSettings }) =>
-        command === 'save_workspace_settings' ? args!.settings : commandResult(command),
+      invoke.mockImplementation(async (command: string, args?: { settings: AppSettings }) =>
+        command === 'save_app_settings' ? args!.settings : commandResult(command),
       )
       const wrapper = await openDemoWorkspace()
       try {
@@ -1879,136 +1741,12 @@ describe('modular home integration', () => {
     }
   })
 
-  it('applies loaded file rules after slow feature settings finish without invalidating the load', async () => {
-    let excelLoads = 0
-    let fileLoads = 0
-    let finishExcel!: () => void
-    const custom = cloneFileSettings()
-    custom.journal.filenameTemplate = '加载_{date}'
-    custom.excel.directory = '报表'
-    invoke.mockImplementation(async (command: string, args?: { settings: WorkspaceSettings }) => {
-      if (command === 'load_excel_settings' && ++excelLoads === 3) {
-        return new Promise((resolve) => {
-          finishExcel = () => resolve(commandResult(command))
-        })
-      }
-      if (command === 'load_file_settings') return ++fileLoads === 1 ? cloneFileSettings() : custom
-      if (command === 'save_workspace_settings') return args!.settings
-      return commandResult(command)
-    })
-    const wrapper = await openDemoWorkspace()
-    try {
-      await wrapper.get('.app-rail [aria-label="设置"]').trigger('click')
-      await flushPromises()
-      expect(finishExcel).toBeTypeOf('function')
-      finishExcel()
-      await flushPromises()
-      expect(wrapper.find('.settings-save-error').exists()).toBe(false)
-      await wrapper.get('[aria-controls="settings-panel-appearance"]').trigger('click')
-      await wrapper.get('#settings-panel-appearance [aria-label="放大字体"]').trigger('click')
-      await wrapper.get('.settings-savebar .settings-save-button').trigger('click')
-      await flushPromises()
-      expect(invoke).toHaveBeenCalledWith('save_workspace_settings', {
-        workspacePath: DEMO_WORKSPACE,
-        settings: expect.objectContaining({ files: custom }),
-      })
-      expect(wrapper.find('.settings-save-error').exists()).toBe(false)
-    } finally {
-      wrapper.unmount()
-    }
-  })
-
-  it.each([false, true])(
-    'asks whether existing filenames should change and saves the chosen decision: %s',
-    async (rename) => {
-      const plan: FileChangesPlan = {
-        token: 'approved-snapshot',
-        directories: [],
-        warnings: [],
-        filenames: [
-          { feature: 'journal', label: '日报', from: '{date}', to: '工作_{date}', fileCount: 2, unrecognizedCount: 0 },
-        ],
-      }
-      invoke.mockImplementation(async (command: string, args?: { settings: WorkspaceSettings }) => {
-        if (command === 'load_file_settings') return cloneFileSettings()
-        if (command === 'preview_file_settings') return plan
-        if (command === 'save_workspace_settings') return args!.settings
-        return commandResult(command)
-      })
-      const wrapper = await openDemoWorkspace()
-      try {
-        await openModuleSettings(wrapper, 'editor')
-        const dialog = wrapper.get('.module-settings-dialog')
-        await dialog.get('#journal-filename-template').setValue('工作_{date}')
-        expect(wrapper.get<HTMLButtonElement>('.module-settings-save').element.disabled).toBe(false)
-        await wrapper.get('.module-settings-save').trigger('click')
-        await flushPromises()
-        expect(invoke.mock.calls.map(([command]) => command)).toContain('preview_file_settings')
-        expect(wrapper.get<HTMLDialogElement>('.file-changes-dialog').element.open).toBe(true)
-        expect(invoke.mock.calls.some(([command]) => command === 'save_workspace_settings')).toBe(false)
-        if (rename) await wrapper.findAll('.file-change-choices input')[1]!.setValue(true)
-        await wrapper.get('.file-changes-dialog md-filled-button').trigger('click')
-        await flushPromises()
-        await flushPromises()
-        expect(invoke).toHaveBeenCalledWith('save_workspace_settings', {
-          workspacePath: DEMO_WORKSPACE,
-          settings: expect.objectContaining({
-            files: expect.objectContaining({ journal: { directory: '', filenameTemplate: '工作_{date}' } }),
-          }),
-          fileChanges: {
-            token: 'approved-snapshot',
-            renameExisting: { journal: rename, excel: false, summary: false },
-          },
-        })
-        expect(wrapper.get<HTMLDialogElement>('.file-changes-dialog').element.open).toBe(false)
-        expect(wrapper.get('.module-settings-dialog').isVisible()).toBe(false)
-        expect(wrapper.find('.settings-error').exists()).toBe(false)
-      } finally {
-        wrapper.unmount()
-      }
-    },
-  )
-
-  it('cancels a populated-directory change without saving or reporting an error, and preserves the draft', async () => {
-    invoke.mockImplementation(async (command: string) => {
-      if (command === 'load_file_settings') return cloneFileSettings()
-      if (command === 'preview_file_settings')
-        return {
-          token: 'directory-snapshot',
-          filenames: [],
-          warnings: [],
-          directories: [
-            { feature: 'excel', label: 'Excel 报告', from: 'excel', to: '表格', fileCount: 0, targetFileCount: 3 },
-          ],
-        }
-      return commandResult(command)
-    })
-    const wrapper = await openDemoWorkspace()
-    try {
-      await addModule(wrapper, 'Excel报告')
-      await openModuleSettings(wrapper, 'excel')
-      const dialog = wrapper.get('.module-settings-dialog')
-      await dialog.get('#excel-save-directory').setValue('表格')
-      await dialog.get('.module-settings-save').trigger('click')
-      await flushPromises()
-      expect(wrapper.get('.file-changes-dialog').text()).toContain('目标目录已有 3 个文件')
-      await wrapper.get('.file-changes-dialog md-text-button').trigger('click')
-      await flushPromises()
-      expect(invoke.mock.calls.some(([command]) => command === 'save_workspace_settings')).toBe(false)
-      expect(wrapper.get<HTMLInputElement>('#excel-save-directory').element.value).toBe('表格')
-      expect(wrapper.get('.module-settings-dialog').isVisible()).toBe(true)
-      expect(wrapper.get('.module-settings-footer').find('.settings-error').exists()).toBe(false)
-      expect(wrapper.get<HTMLButtonElement>('.module-settings-save').element.disabled).toBe(false)
-    } finally {
-      wrapper.unmount()
-    }
-  })
-
   it('saves the settings draft once and waits for success before returning home from the rail', async () => {
     let finishSave!: () => void
-    invoke.mockImplementation(async (command: string, args?: { settings: WorkspaceSettings }) => {
-      if (command === 'save_workspace_settings') {
-        return new Promise<WorkspaceSettings>((resolve) => {
+    invoke.mockImplementation(async (command: string, args?: { settings: AppSettings }) => {
+      if (command === 'load_appearance_settings') return { scale: 100 }
+      if (command === 'save_app_settings') {
+        return new Promise<AppSettings>((resolve) => {
           finishSave = () => resolve(args!.settings)
         })
       }
@@ -2023,15 +1761,14 @@ describe('modular home integration', () => {
 
     await settings.trigger('click')
     await flushPromises()
-    expect(invoke).toHaveBeenCalledWith('save_workspace_settings', {
-      workspacePath: DEMO_WORKSPACE,
+    expect(invoke).toHaveBeenCalledWith('save_app_settings', {
       settings: expect.objectContaining({
         appearance: {
           scale: 110,
           rail: 'right',
           railHoldDelayMs: 2000,
           railHoldDurationMs: 2000,
-          moduleToolsMode: 'floating',
+          moduleToolsMode: 'header',
         },
       }),
     })
@@ -2039,7 +1776,7 @@ describe('modular home integration', () => {
     expect((settings.element as HTMLButtonElement).disabled).toBe(true)
     expect((wrapper.find('.settings-leave-dialog').element as HTMLDialogElement).open).toBe(false)
     await settings.trigger('click')
-    expect(invoke.mock.calls.filter(([command]) => command === 'save_workspace_settings')).toHaveLength(1)
+    expect(invoke.mock.calls.filter(([command]) => command === 'save_app_settings')).toHaveLength(1)
 
     finishSave()
     await flushPromises()
@@ -2052,8 +1789,8 @@ describe('modular home integration', () => {
 
   it('preserves the settings draft after a failed rail save and allows retrying', async () => {
     let failSave = true
-    invoke.mockImplementation(async (command: string, args?: { settings: WorkspaceSettings }) => {
-      if (command === 'save_workspace_settings') {
+    invoke.mockImplementation(async (command: string, args?: { settings: AppSettings }) => {
+      if (command === 'save_app_settings') {
         if (failSave) throw new Error('写入失败')
         return args!.settings
       }
@@ -2077,7 +1814,7 @@ describe('modular home integration', () => {
     failSave = false
     await settings.trigger('click')
     await flushPromises()
-    expect(invoke.mock.calls.filter(([command]) => command === 'save_workspace_settings')).toHaveLength(2)
+    expect(invoke.mock.calls.filter(([command]) => command === 'save_app_settings')).toHaveLength(2)
     expect(wrapper.find('.home').attributes('inert')).toBeUndefined()
     expect(settings.classes()).not.toContain('is-active')
     wrapper.unmount()
@@ -2254,9 +1991,10 @@ describe('modular home integration', () => {
 
 describe('rail side preference', () => {
   it('edits the two hold sliders as a draft and applies both only after saving', async () => {
-    invoke.mockImplementation(async (command: string, args?: { settings: WorkspaceSettings }) =>
-      command === 'save_workspace_settings' ? args!.settings : commandResult(command),
-    )
+    invoke.mockImplementation(async (command: string, args?: { settings: AppSettings }) => {
+      if (command === 'load_appearance_settings') return { scale: 100 }
+      return command === 'save_app_settings' ? args!.settings : commandResult(command)
+    })
     const wrapper = await openDemoWorkspace()
     try {
       await wrapper.get('.app-rail [aria-label="设置"]').trigger('click')
@@ -2271,18 +2009,17 @@ describe('rail side preference', () => {
       await duration.setValue('3.8')
       expect(wrapper.findAll('.rail-hold-slider output').map((output) => output.text())).toEqual(['0.7 秒', '3.8 秒'])
       expect(wrapper.getComponent({ name: 'AppRail' }).props('holdDelayMs')).toBe(2000)
-      expect(invoke.mock.calls.some(([command]) => command === 'save_workspace_settings')).toBe(false)
+      expect(invoke.mock.calls.some(([command]) => command === 'save_app_settings')).toBe(false)
       await wrapper.get('.settings-savebar .settings-save-button').trigger('click')
       await flushPromises()
-      expect(invoke).toHaveBeenCalledWith('save_workspace_settings', {
-        workspacePath: DEMO_WORKSPACE,
+      expect(invoke).toHaveBeenCalledWith('save_app_settings', {
         settings: expect.objectContaining({
           appearance: {
             scale: 100,
             rail: 'right',
             railHoldDelayMs: 700,
             railHoldDurationMs: 3800,
-            moduleToolsMode: 'floating',
+            moduleToolsMode: 'header',
           },
         }),
       })
@@ -2311,35 +2048,13 @@ describe('rail side preference', () => {
   })
 
   it('switches module floating tools between floating mode and header dropdown mode in general settings', async () => {
-    invoke.mockImplementation(async (command: string, args?: { settings: WorkspaceSettings }) =>
-      command === 'save_workspace_settings' ? args!.settings : commandResult(command),
-    )
+    invoke.mockImplementation(async (command: string, args?: { settings: AppSettings }) => {
+      if (command === 'load_appearance_settings') return { scale: 100 }
+      return command === 'save_app_settings' ? args!.settings : commandResult(command)
+    })
     const wrapper = await openDemoWorkspace()
     try {
       const editorPanel = panel(wrapper, 'editor')
-      expect(editorPanel.find('.editor-body-tools').exists()).toBe(true)
-      expect(editorPanel.find('.module-tools-button').exists()).toBe(false)
-
-      await wrapper.get('.app-rail [aria-label="设置"]').trigger('click')
-      await flushPromises()
-      await wrapper.get('[aria-controls="settings-panel-appearance"]').trigger('click')
-
-      const modeGroup = wrapper.get('[aria-labelledby="appearance-module-tools-label"]')
-      const headerOption = modeGroup.findAll('button').find((btn) => btn.text() === '标题栏收起')!
-      await headerOption.trigger('click')
-      await wrapper.get('.settings-savebar .settings-save-button').trigger('click')
-      await flushPromises()
-
-      expect(invoke).toHaveBeenCalledWith('save_workspace_settings', {
-        workspacePath: DEMO_WORKSPACE,
-        settings: expect.objectContaining({
-          appearance: expect.objectContaining({ moduleToolsMode: 'header' }),
-        }),
-      })
-
-      await wrapper.get('.app-rail [aria-label="设置"]').trigger('click')
-      await flushPromises()
-
       expect(editorPanel.find('.editor-body-tools').exists()).toBe(false)
       const actions = editorPanel.findAll('.module-panel-actions > button')
       const toolsIdx = actions.findIndex((btn) => btn.classes('module-tools-button'))
@@ -2357,6 +2072,28 @@ describe('rail side preference', () => {
 
       expect(editorPanel.find('.format-actions').exists()).toBe(true)
       expect(wrapper.get('.app-statusbar').text()).toContain('Markdown')
+
+      await wrapper.get('.app-rail [aria-label="设置"]').trigger('click')
+      await flushPromises()
+      await wrapper.get('[aria-controls="settings-panel-appearance"]').trigger('click')
+
+      const modeGroup = wrapper.get('[aria-labelledby="appearance-module-tools-label"]')
+      const floatingOption = modeGroup.findAll('button').find((btn) => btn.text() === '悬浮显示')!
+      await floatingOption.trigger('click')
+      await wrapper.get('.settings-savebar .settings-save-button').trigger('click')
+      await flushPromises()
+
+      expect(invoke).toHaveBeenCalledWith('save_app_settings', {
+        settings: expect.objectContaining({
+          appearance: expect.objectContaining({ moduleToolsMode: 'floating' }),
+        }),
+      })
+
+      await wrapper.get('.app-rail [aria-label="设置"]').trigger('click')
+      await flushPromises()
+
+      expect(editorPanel.find('.editor-body-tools').exists()).toBe(true)
+      expect(editorPanel.find('.module-tools-button').exists()).toBe(false)
     } finally {
       wrapper.unmount()
     }
@@ -2364,6 +2101,7 @@ describe('rail side preference', () => {
 
   it('opens GitDraftPopover from header tools menu without marking the menu trigger checked', async () => {
     invoke.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
+      if (command === 'load_appearance_settings') return { scale: 100 }
       if (command === 'load_git_settings') {
         return {
           executable: 'git',
@@ -2374,21 +2112,10 @@ describe('rail side preference', () => {
           ],
         }
       }
-      return command === 'save_workspace_settings' ? args!.settings : commandResult(command)
+      return command === 'save_app_settings' ? args!.settings : commandResult(command)
     })
     const wrapper = await openDemoWorkspace()
     try {
-      await wrapper.get('.app-rail [aria-label="设置"]').trigger('click')
-      await flushPromises()
-      await wrapper.get('[aria-controls="settings-panel-appearance"]').trigger('click')
-      const modeGroup = wrapper.get('[aria-labelledby="appearance-module-tools-label"]')
-      const headerOption = modeGroup.findAll('button').find((btn) => btn.text() === '标题栏收起')!
-      await headerOption.trigger('click')
-      await wrapper.get('.settings-savebar .settings-save-button').trigger('click')
-      await flushPromises()
-      await wrapper.get('.app-rail [aria-label="设置"]').trigger('click')
-      await flushPromises()
-
       const editorPanel = panel(wrapper, 'editor')
       const toolsButton = editorPanel.get('.module-tools-button')
       await toolsButton.trigger('click')
@@ -2487,7 +2214,6 @@ describe('rail side preference', () => {
       await flushPromises()
 
       expect(invoke).toHaveBeenCalledWith('read_git_daily_log', {
-        workspacePath: DEMO_WORKSPACE,
         date,
         endDate: null,
         repositoryIds: ['one', 'two'],
@@ -2642,7 +2368,7 @@ describe('rail side preference', () => {
         }),
       )
       expect(
-        invoke.mock.calls.some(([command]) => command === 'save_ai_settings' || command === 'save_workspace_settings'),
+        invoke.mock.calls.some(([command]) => command === 'save_ai_settings' || command === 'save_app_settings'),
       ).toBe(false)
 
       const resultDialog = wrapper.get<HTMLDialogElement>('#polish-generation-dialog')

@@ -1,13 +1,12 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import JournalEditor from '../JournalEditor.vue'
-import WorkspaceDocumentView from '../WorkspaceDocumentView.vue'
 import RangeOverview from '../RangeOverview.vue'
 import { useModuleContext } from '../../modules/context'
 import { useGitJournalDraft } from '../../lib/useGitJournalDraft'
 import { pushMessage } from '../../lib/messages'
 const context = useModuleContext()
-const { journal, actions, disabled, storageMode, canRestore } = context
+const { journal, actions, disabled, canRestore } = context
 const { rangeDates, rangeDocuments, rangeLoading, rangeError } = context
 const splitPreview = ref(false)
 const gitDraft = useGitJournalDraft()
@@ -30,7 +29,7 @@ const {
   reportError,
   readPreviousReport,
 } = journal
-const editor = ref<InstanceType<typeof JournalEditor> | InstanceType<typeof WorkspaceDocumentView>>()
+const editor = ref<InstanceType<typeof JournalEditor>>()
 
 function focus() {
   editor.value?.focus()
@@ -52,8 +51,7 @@ async function onGenerateGitDraft(options?: {
   repositoryIds?: string[]
   generationMode?: 'ai' | 'direct'
 }) {
-  const path = journal.workspace.value?.path
-  if (!path || disabled.value || gitDraft.generating.value) return
+  if (!journal.ready.value || disabled.value || gitDraft.generating.value) return
   const generationMode = options?.generationMode ?? 'ai'
   if (generationMode === 'ai' && !context.ai.defaultProvider.value) {
     pushMessage({ tone: 'warning', text: '请先在全局设置中配置并选择默认 AI。' })
@@ -66,7 +64,7 @@ async function onGenerateGitDraft(options?: {
     tone: 'info',
     text: generationMode === 'direct' ? '正在读取 Git 提交并写入日报…' : '正在读取 Git 提交并生成日报草稿…',
   })
-  const result = await gitDraft.generate(path, date, options?.customPrompt, options?.repositoryIds, {
+  const result = await gitDraft.generate(date, options?.customPrompt, options?.repositoryIds, {
     mode: generationMode,
     format,
   })
@@ -111,18 +109,8 @@ function onCancelGitDraft() {
 <template>
   <div class="editor-stage" @focusin="registerEditor">
     <Transition name="editor-switch">
-      <WorkspaceDocumentView
-        v-if="context.workspaceDocument?.path.value"
-        key="workspace-file"
-        ref="editor"
-        :state="context.workspaceDocument"
-        :disabled="disabled"
-        @close="actions.showJournal?.()"
-        @reload="actions.requestReload"
-        @shortcuts="actions.openShortcuts?.()"
-      />
       <RangeOverview
-        v-else-if="rangeDates.length"
+        v-if="rangeDates.length"
         key="range"
         v-model:preview="splitPreview"
         :dates="rangeDates"
@@ -145,7 +133,6 @@ function onCancelGitDraft() {
         :disabled="disabled"
         :error="error"
         :saved-at="savedAt"
-        :storage-mode="storageMode"
         :can-restore="canRestore"
         :can-undo="canUndo"
         :can-redo="canRedo"

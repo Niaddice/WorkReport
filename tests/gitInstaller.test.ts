@@ -76,7 +76,7 @@ describe('Git installer', () => {
         : { status: 'installed', executable: '/opt/homebrew/bin/git', version: 'git version 2.50.0', message: 'ok' },
     )
     const wrapper = mount(GitSettings, {
-      props: { modelValue: cloneGitSettings(), busy: false, workspacePath: '/tmp/workspace' },
+      props: { modelValue: cloneGitSettings(), busy: false },
     })
     wrapper.get<HTMLDetailsElement>('.git-advanced').element.open = true
     await wrapper.get('.git-advanced').trigger('toggle')

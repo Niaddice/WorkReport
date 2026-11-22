@@ -333,11 +333,36 @@
   line-height: 1.55;
   overflow-wrap: anywhere;
 }
-.module-settings-body :is(.database-field, .excel-path-field, .generation-preference, .git-field) {
+.module-settings-body
+  :is(.database-field, .excel-path-field, .generation-preference, .git-field):not(.settings-form-item) {
   display: grid;
   gap: 6px;
   min-width: 0;
   margin: 0;
+}
+.module-settings-body .settings-form-grid {
+  gap: 14px 20px;
+}
+.module-settings-body .settings-form-item {
+  grid-template-columns: 112px minmax(0, 1fr);
+}
+.module-settings-body .settings-form-control > textarea {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  min-height: 88px;
+  height: 96px;
+  padding: 7px 9px;
+  font-size: var(--text-body);
+  line-height: 1.6;
+  resize: vertical;
+}
+.module-settings-body .settings-details-list strong {
+  text-align: right;
+}
+.module-settings-body .settings-details-list strong::after {
+  content: '：';
+  color: var(--skin-text-muted);
 }
 .module-settings-body
   :is(
@@ -693,7 +718,7 @@
   outline: 2px solid var(--control-focus);
   outline-offset: 2px;
 }
-@container module-settings (max-width: 600px) {
+@container module-settings (max-width: 660px) {
   .module-settings-body {
     padding: 12px 16px;
   }
@@ -701,8 +726,22 @@
     padding: 20px 0;
     gap: 14px;
   }
+  .module-settings-body .settings-form-item {
+    grid-column: span 24;
+  }
 }
-@container module-settings (max-width: 400px) {
+@container module-settings (max-width: 440px) {
+  .module-settings-body .settings-form-item {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+  .module-settings-body .settings-form-label {
+    justify-content: flex-start;
+    text-align: left;
+  }
+  .module-settings-body .settings-form-item.is-top > .settings-form-label {
+    min-height: 0;
+  }
   .module-settings-body .database-mode-options {
     grid-template-columns: minmax(0, 1fr);
   }

@@ -3,7 +3,6 @@ import {
   PhChartLine,
   PhClockCounterClockwise,
   PhFileXls,
-  PhFolderOpen,
   PhGitBranch,
   PhNotePencil,
   PhSparkle,
@@ -11,7 +10,6 @@ import {
 import CalendarModule from '../components/modules/CalendarModule.vue'
 import EditorModule from '../components/modules/EditorModule.vue'
 import EditorModuleSubtitle from '../components/modules/EditorModuleSubtitle.vue'
-import DirectoryModule from '../components/modules/DirectoryModule.vue'
 import ExcelModule from '../components/modules/ExcelModule.vue'
 import HistoryModule from '../components/modules/HistoryModule.vue'
 import SummaryModule from '../components/modules/SummaryModule.vue'
@@ -61,17 +59,16 @@ export const MODULE_REGISTRY: readonly ModuleDefinition[] = [
     titleExtra: EditorModuleSubtitle,
     settings: {
       title: '编辑设置',
-      description: '设置新日报默认格式、日报保存位置与文件名规则，以及 AI 润色提示词。',
+      description: '设置新日报默认格式、日报预设模板与 AI 润色提示词。',
       component: EditorModuleSettings,
     },
     help: [
-      '直接在正文区输入内容，停止输入后会自动保存；底部显示保存状态和字数。',
-      '右上角「MD / TXT」切换文件格式；「复制」复制全文。',
+      '直接在正文区输入内容，停止输入后会自动保存进数据库；底部显示保存状态、字数和导出入口。',
+      '右上角「MD / TXT」切换格式；支持复制全文或导出为本地 Markdown / TXT 文件。',
       '点击正文右上角的分栏图标，在当前模块内展开左侧编辑、右侧实时预览；两栏双向同步滚动，再次点击可收起预览。',
       'Markdown 工具栏宽度充足时完整显示，宽度不足时从右侧依次收起到「⋯」中，变宽后自动恢复。',
       '按 ⌘S / Ctrl+S 可立即保存。',
-      '工作空间中的文本文件会在此模块查看和编辑，Excel / CSV 以只读表格预览；通过「返回日报」回到当前日期。',
-      '标题栏的齿轮按钮可调整新日报默认格式、日报保存目录与文件名、AI 润色提示词。',
+      '标题栏的齿轮按钮可调整新日报默认格式、日报预设模板和 AI 润色提示词。',
     ],
     defaultEnabled: true,
   },
@@ -95,6 +92,7 @@ export const MODULE_REGISTRY: readonly ModuleDefinition[] = [
     description: '查看当前日报的历史版本，并预览任意版本全文。',
     icon: PhClockCounterClockwise,
     component: HistoryModule,
+    hidden: true,
     settings: {
       title: '历史记录设置',
       description: '调整历史版本占用的存储上限，并查看快照生成与清理规则。',
@@ -111,63 +109,44 @@ export const MODULE_REGISTRY: readonly ModuleDefinition[] = [
   {
     id: 'summary',
     title: '总结',
-    description: '对当前选中日期或当天日报生成 AI 总结或直接合并总结。',
+    description: '支持不调用 AI 的直接总结归纳整理、AI 总结生成以及与选择日有交集的总结抽屉。',
     icon: PhSparkle,
     component: SummaryModule,
     settings: {
       title: '总结设置',
-      description: '管理总结导出位置、框选总结提示词，并查看默认 AI 状态。',
+      description: '管理框选总结提示词，并查看默认 AI 状态。',
       component: SummaryModuleSettings,
     },
     help: [
-      '打开模块后会自动合并所选日期的日报，直接显示为可复制的文本。',
-      '点右上角「总结」直接打开生成窗口，核对日期、临时修改提示词后确认生成，在同一窗口查看进度与结果。',
-      '临时提示词只对本次生成有效，关闭后恢复总结设置中的内容；可修改提示词后重试。',
-      '还可以复制结果，或导出为 Markdown / TXT 到总结设置指定的保存位置。',
-      '未配置默认 AI 时，点「总结」会引导前往模型配置；标题栏的齿轮按钮可调整总结提示词与导出位置。',
+      '支持直接总结：不调用 AI，自动按已完成、推进中、问题协作与待办计划分类整理所选日报，并合并重复事项。',
+      '底部可点击或上滑展开抽屉并与正文分栏展示，查看与当前选择日（或框选日期范围）有交集的已保存总结，点击即可在上方切换查看，也可删除不再需要的总结。',
+      '也支持在单日选中时通过标题栏历史按钮查看包含该日期的总结历史，并替换为当前总结。',
+      '点「总结」或标题栏功能菜单中的「AI 总结」可打开生成窗口，核对日期、临时修改提示词后生成并自动保存至数据库。',
+      '还可以复制结果、导出为本地 Markdown / TXT 文件，或删除不再需要的已保存总结。',
+      '未配置默认 AI 时，仍可直接合并日报或使用「直接总结」；标题栏齿轮按钮可调整 AI 总结提示词。',
     ],
     defaultEnabled: false,
   },
   {
     id: 'excel',
     title: 'Excel报告',
-    description: '把所选日期范围的日报整理进 Excel 模板，预览确认后输出。',
+    description: '把所选日期范围的日报整理进 Excel 模板，预览确认后输出到指定目录。',
     icon: PhFileXls,
     component: ExcelModule,
     settings: {
       title: 'Excel 设置',
-      description: '配置内容生成与 Excel 填充两份提示词、模板、保存位置和默认 AI。',
+      description: '配置输出目录、文件命名模板、内容生成与 Excel 填充提示词及默认 AI。',
       component: ExcelModuleSettings,
     },
     help: [
+      '使用前需先选定 Excel 报告的输出目录，报告不会写入数据库。',
       '读取当前选中的单日或日历框选范围，支持跨周、跨月和跨年。',
       '点「Xls」打开两步生成窗口：先整理日报正文，检查或编辑内容后，再确认填充 Excel 并预览输出。',
       '内容生成提示词负责整理日报，Excel 填充提示词负责单元格位置和样式；填表只使用你确认后的正文。',
-      '窗口中的提示词只对本次生成有效，关闭后恢复 Excel 设置中的内容。',
-      '已导出列表自动显示与日历选择有日期交集的报告，点击文件即可预览。',
-      '首次使用需点标题栏的齿轮按钮，在「Excel 设置」中启用输出并配置模板、提示词、保存位置和默认 AI。',
+      '已导出列表自动显示输出目录中与日历选择有日期交集的报告，点击文件即可预览。',
+      '首次使用可在模块内或点击标题栏齿轮按钮选定输出目录，并在「Excel 设置」中启用输出与配置模板、提示词和默认 AI。',
     ],
     defaultEnabled: false,
-  },
-  {
-    id: 'directory',
-    title: '工作空间目录',
-    description: '浏览和管理工作空间内的文件与文件夹。',
-    icon: PhFolderOpen,
-    component: DirectoryModule,
-    help: [
-      '点击文件，在「编辑」模块打开。Markdown、TXT、SQL、Java、Python、XML、YAML 等文本可查看和编辑；Excel / CSV 表格只读预览。Word、PPT 等复杂格式会提示不支持。',
-      '点击日报文件时，日历、编辑、历史记录、总结和 Excel报告会切换到对应日期。普通文件的编辑不会创建日报。',
-      '如果之前框选了多天，点击目录中的单篇会先解除框选，避免总结仍按旧范围统计。',
-      '右键文件、文件夹或空白处，可新建文件或文件夹、重命名、删除、复制相对路径及打开所在文件夹。',
-      '工具栏的新建文件、新建文件夹按钮按当前所选目录操作；选中文件时在其所在目录新建，点击空白处后在根目录新建。',
-      '新节点使用空白名称输入框，Enter 创建、Esc 取消；有效名称失焦后自动创建，空名称或无效名称取消。名称校验实时显示，新文件创建后自动打开。',
-      'F2 在原节点重命名，文件默认选中名称主体；Enter 确认、Esc 取消，重复按 F2 可切换名称、全名和扩展名的选择范围。',
-      'Delete 在目录模块内展开删除确认；回收站也在模块内展开，可直接恢复文件，相关操作不弹出窗口。',
-      '重命名保留日报日期关联；调整功能保存目录的名称时同步更新设置。目录在操作后自动刷新。',
-    ],
-    defaultEnabled: false,
-    hidden: true,
   },
   {
     id: 'git',

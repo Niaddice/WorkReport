@@ -11,10 +11,10 @@ export const RAIL_SIDES = ['left', 'right'] as const
 export type RailSide = (typeof RAIL_SIDES)[number]
 export const DEFAULT_RAIL_SIDE: RailSide = 'right'
 
-/** 各模块悬浮功能按钮的显示方式。 */
+/** 各模块悬浮功能按钮的显示方式（默认收起至模块标题栏下拉菜单）。 */
 export const MODULE_TOOLS_MODES = ['floating', 'header'] as const
 export type ModuleToolsMode = (typeof MODULE_TOOLS_MODES)[number]
-export const DEFAULT_MODULE_TOOLS_MODE: ModuleToolsMode = 'floating'
+export const DEFAULT_MODULE_TOOLS_MODE: ModuleToolsMode = 'header'
 
 export interface AppearanceSettings {
   scale: number

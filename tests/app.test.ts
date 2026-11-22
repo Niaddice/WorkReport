@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { ref } from 'vue'
 import { DOMWrapper, flushPromises, mount } from '@vue/test-utils'
 import dayjs from 'dayjs'
 
@@ -39,6 +40,7 @@ import { DEFAULT_UI_PREFERENCES, normalizeUiPreferences } from '../src/lib/uiPre
 import SkinDialog from '../src/components/SkinDialog.vue'
 import { SKINS } from '../src/lib/skins'
 import { DEFAULT_DATABASE_SETTINGS } from '../src/lib/database'
+import { MODULE_CONTEXT } from '../src/modules/context'
 
 beforeAll(() => {
   HTMLDialogElement.prototype.showModal = function showModal(this: HTMLDialogElement) {
@@ -294,39 +296,36 @@ describe('journal history routing', () => {
 })
 
 describe('app shell', () => {
-  it('renders the greeting toolbar and the workspace gate before a workspace is chosen', async () => {
+  it('renders the greeting toolbar and launches directly into the home layout', async () => {
     const wrapper = mount(App)
     await flushPromises()
 
     expect(wrapper.find('.app-toolbar').exists()).toBe(true)
     expect(wrapper.find('.home-greeting').text()).toContain('今天是')
-    expect(wrapper.find('.workspace-gate').exists()).toBe(true)
-    expect(wrapper.find('.home').exists()).toBe(false)
+    expect(wrapper.find('.workspace-gate').exists()).toBe(false)
+    expect(wrapper.find('.home').exists()).toBe(true)
 
     wrapper.unmount()
   })
 
-  it('reports that choosing a workspace needs the desktop app', async () => {
+  it('shows database-backed editor and calendar modules on initial load', async () => {
     const wrapper = mount(App)
     await flushPromises()
 
-    await wrapper.find('.workspace-gate md-filled-button').trigger('click')
-    await flushPromises()
-
-    expect(wrapper.find('.app-message').text()).toContain('Tauri 桌面应用')
+    expect(wrapper.find('[data-module-id="calendar"]').exists()).toBe(true)
+    expect(wrapper.find('[data-module-id="editor"]').exists()).toBe(true)
 
     wrapper.unmount()
   })
 
-  it('moves the workspace actions out of the toolbar into the rail', async () => {
+  it('keeps app actions out of the toolbar and inside the rail', async () => {
     const wrapper = mount(App)
     await flushPromises()
 
     const labels = wrapper.findAll('.app-toolbar button').map((button) => button.attributes('aria-label'))
     expect(labels).not.toContain('设置')
     expect(labels).not.toContain('刷新')
-    // 没有工作空间时功能栏不出现。
-    expect(wrapper.find('.app-rail').exists()).toBe(false)
+    expect(wrapper.find('.app-rail').exists()).toBe(true)
 
     wrapper.unmount()
   })
@@ -425,7 +424,6 @@ describe('function rail', () => {
       '日历',
       '编辑',
       '数据概览',
-      '历史记录',
       'Excel报告',
       '总结',
       'Git',
@@ -560,6 +558,11 @@ describe('skin dialog', () => {
 describe('journal editor actions', () => {
   function mountEditor(content: string, format: 'md' | 'txt' = 'md') {
     return mount(JournalEditor, {
+      global: {
+        provide: {
+          [MODULE_CONTEXT as symbol]: { moduleToolsMode: ref('floating') },
+        },
+      },
       props: {
         date: '20261024',
         document: { date: '20261024', filename: `20261024.${format}`, format, content, revision: '1' },

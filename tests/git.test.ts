@@ -69,7 +69,7 @@ function moduleContext() {
     git,
     ai: { defaultProvider: computed(() => undefined) },
     journal: {
-      workspace: ref({ path: '/tmp/workspace', name: 'workspace' }),
+      ready: ref(true),
       selectedDate: ref('20261101'),
       saving: ref(false),
     },
@@ -98,7 +98,6 @@ describe('Git workbench module', () => {
       expect(wrapper.find('.git-report-preview').exists()).toBe(false)
       expect(wrapper.text()).not.toContain('提交日报')
       expect(workbench.props()).toMatchObject({
-        workspacePath: '/tmp/workspace',
         disabled: false,
         repositories: configuration.repositories,
       })
@@ -117,11 +116,7 @@ describe('Git workbench module', () => {
     try {
       const workbench = wrapper.getComponent({ name: 'GitWorkbench' })
       expect(await workbench.props('appendReport')('已选的工作记录')).toBe(true)
-      expect(context.actions.appendGitReport).toHaveBeenCalledExactlyOnceWith(
-        '/tmp/workspace',
-        '20261101',
-        '已选的工作记录',
-      )
+      expect(context.actions.appendGitReport).toHaveBeenCalledExactlyOnceWith('20261101', '已选的工作记录')
       context.rangeDates.value = ['20261101', '20261102']
       await flushPromises()
       expect(workbench.props('appendDateLabel')).toBeUndefined()
@@ -155,7 +150,6 @@ describe('Git settings form', () => {
           repositories: [...configuration.repositories, { id: 'invalid', name: '', path: '', author: '', branch: '' }],
         },
         busy: false,
-        workspacePath: '/tmp/workspace',
         'onUpdate:modelValue': (value) => {
           void wrapper.setProps({ modelValue: value })
         },
@@ -182,7 +176,6 @@ describe('Git settings form', () => {
       props: {
         modelValue: { ...cloneGitSettings(), executable: 'relative/path' },
         busy: false,
-        workspacePath: '/tmp/workspace',
       },
     })
     try {
@@ -199,7 +192,6 @@ describe('Git settings form', () => {
       props: {
         modelValue: cloneGitSettings(),
         busy: false,
-        workspacePath: '/tmp/workspace',
         'onUpdate:modelValue': (value) => {
           void wrapper.setProps({ modelValue: value })
         },
@@ -222,7 +214,6 @@ describe('Git settings form', () => {
       props: {
         modelValue: cloneGitSettings(),
         busy: false,
-        workspacePath: '/tmp/workspace',
         'onUpdate:modelValue': (value) => {
           void wrapper.setProps({ modelValue: value })
         },
@@ -244,7 +235,6 @@ describe('Git settings form', () => {
       props: {
         modelValue: cloneGitSettings(),
         busy: false,
-        workspacePath: '/tmp/workspace',
         'onUpdate:modelValue': (value) => {
           void wrapper.setProps({ modelValue: value })
         },
@@ -283,7 +273,6 @@ describe('Git settings form', () => {
       props: {
         modelValue: cloneGitSettings(),
         busy: false,
-        workspacePath: '/tmp/workspace',
         'onUpdate:modelValue': (value) => {
           void wrapper.setProps({ modelValue: value })
         },

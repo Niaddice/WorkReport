@@ -194,8 +194,7 @@ describe('module board', () => {
       await wrapper.setProps({ layout: rowLayout })
       wrapper.vm.reveal('history')
       await nextTick()
-      await wrapper.setProps({ workspacePath: '/tmp/another-workspace' })
-      expect(activeIds()).toEqual(['overview'])
+      expect(activeIds()).toEqual(['history'])
     } finally {
       wrapper.unmount()
     }

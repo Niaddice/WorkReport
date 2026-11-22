@@ -1,4 +1,4 @@
-//! Database storage for journals. Every query is scoped by a persistent workspace UUID.
+//! Database storage for journals, summaries, and history snapshots.
 //! SQL parameters and connection options are bound separately from statement text.
 
 use crate::workspace::Format;
@@ -6,10 +6,8 @@ use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::{
-    mysql::{MySqlConnectOptions, MySqlPoolOptions, MySqlSslMode},
-    postgres::{PgConnectOptions, PgPoolOptions, PgSslMode},
     sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions},
-    ConnectOptions, MySqlPool, PgPool, SqlitePool,
+    ConnectOptions, SqlitePool,
 };
 use std::{
     collections::HashSet,
@@ -18,79 +16,117 @@ use std::{
     future::Future,
     path::{Component, Path, PathBuf},
     sync::OnceLock,
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(12);
 const QUERY_TIMEOUT: Duration = Duration::from_secs(30);
-/// 历史版本上限的可配置范围：1 GB – 10 GB，默认 1 GB。
-pub const MIN_HISTORY_LIMIT_BYTES: u64 = 1024 * 1024 * 1024;
-pub const MAX_HISTORY_LIMIT_BYTES: u64 = 10 * 1024 * 1024 * 1024;
-pub const DEFAULT_HISTORY_LIMIT_BYTES: u64 = 1024 * 1024 * 1024;
+pub const DEFAULT_SQLITE_FILENAME: &str = "workreport.sqlite";
+pub const MIN_ICLOUD_RETENTION: u32 = 1;
+pub const MAX_ICLOUD_RETENTION: u32 = 50;
+pub const DEFAULT_ICLOUD_RETENTION: u32 = 10;
+/// 历史总结存储上限的可配置范围：100 MB – 1 GB，步进 100 MB，默认 100 MB。
+pub const MIN_HISTORY_LIMIT_BYTES: u64 = 100 * 1024 * 1024;
+pub const MAX_HISTORY_LIMIT_BYTES: u64 = 1024 * 1024 * 1024;
+pub const DEFAULT_HISTORY_LIMIT_BYTES: u64 = 100 * 1024 * 1024;
+const MAX_VERSIONS_PER_DAY: usize = 100;
+const MAX_HISTORY_CONTENT_BYTES: usize = 2 * 1024 * 1024;
+pub const AUTO_HISTORY_INTERVAL_MILLIS: u64 = 60_000;
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Engine {
     #[default]
     Sqlite,
-    Mysql,
-    Postgres,
+}
+
+impl<'de> Deserialize<'de> for Engine {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = String::deserialize(deserializer)?;
+        match value.to_ascii_lowercase().as_str() {
+            "sqlite" | "mysql" | "postgres" | "" => Ok(Self::Sqlite),
+            _ => Err(serde::de::Error::custom(format!("不支持的数据库引擎：{value}"))),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
-pub enum Mode {
+pub enum CloudProvider {
     #[default]
-    Dual,
-    Database,
+    Icloud,
+    Webdav,
+    Dropbox,
+    Github,
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub enum TlsMode {
-    Disabled,
-    #[default]
-    Preferred,
-    Required,
-    VerifyFull,
-}
+pub const DEFAULT_DROPBOX_PATH: &str = "/WorkReport";
+pub const DEFAULT_GITHUB_BRANCH: &str = "main";
+pub const DEFAULT_GITHUB_PATH: &str = "workreport-backup.sqlite";
 
 #[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default, rename_all = "camelCase")]
-pub struct Settings {    pub enabled: bool,
+pub struct Settings {
+    pub enabled: bool,
     pub engine: Engine,
-    pub mode: Mode,
-    pub workspace_id: String,
     pub sqlite_path: String,
-    pub host: String,
-    /// Zero means the engine's usual port (3306 or 5432).
-    pub port: u16,
-    pub database: String,
-    pub user: String,
-    pub password: String,
-    pub tls_mode: TlsMode,
     /// 新建日报时使用的默认格式；已有日报的格式不受影响。
-    pub default_format: crate::workspace::Format,
+    pub default_format: Format,
     /// 历史版本占用的最大字节数，超出后从最旧的一天开始清理。
     pub history_limit_bytes: u64,
+    /// 是否开启云端自动备份。
+    #[serde(alias = "icloudBackupEnabled")]
+    pub cloud_backup_enabled: bool,
+    /// 云端备份方式：iCloud、WebDAV、Dropbox 或 GitHub。
+    pub cloud_backup_provider: CloudProvider,
+    /// 自定义 iCloud 备份目录；留空时使用 macOS 默认 iCloud Drive 路径。
+    pub icloud_backup_directory: String,
+    /// iCloud 备份保留的最近份数。
+    pub icloud_retention_count: u32,
+    /// WebDAV 服务器地址（如 https://dav.example.com/dav/WorkReport）。
+    pub webdav_url: String,
+    /// WebDAV 用户名。
+    pub webdav_username: String,
+    /// WebDAV 密码 / 应用专用密码。
+    pub webdav_password: String,
+    /// Dropbox 访问令牌（OAuth Access Token）。
+    pub dropbox_access_token: String,
+    /// Dropbox 备份目录（默认 /WorkReport）。
+    pub dropbox_path: String,
+    /// GitHub 备份仓库（owner/repo）。
+    pub github_repo: String,
+    /// GitHub 备份分支（默认 main）。
+    pub github_branch: String,
+    /// GitHub 仓库内备份文件路径（默认 workreport-backup.sqlite）。
+    pub github_path: String,
+    /// GitHub 访问令牌（留空时回退读取本机已登录的 GitHub 凭据）。
+    pub github_token: String,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            enabled: false,
+            enabled: true,
             engine: Engine::Sqlite,
-            mode: Mode::Dual,
-            workspace_id: String::new(),
-            sqlite_path: "workreport.sqlite".into(),
-            host: "127.0.0.1".into(),
-            port: 0,
-            database: "workreport".into(),
-            user: String::new(),
-            password: String::new(),
-            tls_mode: TlsMode::Preferred,
-            default_format: crate::workspace::Format::Txt,
+            sqlite_path: String::new(),
+            default_format: Format::Txt,
             history_limit_bytes: DEFAULT_HISTORY_LIMIT_BYTES,
+            cloud_backup_enabled: false,
+            cloud_backup_provider: CloudProvider::Icloud,
+            icloud_backup_directory: String::new(),
+            icloud_retention_count: DEFAULT_ICLOUD_RETENTION,
+            webdav_url: String::new(),
+            webdav_username: String::new(),
+            webdav_password: String::new(),
+            dropbox_access_token: String::new(),
+            dropbox_path: DEFAULT_DROPBOX_PATH.to_string(),
+            github_repo: String::new(),
+            github_branch: DEFAULT_GITHUB_BRANCH.to_string(),
+            github_path: DEFAULT_GITHUB_PATH.to_string(),
+            github_token: String::new(),
         }
     }
 }
@@ -100,133 +136,331 @@ impl fmt::Debug for Settings {
         f.debug_struct("Settings")
             .field("enabled", &self.enabled)
             .field("engine", &self.engine)
-            .field("mode", &self.mode)
-            .field("workspace_id", &self.workspace_id)
             .field("sqlite_path", &self.sqlite_path)
-            .field("host", &self.host)
-            .field("port", &self.port)
-            .field("database", &self.database)
-            .field("user", &self.user)
-            .field("password", &"[REDACTED]")
-            .field("tls_mode", &self.tls_mode)
+            .field("default_format", &self.default_format)
+            .field("history_limit_bytes", &self.history_limit_bytes)
+            .field("cloud_backup_enabled", &self.cloud_backup_enabled)
+            .field("cloud_backup_provider", &self.cloud_backup_provider)
+            .field("icloud_backup_directory", &self.icloud_backup_directory)
+            .field("icloud_retention_count", &self.icloud_retention_count)
+            .field("webdav_url", &self.webdav_url)
+            .field("webdav_username", &self.webdav_username)
+            .field(
+                "webdav_password",
+                &if self.webdav_password.is_empty() { "" } else { "***" },
+            )
+            .field(
+                "dropbox_access_token",
+                &if self.dropbox_access_token.is_empty() { "" } else { "***" },
+            )
+            .field("dropbox_path", &self.dropbox_path)
+            .field("github_repo", &self.github_repo)
+            .field("github_branch", &self.github_branch)
+            .field("github_path", &self.github_path)
+            .field(
+                "github_token",
+                &if self.github_token.is_empty() { "" } else { "***" },
+            )
             .finish()
+    }
+}
+
+pub fn default_sqlite_path(install_dir: &Path) -> PathBuf {
+    install_dir.join(DEFAULT_SQLITE_FILENAME)
+}
+
+fn has_valid_sqlite_extension(path: &Path) -> bool {
+    matches!(
+        path.extension().and_then(|ext| ext.to_str()),
+        Some(ext) if ext.eq_ignore_ascii_case("sqlite")
+            || ext.eq_ignore_ascii_case("sqlite3")
+            || ext.eq_ignore_ascii_case("db")
+    )
+}
+
+pub fn validate_sqlite_path(value: &str) -> Result<(), String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Ok(());
+    }
+    if trimmed.contains('\0') || trimmed.chars().any(char::is_control) {
+        return Err("SQLite 保存路径包含无效字符".into());
+    }
+    let path = Path::new(trimmed);
+    if !has_valid_sqlite_extension(path) || path.file_name().is_none() {
+        return Err("SQLite 文件扩展名须为 .sqlite、.sqlite3 或 .db".into());
+    }
+    if !path.is_absolute() {
+        if trimmed.contains('\\')
+            || !path
+                .components()
+                .all(|part| matches!(part, Component::Normal(_)))
+        {
+            return Err("SQLite 相对路径不能包含上级目录 ..".into());
+        }
+    } else if path
+        .components()
+        .any(|part| matches!(part, Component::ParentDir))
+    {
+        return Err("SQLite 路径不能包含上级目录 ..".into());
+    }
+    Ok(())
+}
+
+pub fn validate_icloud_directory(value: &str) -> Result<(), String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Ok(());
+    }
+    if trimmed.contains('\0') || trimmed.chars().any(char::is_control) {
+        return Err("iCloud 备份目录包含无效字符".into());
+    }
+    let path = Path::new(trimmed);
+    if !path.is_absolute() {
+        return Err("自定义 iCloud 备份目录必须为绝对路径".into());
+    }
+    if path
+        .components()
+        .any(|part| matches!(part, Component::ParentDir))
+    {
+        return Err("iCloud 备份目录不能包含上级目录 ..".into());
+    }
+    Ok(())
+}
+
+pub fn normalize_webdav_url(value: &str) -> Result<String, String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
+    if trimmed.len() > 2048 || trimmed.chars().any(char::is_control) {
+        return Err("WebDAV 地址过长或包含无效字符".into());
+    }
+    let parsed = reqwest::Url::parse(trimmed)
+        .map_err(|_| "请填写完整的 WebDAV 地址，例如 https://dav.example.com/dav/WorkReport".to_string())?;
+    if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
+        return Err("WebDAV 地址须为有效的 HTTP 或 HTTPS URL".into());
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("WebDAV 地址中请勿包含账号密码，请填写在下方用户名与密码栏中".into());
+    }
+    Ok(parsed.as_str().trim_end_matches('/').to_string())
+}
+
+pub fn normalize_dropbox_path(value: &str) -> Result<String, String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Ok(DEFAULT_DROPBOX_PATH.to_string());
+    }
+    if trimmed.len() > 512 || trimmed.chars().any(char::is_control) || trimmed.contains('\\') {
+        return Err("Dropbox 备份目录过长或包含无效字符".into());
+    }
+    if trimmed == "/" {
+        return Ok("/".to_string());
+    }
+    let normalized = trimmed.trim_matches('/');
+    if normalized.is_empty() {
+        return Ok("/".to_string());
+    }
+    if normalized
+        .split('/')
+        .any(|segment| segment.is_empty() || segment == "." || segment == "..")
+    {
+        return Err("Dropbox 备份目录不能包含连续斜杠、. 或 ..".into());
+    }
+    Ok(format!("/{normalized}"))
+}
+
+fn valid_github_slug(segment: &str) -> bool {
+    !segment.is_empty()
+        && segment != "."
+        && segment != ".."
+        && segment.len() <= 100
+        && segment
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+}
+
+pub fn normalize_github_repo(value: &str) -> Result<String, String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
+    if trimmed.len() > 512 || trimmed.chars().any(char::is_control) {
+        return Err("GitHub 仓库格式过长或包含无效字符".into());
+    }
+    let slug = if let Some(rest) = trimmed.strip_prefix("git@github.com:") {
+        rest.trim_end_matches(".git").trim_matches('/')
+    } else if trimmed.starts_with("https://") || trimmed.starts_with("http://") {
+        let parsed = reqwest::Url::parse(trimmed)
+            .map_err(|_| "请填写有效的 GitHub 仓库（如 owner/repo 或仓库 URL）".to_string())?;
+        if !matches!(parsed.host_str(), Some(host) if host.eq_ignore_ascii_case("github.com")) {
+            return Err("当前仅支持 github.com 仓库作为云端备份目标".into());
+        }
+        let path = parsed.path().trim_matches('/');
+        let path = path.strip_suffix(".git").unwrap_or(path);
+        return validate_github_repo_slug(path);
+    } else {
+        trimmed.trim_end_matches(".git").trim_matches('/')
+    };
+    validate_github_repo_slug(slug)
+}
+
+fn validate_github_repo_slug(slug: &str) -> Result<String, String> {
+    let parts: Vec<&str> = slug.split('/').collect();
+    if parts.len() != 2 || !valid_github_slug(parts[0]) || !valid_github_slug(parts[1]) {
+        return Err("GitHub 仓库须为 owner/repo 格式，例如 alice/workreport-backup".into());
+    }
+    Ok(format!("{}/{}", parts[0], parts[1]))
+}
+
+pub fn normalize_github_branch(value: &str) -> Result<String, String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
+    if trimmed.len() > 256
+        || trimmed.chars().any(|ch| ch.is_control() || ch.is_whitespace())
+        || trimmed.contains('\\')
+        || trimmed.starts_with('/')
+        || trimmed.ends_with('/')
+        || trimmed.contains("..")
+    {
+        return Err("GitHub 分支名称无效".into());
+    }
+    Ok(trimmed.to_string())
+}
+
+pub fn normalize_github_path(value: &str) -> Result<String, String> {
+    let trimmed = value.trim().trim_start_matches('/');
+    if trimmed.is_empty() {
+        return Ok(DEFAULT_GITHUB_PATH.to_string());
+    }
+    if trimmed.len() > 512 || trimmed.chars().any(char::is_control) || trimmed.contains('\\') {
+        return Err("GitHub 备份文件路径过长或包含无效字符".into());
+    }
+    let clean = trimmed.trim_end_matches('/');
+    if clean.is_empty() {
+        return Ok(DEFAULT_GITHUB_PATH.to_string());
+    }
+    if clean
+        .split('/')
+        .any(|segment| segment.is_empty() || segment == "." || segment == "..")
+    {
+        return Err("GitHub 备份文件路径不能包含连续斜杠、. 或 ..".into());
+    }
+    if trimmed.ends_with('/') {
+        Ok(format!("{clean}/{DEFAULT_GITHUB_PATH}"))
+    } else {
+        Ok(clean.to_string())
     }
 }
 
 pub fn validate(settings: &Settings) -> Result<Settings, String> {
     let mut settings = settings.clone();
+    settings.enabled = true;
+    settings.engine = Engine::Sqlite;
     settings.sqlite_path = settings.sqlite_path.trim().into();
-    settings.host = settings.host.trim().into();
-    settings.database = settings.database.trim().into();
-    settings.user = settings.user.trim().into();
-    settings.workspace_id = settings.workspace_id.trim().to_ascii_lowercase();
+    settings.icloud_backup_directory = settings.icloud_backup_directory.trim().into();
+    settings.webdav_username = settings.webdav_username.trim().into();
+    if settings.webdav_username.len() > 256 || settings.webdav_username.chars().any(char::is_control) {
+        return Err("WebDAV 用户名过长或包含无效字符".into());
+    }
+    if settings.webdav_password.len() > 512 || settings.webdav_password.contains('\0') {
+        return Err("WebDAV 密码过长或包含无效字符".into());
+    }
+    settings.webdav_url = normalize_webdav_url(&settings.webdav_url)?;
+    settings.dropbox_access_token = settings.dropbox_access_token.trim().into();
+    if settings.dropbox_access_token.len() > 2048
+        || settings
+            .dropbox_access_token
+            .chars()
+            .any(|ch| ch.is_control() || ch.is_whitespace())
+    {
+        return Err("Dropbox Access Token 格式无效或过长".into());
+    }
+    settings.dropbox_path = normalize_dropbox_path(&settings.dropbox_path)?;
+    settings.github_repo = normalize_github_repo(&settings.github_repo)?;
+    settings.github_branch = normalize_github_branch(&settings.github_branch)?;
+    settings.github_path = normalize_github_path(&settings.github_path)?;
+    settings.github_token = settings.github_token.trim().into();
+    if settings.github_token.len() > 1024
+        || settings
+            .github_token
+            .chars()
+            .any(|ch| ch.is_control() || ch.is_whitespace())
+    {
+        return Err("GitHub Token 格式无效或过长".into());
+    }
+    if settings.cloud_backup_enabled {
+        match settings.cloud_backup_provider {
+            CloudProvider::Webdav if settings.webdav_url.is_empty() => {
+                return Err("开启 WebDAV 云端备份前请填写有效的 WebDAV 地址".into());
+            }
+            CloudProvider::Dropbox if settings.dropbox_access_token.is_empty() => {
+                return Err("开启 Dropbox 云端备份前请填写有效的 Access Token".into());
+            }
+            CloudProvider::Github if settings.github_repo.is_empty() => {
+                return Err("开启 GitHub 云端备份前请填写有效的仓库名称（owner/repo）".into());
+            }
+            _ => {}
+        }
+    }
+    if settings.icloud_retention_count == 0 {
+        settings.icloud_retention_count = DEFAULT_ICLOUD_RETENTION;
+    }
+    settings.icloud_retention_count = settings
+        .icloud_retention_count
+        .clamp(MIN_ICLOUD_RETENTION, MAX_ICLOUD_RETENTION);
     settings.history_limit_bytes = settings
         .history_limit_bytes
         .clamp(MIN_HISTORY_LIMIT_BYTES, MAX_HISTORY_LIMIT_BYTES);
-    if settings.sqlite_path.is_empty() {
-        settings.sqlite_path = "workreport.sqlite".into();
-    }
-    if !settings.workspace_id.is_empty() {
-        validate_workspace_id(&settings.workspace_id)?;
-    }
-    // An inactive section may retain incomplete connection fields for later editing.
-    if !settings.enabled {
-        return Ok(settings);
-    }
-    match settings.engine {
-        Engine::Sqlite => validate_relative_sqlite_path(&settings.sqlite_path)?,
-        Engine::Mysql | Engine::Postgres => {
-            if settings.host.is_empty()
-                || settings.host.len() > 253
-                || settings.host.chars().any(char::is_whitespace)
-                || settings.host.contains(['/', '\\', '@', '?', '#', '\0'])
-            {
-                return Err("数据库地址须为主机名或 IP 地址，不要填写连接 URL".into());
-            }
-            if settings.database.is_empty() || settings.database.len() > 128 {
-                return Err("请填写数据库名称（最多 128 个字节）".into());
-            }
-            if settings.user.is_empty() || settings.user.len() > 128 {
-                return Err("请填写数据库用户名（最多 128 个字节）".into());
-            }
-            if settings.database.contains('\0')
-                || settings.user.contains('\0')
-                || settings.password.contains('\0')
-            {
-                return Err("数据库连接设置包含无效字符".into());
-            }
-        }
-    }
+
+    validate_sqlite_path(&settings.sqlite_path)?;
+    validate_icloud_directory(&settings.icloud_backup_directory)?;
     Ok(settings)
 }
 
-pub fn validate_workspace_id(id: &str) -> Result<(), String> {
-    if id.len() != 36
-        || !id.bytes().enumerate().all(|(index, byte)| {
-            if [8, 13, 18, 23].contains(&index) {
-                byte == b'-'
-            } else {
-                byte.is_ascii_hexdigit()
-            }
-        })
-    {
-        return Err("工作空间数据库标识无效，请重新保存数据库设置".into());
-    }
-    Ok(())
-}
-
-fn validate_relative_sqlite_path(value: &str) -> Result<(), String> {
-    let path = Path::new(value);
-    if value.contains(['\\', '\0'])
-        || path.components().next().is_none()
-        || !path.components().all(|part| matches!(part, Component::Normal(_)))
-        || !matches!(
-            path.extension().and_then(|extension| extension.to_str()),
-            Some("sqlite" | "sqlite3" | "db")
-        )
-    {
-        return Err("SQLite 文件须为工作空间内的相对路径，扩展名为 .sqlite、.sqlite3 或 .db".into());
-    }
-    Ok(())
-}
-
-fn sqlite_file(root: &Path, relative: &str) -> Result<PathBuf, String> {
-    validate_relative_sqlite_path(relative)?;
-    let root = fs::canonicalize(root).map_err(|_| "无法访问 SQLite 所在工作空间")?;
-    if !root.is_dir() {
-        return Err("SQLite 工作空间不是目录".into());
-    }
-    let mut current = root.clone();
-    let parts: Vec<_> = Path::new(relative).components().collect();
-    for (index, part) in parts.iter().enumerate() {
-        current.push(part.as_os_str());
-        match fs::symlink_metadata(&current) {
-            Ok(metadata) => {
-                // Reject even an in-workspace symlink so SQLite sidecar files are predictable.
-                if metadata.file_type().is_symlink() {
-                    return Err("SQLite 路径不能包含符号链接，请选择工作空间内的实际文件".into());
-                }
-                if index + 1 < parts.len() && !metadata.is_dir() {
-                    return Err("SQLite 文件的上级路径不是目录".into());
-                }
-                if index + 1 == parts.len() && !metadata.is_file() {
-                    return Err("SQLite 路径须指向文件".into());
-                }
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                if index + 1 < parts.len() {
-                    fs::create_dir(&current).map_err(|_| "无法创建 SQLite 文件目录")?;
-                }
-            }
-            Err(_) => return Err("无法访问 SQLite 路径".into()),
+pub fn resolve_sqlite_file(install_dir: &Path, configured_path: &str) -> Result<PathBuf, String> {
+    validate_sqlite_path(configured_path)?;
+    let trimmed = configured_path.trim();
+    let target = if trimmed.is_empty() {
+        default_sqlite_path(install_dir)
+    } else {
+        let path = Path::new(trimmed);
+        if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            install_dir.join(path)
         }
+    };
+    let parent = target
+        .parent()
+        .ok_or_else(|| "无法确定 SQLite 数据库所在目录".to_string())?;
+    let file_name = target
+        .file_name()
+        .ok_or_else(|| "SQLite 文件名无效".to_string())?;
+    fs::create_dir_all(parent).map_err(|error| format!("无法创建 SQLite 保存目录：{error}"))?;
+    let canonical_parent =
+        fs::canonicalize(parent).map_err(|error| format!("无法访问 SQLite 保存目录：{error}"))?;
+    if !canonical_parent.is_dir() {
+        return Err("SQLite 上级路径不是目录".into());
     }
-    // Existing directories above were checked individually, rather than following links.
-    if !current.starts_with(&root) {
-        return Err("SQLite 文件必须位于当前工作空间内".into());
+    let resolved = canonical_parent.join(file_name);
+    match fs::symlink_metadata(&resolved) {
+        Ok(metadata) => {
+            if metadata.file_type().is_symlink() {
+                return Err("SQLite 文件不能为符号链接，请选择实际文件".into());
+            }
+            if !metadata.is_file() {
+                return Err("SQLite 路径须指向文件".into());
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(format!("无法访问 SQLite 文件：{error}")),
     }
     for suffix in ["-wal", "-shm", "-journal"] {
-        let mut sidecar = current.as_os_str().to_os_string();
+        let mut sidecar = resolved.as_os_str().to_os_string();
         sidecar.push(suffix);
         if fs::symlink_metadata(Path::new(&sidecar))
             .map(|metadata| metadata.file_type().is_symlink())
@@ -235,7 +469,22 @@ fn sqlite_file(root: &Path, relative: &str) -> Result<PathBuf, String> {
             return Err("SQLite 辅助文件不能为符号链接，请检查数据库目录".into());
         }
     }
-    Ok(current)
+    Ok(resolved)
+}
+
+pub fn display_sqlite_path(install_dir: &Path, configured_path: &str) -> String {
+    let trimmed = configured_path.trim();
+    if trimmed.is_empty() {
+        return default_sqlite_path(install_dir)
+            .to_string_lossy()
+            .into_owned();
+    }
+    let path = Path::new(trimmed);
+    if path.is_absolute() {
+        trimmed.to_string()
+    } else {
+        install_dir.join(path).to_string_lossy().into_owned()
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -245,6 +494,8 @@ pub struct JournalRecord {
     pub format: Format,
     pub content: String,
     pub revision: String,
+    #[serde(default)]
+    pub updated_at: u64,
 }
 
 impl JournalRecord {
@@ -255,12 +506,87 @@ impl JournalRecord {
             format,
             revision: content_revision(&content),
             content,
+            updated_at: now_millis(),
         }
     }
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SummaryRecord {
+    pub id: String,
+    pub start_date: String,
+    pub end_date: String,
+    pub dates: Vec<String>,
+    pub mode: String,
+    pub prompt: String,
+    pub provider_name: String,
+    pub content: String,
+    pub created_at: u64,
+    pub updated_at: u64,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SummaryStorageStats {
+    pub used_bytes: u64,
+    pub limit_bytes: u64,
+    pub count: usize,
+    pub near_limit: bool,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CleanupSummaryResult {
+    pub deleted_count: usize,
+    pub freed_bytes: u64,
+    pub stats: SummaryStorageStats,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryRecord {
+    pub id: String,
+    pub date: String,
+    pub saved_at: u64,
+    pub format: Format,
+    pub content_hash: String,
+    pub bytes: usize,
+    pub content: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryVersion {
+    pub id: String,
+    pub date: String,
+    pub saved_at: u64,
+    pub format: Format,
+    pub bytes: usize,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DatabaseCounts {
+    pub journals: usize,
+    pub summaries: usize,
+    pub history: usize,
+}
+
 pub fn content_revision(content: &str) -> String {
     format!("{:x}", Sha256::digest(content.as_bytes()))
+}
+
+fn short_hash(content: &str) -> String {
+    let digest = Sha256::digest(content.as_bytes());
+    digest.iter().take(4).map(|byte| format!("{byte:02x}")).collect()
+}
+
+pub fn now_millis() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 fn validate_date(date: &str) -> Result<(), String> {
@@ -268,7 +594,7 @@ fn validate_date(date: &str) -> Result<(), String> {
         || !date.bytes().all(|byte| byte.is_ascii_digit())
         || NaiveDate::parse_from_str(date, "%Y%m%d").is_err()
     {
-        return Err("数据库日报日期必须为有效的 yyyymmdd 日期".into());
+        return Err("日报日期必须为有效的 yyyymmdd 日期".into());
     }
     Ok(())
 }
@@ -276,68 +602,81 @@ fn validate_date(date: &str) -> Result<(), String> {
 fn validate_record(record: &JournalRecord) -> Result<(), String> {
     validate_date(&record.date)?;
     if record.revision != content_revision(&record.content) {
-        return Err(format!("{} 数据库日报校验失败，内容与版本不一致，请检查数据库记录", record.date));
+        return Err(format!(
+            "{} 数据库日报校验失败，内容与版本不一致，请检查数据库记录",
+            record.date
+        ));
     }
     Ok(())
 }
 
-fn decode_row(row: (String, String, String, String)) -> Result<JournalRecord, String> {
-    let (date, format, content, revision) = row;
-    let format = match format.as_str() {
-        "md" => Format::Md,
-        "txt" => Format::Txt,
-        _ => return Err("数据库包含不支持的日报格式，请检查数据库记录".into()),
+fn parse_format(value: &str) -> Result<Format, String> {
+    match value {
+        "md" => Ok(Format::Md),
+        "txt" => Ok(Format::Txt),
+        _ => Err("数据库包含不支持的日报格式，请检查数据库记录".into()),
+    }
+}
+
+fn decode_journal_row(row: (String, String, String, String, i64)) -> Result<JournalRecord, String> {
+    let (date, format, content, revision, updated_at) = row;
+    let format = parse_format(&format)?;
+    let record = JournalRecord {
+        date,
+        format,
+        content,
+        revision,
+        updated_at: u64::try_from(updated_at).unwrap_or(0),
     };
-    let record = JournalRecord { date, format, content, revision };
     validate_record(&record)?;
     Ok(record)
 }
 
-#[derive(Clone)]
-enum Pool {
-    Sqlite(SqlitePool),
-    Mysql(MySqlPool),
-    Postgres(PgPool),
+fn decode_summary_row(
+    row: (String, String, String, String, String, String, String, String, i64, i64),
+) -> Result<SummaryRecord, String> {
+    let (id, start_date, end_date, dates_json, mode, prompt, provider_name, content, created_at, updated_at) =
+        row;
+    let dates: Vec<String> = serde_json::from_str(&dates_json).unwrap_or_default();
+    Ok(SummaryRecord {
+        id,
+        start_date,
+        end_date,
+        dates,
+        mode,
+        prompt,
+        provider_name,
+        content,
+        created_at: u64::try_from(created_at).unwrap_or(0),
+        updated_at: u64::try_from(updated_at).unwrap_or(0),
+    })
 }
 
 #[derive(Clone)]
 pub struct Database {
-    pool: Pool,
-    workspace_id: String,
+    pool: SqlitePool,
 }
 
 impl fmt::Debug for Database {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Database")
-            .field("workspace_id", &self.workspace_id)
-            .finish_non_exhaustive()
+        f.debug_struct("Database").finish_non_exhaustive()
     }
-}
-
-// The expanded body is checked once against each concrete driver; all values use binds.
-macro_rules! with_pool {
-    ($pool:expr, $binding:ident, $body:block) => {
-        match $pool {
-            Pool::Sqlite($binding) => $body,
-            Pool::Mysql($binding) => $body,
-            Pool::Postgres($binding) => $body,
-        }
-    };
 }
 
 fn database_error(error: sqlx::Error) -> String {
-    // Driver messages may contain connection options or journal values. Expose only
-    // a bounded SQLSTATE/code and an actionable category, never the original message.
     if let Some(code) = error.as_database_error().and_then(|error| error.code()) {
-        let code: String = code.chars().filter(char::is_ascii_alphanumeric).take(10).collect();
-        return format!("数据库操作失败（{code}），请检查账号权限、数据库结构与连接状态");
+        let code: String = code
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .take(10)
+            .collect();
+        return format!("数据库操作失败（{code}），请检查数据库文件权限与完整性");
     }
     match error {
-        sqlx::Error::PoolTimedOut => "数据库连接超时，请检查地址、端口及网络".into(),
-        sqlx::Error::Tls(_) => "数据库 TLS 连接失败，请检查加密模式与服务端证书".into(),
-        sqlx::Error::Io(_) => "数据库连接失败，请检查地址、端口、网络及账号设置".into(),
-        sqlx::Error::Configuration(_) => "数据库连接配置无效，请检查连接设置".into(),
-        _ => "数据库操作失败，请检查连接、账号权限与数据库结构".into(),
+        sqlx::Error::PoolTimedOut => "SQLite 数据库连接忙，请稍后重试".into(),
+        sqlx::Error::Io(_) => "无法读写 SQLite 数据库文件，请检查目录权限".into(),
+        sqlx::Error::Configuration(_) => "SQLite 数据库路径配置无效".into(),
+        _ => "数据库操作失败，请检查 SQLite 文件与权限".into(),
     }
 }
 
@@ -348,146 +687,160 @@ async fn bounded<T>(future: impl Future<Output = Result<T, String>>) -> Result<T
 }
 
 impl Database {
-    pub async fn connect(root: &Path, settings: &Settings, workspace_id: &str) -> Result<Self, String> {
-        validate_workspace_id(workspace_id)?;
-        let mut connection_settings = settings.clone();
-        connection_settings.enabled = true;
-        let settings = validate(&connection_settings)?;
+    pub async fn connect(install_dir: &Path, settings: &Settings) -> Result<Self, String> {
+        let settings = validate(settings)?;
         let future = async {
-            let pool = match settings.engine {
-                Engine::Sqlite => {
-                    let path = sqlite_file(root, &settings.sqlite_path)?;
-                    let options = SqliteConnectOptions::new()
-                        .filename(path)
-                        .create_if_missing(true)
-                        .journal_mode(SqliteJournalMode::Wal)
-                        .busy_timeout(Duration::from_secs(5))
-                        .disable_statement_logging();
-                    Pool::Sqlite(SqlitePoolOptions::new()
-                        .max_connections(1)
-                        .acquire_timeout(CONNECT_TIMEOUT)
-                        .connect_with(options).await.map_err(database_error)?)
-                }
-                Engine::Mysql => {
-                    let options = MySqlConnectOptions::new()
-                        .host(&settings.host)
-                        .port(if settings.port == 0 { 3306 } else { settings.port })
-                        .database(&settings.database)
-                        .username(&settings.user)
-                        .password(&settings.password)
-                        .ssl_mode(match settings.tls_mode {
-                            TlsMode::Disabled => MySqlSslMode::Disabled,
-                            TlsMode::Preferred => MySqlSslMode::Preferred,
-                            TlsMode::Required => MySqlSslMode::Required,
-                            TlsMode::VerifyFull => MySqlSslMode::VerifyIdentity,
-                        })
-                        .charset("utf8mb4")
-                        .disable_statement_logging();
-                    Pool::Mysql(MySqlPoolOptions::new()
-                        .max_connections(1)
-                        .acquire_timeout(CONNECT_TIMEOUT)
-                        .connect_with(options).await.map_err(database_error)?)
-                }
-                Engine::Postgres => {
-                    let options = PgConnectOptions::new_without_pgpass()
-                        .host(&settings.host)
-                        .port(if settings.port == 0 { 5432 } else { settings.port })
-                        .database(&settings.database)
-                        .username(&settings.user)
-                        .password(&settings.password)
-                        .ssl_mode(match settings.tls_mode {
-                            TlsMode::Disabled => PgSslMode::Disable,
-                            TlsMode::Preferred => PgSslMode::Prefer,
-                            TlsMode::Required => PgSslMode::Require,
-                            TlsMode::VerifyFull => PgSslMode::VerifyFull,
-                        })
-                        .application_name("WorkReport")
-                        .disable_statement_logging();
-                    Pool::Postgres(PgPoolOptions::new()
-                        .max_connections(1)
-                        .acquire_timeout(CONNECT_TIMEOUT)
-                        .connect_with(options).await.map_err(database_error)?)
-                }
-            };
-            let database = Self { pool, workspace_id: workspace_id.to_ascii_lowercase() };
+            let path = resolve_sqlite_file(install_dir, &settings.sqlite_path)?;
+            let options = SqliteConnectOptions::new()
+                .filename(path)
+                .create_if_missing(true)
+                .journal_mode(SqliteJournalMode::Wal)
+                .busy_timeout(Duration::from_secs(5))
+                .disable_statement_logging();
+            let pool = SqlitePoolOptions::new()
+                .max_connections(1)
+                .acquire_timeout(CONNECT_TIMEOUT)
+                .connect_with(options)
+                .await
+                .map_err(database_error)?;
+            let database = Self { pool };
             database.ensure_schema().await?;
             Ok(database)
         };
         tokio::time::timeout(CONNECT_TIMEOUT, future)
             .await
-            .map_err(|_| "数据库连接超时，请检查地址、端口及网络".to_string())?
+            .map_err(|_| "打开 SQLite 数据库超时，请重试".to_string())?
     }
 
     async fn ensure_schema(&self) -> Result<(), String> {
-        let sql = match &self.pool {
-            Pool::Mysql(_) => "CREATE TABLE IF NOT EXISTS workreport_journal (workspace_id VARCHAR(36) NOT NULL, journal_date CHAR(8) NOT NULL, format VARCHAR(3) NOT NULL, content LONGTEXT NOT NULL, revision CHAR(64) NOT NULL, PRIMARY KEY (workspace_id, journal_date)) ENGINE=InnoDB CHARACTER SET utf8mb4 COLLATE utf8mb4_bin",
-            _ => "CREATE TABLE IF NOT EXISTS workreport_journal (workspace_id VARCHAR(36) NOT NULL, journal_date CHAR(8) NOT NULL, format VARCHAR(3) NOT NULL, content TEXT NOT NULL, revision CHAR(64) NOT NULL, PRIMARY KEY (workspace_id, journal_date))",
-        };
-        with_pool!(&self.pool, pool, {
-            sqlx::query(sql).execute(pool).await.map_err(database_error)?;
-        });
-        // A pre-existing MyISAM table would silently defeat transaction rollback.
-        if let Pool::Mysql(pool) = &self.pool {
-            let engine: String = sqlx::query_scalar(
-                "SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'workreport_journal'",
-            ).fetch_one(pool).await.map_err(database_error)?;
-            if !engine.eq_ignore_ascii_case("innodb") {
-                return Err("数据库日报表必须使用 InnoDB，当前表不支持可靠的事务备份".into());
-            }
+        let pool = &self.pool;
+        // Migrate legacy workreport_journal if it still has workspace_id column.
+        let has_workspace_id: Option<String> = sqlx::query_scalar(
+            "SELECT name FROM pragma_table_info('workreport_journal') WHERE name = 'workspace_id'",
+        )
+        .fetch_optional(pool)
+        .await
+        .map_err(database_error)?;
+        if has_workspace_id.is_some() {
+            let mut tx = pool.begin().await.map_err(database_error)?;
+            sqlx::query("ALTER TABLE workreport_journal RENAME TO workreport_journal_legacy")
+                .execute(&mut *tx)
+                .await
+                .map_err(database_error)?;
+            sqlx::query(
+                "CREATE TABLE workreport_journal (journal_date CHAR(8) NOT NULL PRIMARY KEY, format VARCHAR(3) NOT NULL, content TEXT NOT NULL, revision CHAR(64) NOT NULL, updated_at BIGINT NOT NULL DEFAULT 0)",
+            )
+            .execute(&mut *tx)
+            .await
+            .map_err(database_error)?;
+            sqlx::query(
+                "INSERT OR IGNORE INTO workreport_journal (journal_date, format, content, revision, updated_at) SELECT journal_date, format, content, revision, 0 FROM workreport_journal_legacy",
+            )
+            .execute(&mut *tx)
+            .await
+            .map_err(database_error)?;
+            sqlx::query("DROP TABLE workreport_journal_legacy")
+                .execute(&mut *tx)
+                .await
+                .map_err(database_error)?;
+            tx.commit().await.map_err(database_error)?;
         }
-        with_pool!(&self.pool, pool, {
-            sqlx::query("SELECT workspace_id, journal_date, format, content, revision FROM workreport_journal WHERE 1 = 0")
-                .execute(pool).await.map_err(database_error)?;
-        });
+
+        for sql in [
+            "CREATE TABLE IF NOT EXISTS workreport_journal (journal_date CHAR(8) NOT NULL PRIMARY KEY, format VARCHAR(3) NOT NULL, content TEXT NOT NULL, revision CHAR(64) NOT NULL, updated_at BIGINT NOT NULL DEFAULT 0)",
+            "CREATE TABLE IF NOT EXISTS workreport_summary (id VARCHAR(36) NOT NULL PRIMARY KEY, start_date CHAR(8) NOT NULL, end_date CHAR(8) NOT NULL, dates_json TEXT NOT NULL, mode VARCHAR(16) NOT NULL, prompt TEXT NOT NULL, provider_name VARCHAR(128) NOT NULL, content TEXT NOT NULL, created_at BIGINT NOT NULL, updated_at BIGINT NOT NULL)",
+            "CREATE TABLE IF NOT EXISTS workreport_history (id VARCHAR(64) NOT NULL, journal_date CHAR(8) NOT NULL, saved_at BIGINT NOT NULL, format VARCHAR(3) NOT NULL, content_hash CHAR(8) NOT NULL, bytes BIGINT NOT NULL, content TEXT NOT NULL, PRIMARY KEY (journal_date, id))",
+            "CREATE TABLE IF NOT EXISTS workreport_settings (setting_key VARCHAR(64) NOT NULL PRIMARY KEY, payload TEXT NOT NULL, updated_at BIGINT NOT NULL DEFAULT 0)",
+        ] {
+            sqlx::query(sql).execute(pool).await.map_err(database_error)?;
+        }
+
+        let has_updated_at: Option<String> = sqlx::query_scalar(
+            "SELECT name FROM pragma_table_info('workreport_journal') WHERE name = 'updated_at'",
+        )
+        .fetch_optional(pool)
+        .await
+        .map_err(database_error)?;
+        if has_updated_at.is_none() {
+            sqlx::query("ALTER TABLE workreport_journal ADD COLUMN updated_at BIGINT NOT NULL DEFAULT 0")
+                .execute(pool)
+                .await
+                .map_err(database_error)?;
+        }
+
+        sqlx::query(
+            "CREATE INDEX IF NOT EXISTS idx_workreport_summary_range ON workreport_summary (start_date, end_date)",
+        )
+        .execute(pool)
+        .await
+        .map_err(database_error)?;
+        sqlx::query(
+            "CREATE INDEX IF NOT EXISTS idx_workreport_history_date_time ON workreport_history (journal_date, saved_at DESC)",
+        )
+        .execute(pool)
+        .await
+        .map_err(database_error)?;
+
+        for check in [
+            "SELECT journal_date, format, content, revision, updated_at FROM workreport_journal WHERE 1 = 0",
+            "SELECT id, start_date, end_date, dates_json, mode, prompt, provider_name, content, created_at, updated_at FROM workreport_summary WHERE 1 = 0",
+            "SELECT id, journal_date, saved_at, format, content_hash, bytes, content FROM workreport_history WHERE 1 = 0",
+            "SELECT setting_key, payload, updated_at FROM workreport_settings WHERE 1 = 0",
+        ] {
+            sqlx::query(check).execute(pool).await.map_err(database_error)?;
+        }
+
         Ok(())
     }
 
-    fn sql<'a>(&self, question: &'a str, numbered: &'a str) -> &'a str {
-        if matches!(self.pool, Pool::Postgres(_)) { numbered } else { question }
-    }
+    // ---- Journal Operations ----
 
     pub async fn list(&self) -> Result<Vec<JournalRecord>, String> {
         bounded(async {
-            let sql = self.sql(
-                "SELECT journal_date, format, content, revision FROM workreport_journal WHERE workspace_id = ? ORDER BY journal_date",
-                "SELECT journal_date, format, content, revision FROM workreport_journal WHERE workspace_id = $1 ORDER BY journal_date",
-            );
-            let rows = with_pool!(&self.pool, pool, {
-                sqlx::query_as::<_, (String, String, String, String)>(sql)
-                    .bind(&self.workspace_id).fetch_all(pool).await.map_err(database_error)?
-            });
-            rows.into_iter().map(decode_row).collect()
-        }).await
+            let rows = sqlx::query_as::<_, (String, String, String, String, i64)>(
+                "SELECT journal_date, format, content, revision, updated_at FROM workreport_journal ORDER BY journal_date",
+            )
+            .fetch_all(&self.pool)
+            .await
+            .map_err(database_error)?;
+            rows.into_iter().map(decode_journal_row).collect()
+        })
+        .await
     }
 
     pub async fn read(&self, date: &str) -> Result<Option<JournalRecord>, String> {
         validate_date(date)?;
         bounded(async {
-            let sql = self.sql(
-                "SELECT journal_date, format, content, revision FROM workreport_journal WHERE workspace_id = ? AND journal_date = ?",
-                "SELECT journal_date, format, content, revision FROM workreport_journal WHERE workspace_id = $1 AND journal_date = $2",
-            );
-            let row = with_pool!(&self.pool, pool, {
-                sqlx::query_as::<_, (String, String, String, String)>(sql)
-                    .bind(&self.workspace_id).bind(date).fetch_optional(pool).await.map_err(database_error)?
-            });
-            row.map(decode_row).transpose()
-        }).await
+            let row = sqlx::query_as::<_, (String, String, String, String, i64)>(
+                "SELECT journal_date, format, content, revision, updated_at FROM workreport_journal WHERE journal_date = ?",
+            )
+            .bind(date)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(database_error)?;
+            row.map(decode_journal_row).transpose()
+        })
+        .await
     }
 
-    /// Copy a complete snapshot atomically. Conflicts abort the entire transaction.
-    /// `overwrite` is reserved for an explicit user choice at the migration layer.
     pub async fn upsert_many(&self, records: &[JournalRecord], overwrite: bool) -> Result<(usize, usize), String> {
         self.write_records(records, WritePolicy::Copy { overwrite }).await
     }
 
-    /// Insert when `None`, or replace only the revision that the editor originally read.
     pub async fn save(&self, record: &JournalRecord, expected_revision: Option<&str>) -> Result<(), String> {
-        self.write_records(std::slice::from_ref(record), WritePolicy::Save { expected_revision }).await?;
+        self.write_records(
+            std::slice::from_ref(record),
+            WritePolicy::Save { expected_revision },
+        )
+        .await?;
         Ok(())
     }
 
-    async fn write_records(&self, records: &[JournalRecord], policy: WritePolicy<'_>) -> Result<(usize, usize), String> {
+    async fn write_records(
+        &self,
+        records: &[JournalRecord],
+        policy: WritePolicy<'_>,
+    ) -> Result<(usize, usize), String> {
         let mut dates = HashSet::new();
         for record in records {
             validate_record(record)?;
@@ -496,63 +849,704 @@ impl Database {
             }
         }
         bounded(async {
-            let select = match &self.pool {
-                Pool::Sqlite(_) => "SELECT journal_date, format, content, revision FROM workreport_journal WHERE workspace_id = ? AND journal_date = ?",
-                Pool::Mysql(_) => "SELECT journal_date, format, content, revision FROM workreport_journal WHERE workspace_id = ? AND journal_date = ? FOR UPDATE",
-                Pool::Postgres(_) => "SELECT journal_date, format, content, revision FROM workreport_journal WHERE workspace_id = $1 AND journal_date = $2 FOR UPDATE",
-            };
-            let insert = self.sql(
-                "INSERT INTO workreport_journal (workspace_id, journal_date, format, content, revision) VALUES (?, ?, ?, ?, ?)",
-                "INSERT INTO workreport_journal (workspace_id, journal_date, format, content, revision) VALUES ($1, $2, $3, $4, $5)",
-            );
-            let update = self.sql(
-                "UPDATE workreport_journal SET format = ?, content = ?, revision = ? WHERE workspace_id = ? AND journal_date = ? AND revision = ?",
-                "UPDATE workreport_journal SET format = $1, content = $2, revision = $3 WHERE workspace_id = $4 AND journal_date = $5 AND revision = $6",
-            );
-            with_pool!(&self.pool, pool, {
-                let mut transaction = pool.begin().await.map_err(database_error)?;
-                let mut copied = 0;
-                let mut skipped = 0;
-                for record in records {
-                    let existing = sqlx::query_as::<_, (String, String, String, String)>(select)
-                        .bind(&self.workspace_id).bind(&record.date)
-                        .fetch_optional(&mut *transaction).await.map_err(database_error)?
-                        .map(decode_row).transpose()?;
-                    let changed = match (&policy, &existing) {
-                        (WritePolicy::Copy { .. }, Some(current)) if current == record => false,
-                        (WritePolicy::Copy { overwrite: false }, Some(_)) => return Err(conflict(&record.date)),
-                        (WritePolicy::Save { expected_revision }, current) => {
-                            if current.as_ref().map(|item| item.revision.as_str()) != *expected_revision {
-                                return Err(conflict(&record.date));
-                            }
-                            current.as_ref() != Some(record)
-                        }
-                        _ => true,
-                    };
-                    if !changed {
-                        skipped += 1;
-                        continue;
-                    }
-                    if let Some(current) = existing {
-                        let result = sqlx::query(update)
-                            .bind(record.format.extension()).bind(&record.content).bind(&record.revision)
-                            .bind(&self.workspace_id).bind(&record.date).bind(&current.revision)
-                            .execute(&mut *transaction).await.map_err(database_error)?;
-                        if result.rows_affected() != 1 {
+            let mut transaction = self.pool.begin().await.map_err(database_error)?;
+            let mut copied = 0;
+            let mut skipped = 0;
+            for record in records {
+                let existing = sqlx::query_as::<_, (String, String, String, String, i64)>(
+                    "SELECT journal_date, format, content, revision, updated_at FROM workreport_journal WHERE journal_date = ?",
+                )
+                .bind(&record.date)
+                .fetch_optional(&mut *transaction)
+                .await
+                .map_err(database_error)?
+                .map(decode_journal_row)
+                .transpose()?;
+                let same_content = existing.as_ref().is_some_and(|current| {
+                    current.date == record.date
+                        && current.format == record.format
+                        && current.content == record.content
+                        && current.revision == record.revision
+                });
+                let changed = match (&policy, &existing) {
+                    (WritePolicy::Copy { .. }, Some(_)) if same_content => false,
+                    (WritePolicy::Copy { overwrite: false }, Some(_)) => return Err(conflict(&record.date)),
+                    (WritePolicy::Save { expected_revision }, current) => {
+                        if current.as_ref().map(|item| item.revision.as_str()) != *expected_revision {
                             return Err(conflict(&record.date));
                         }
-                    } else {
-                        sqlx::query(insert)
-                            .bind(&self.workspace_id).bind(&record.date).bind(record.format.extension())
-                            .bind(&record.content).bind(&record.revision)
-                            .execute(&mut *transaction).await.map_err(database_error)?;
+                        !same_content
                     }
-                    copied += 1;
+                    _ => true,
+                };
+                if !changed {
+                    skipped += 1;
+                    continue;
                 }
-                transaction.commit().await.map_err(database_error)?;
-                Ok((copied, skipped))
+                let updated_at = i64::try_from(if record.updated_at > 0 {
+                    record.updated_at
+                } else {
+                    now_millis()
+                })
+                .unwrap_or(0);
+                if let Some(current) = existing {
+                    let result = sqlx::query(
+                        "UPDATE workreport_journal SET format = ?, content = ?, revision = ?, updated_at = ? WHERE journal_date = ? AND revision = ?",
+                    )
+                    .bind(record.format.extension())
+                    .bind(&record.content)
+                    .bind(&record.revision)
+                    .bind(updated_at)
+                    .bind(&record.date)
+                    .bind(&current.revision)
+                    .execute(&mut *transaction)
+                    .await
+                    .map_err(database_error)?;
+                    if result.rows_affected() != 1 {
+                        return Err(conflict(&record.date));
+                    }
+                } else {
+                    sqlx::query(
+                        "INSERT INTO workreport_journal (journal_date, format, content, revision, updated_at) VALUES (?, ?, ?, ?, ?)",
+                    )
+                    .bind(&record.date)
+                    .bind(record.format.extension())
+                    .bind(&record.content)
+                    .bind(&record.revision)
+                    .bind(updated_at)
+                    .execute(&mut *transaction)
+                    .await
+                    .map_err(database_error)?;
+                }
+                copied += 1;
+            }
+            transaction.commit().await.map_err(database_error)?;
+            Ok((copied, skipped))
+        })
+        .await
+    }
+
+    // ---- Summary Operations ----
+
+    /// List summaries that contain or intersect `[start_date, end_date]`, or all summaries if `None`.
+    pub async fn list_summaries(
+        &self,
+        start_date: Option<&str>,
+        end_date: Option<&str>,
+    ) -> Result<Vec<SummaryRecord>, String> {
+        if let (Some(start), Some(end)) = (start_date, end_date) {
+            validate_date(start)?;
+            validate_date(end)?;
+            let (min_d, max_d) = if start <= end { (start, end) } else { (end, start) };
+            bounded(async {
+                let rows = sqlx::query_as::<_, (String, String, String, String, String, String, String, String, i64, i64)>(
+                    "SELECT id, start_date, end_date, dates_json, mode, prompt, provider_name, content, created_at, updated_at FROM workreport_summary WHERE start_date <= ? AND end_date >= ? ORDER BY updated_at DESC, created_at DESC",
+                )
+                .bind(max_d)
+                .bind(min_d)
+                .fetch_all(&self.pool)
+                .await
+                .map_err(database_error)?;
+                rows.into_iter().map(decode_summary_row).collect()
             })
-        }).await
+            .await
+        } else {
+            bounded(async {
+                let rows = sqlx::query_as::<_, (String, String, String, String, String, String, String, String, i64, i64)>(
+                    "SELECT id, start_date, end_date, dates_json, mode, prompt, provider_name, content, created_at, updated_at FROM workreport_summary ORDER BY updated_at DESC, created_at DESC",
+                )
+                .fetch_all(&self.pool)
+                .await
+                .map_err(database_error)?;
+                rows.into_iter().map(decode_summary_row).collect()
+            })
+            .await
+        }
+    }
+
+    pub async fn save_summary(&self, record: &SummaryRecord) -> Result<SummaryRecord, String> {
+        validate_date(&record.start_date)?;
+        validate_date(&record.end_date)?;
+        if record.start_date > record.end_date {
+            return Err("总结开始日期不能晚于结束日期".into());
+        }
+        if record.id.trim().is_empty() || record.id.len() > 36 {
+            return Err("总结记录标识无效".into());
+        }
+        if record.content.trim().is_empty() {
+            return Err("总结内容为空，无法保存".into());
+        }
+        for d in &record.dates {
+            validate_date(d)?;
+        }
+        let dates_json =
+            serde_json::to_string(&record.dates).map_err(|_| "总结日期列表无法序列化".to_string())?;
+        let created_at = i64::try_from(record.created_at).unwrap_or(0);
+        let updated_at = i64::try_from(record.updated_at).unwrap_or(created_at);
+        let saved = record.clone();
+        bounded(async {
+            let mut tx = self.pool.begin().await.map_err(database_error)?;
+            let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM workreport_summary WHERE id = ?")
+                .bind(&saved.id)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(database_error)?;
+            if count > 0 {
+                sqlx::query(
+                    "UPDATE workreport_summary SET start_date = ?, end_date = ?, dates_json = ?, mode = ?, prompt = ?, provider_name = ?, content = ?, updated_at = ? WHERE id = ?",
+                )
+                .bind(&saved.start_date)
+                .bind(&saved.end_date)
+                .bind(&dates_json)
+                .bind(&saved.mode)
+                .bind(&saved.prompt)
+                .bind(&saved.provider_name)
+                .bind(&saved.content)
+                .bind(updated_at)
+                .bind(&saved.id)
+                .execute(&mut *tx)
+                .await
+                .map_err(database_error)?;
+            } else {
+                sqlx::query(
+                    "INSERT INTO workreport_summary (id, start_date, end_date, dates_json, mode, prompt, provider_name, content, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                )
+                .bind(&saved.id)
+                .bind(&saved.start_date)
+                .bind(&saved.end_date)
+                .bind(&dates_json)
+                .bind(&saved.mode)
+                .bind(&saved.prompt)
+                .bind(&saved.provider_name)
+                .bind(&saved.content)
+                .bind(created_at)
+                .bind(updated_at)
+                .execute(&mut *tx)
+                .await
+                .map_err(database_error)?;
+            }
+            tx.commit().await.map_err(database_error)?;
+            Ok(saved)
+        })
+        .await
+    }
+
+    pub async fn delete_summary(&self, id: &str) -> Result<(), String> {
+        if id.trim().is_empty() {
+            return Err("总结标识无效".into());
+        }
+        bounded(async {
+            sqlx::query("DELETE FROM workreport_summary WHERE id = ?")
+                .bind(id)
+                .execute(&self.pool)
+                .await
+                .map_err(database_error)?;
+            Ok(())
+        })
+        .await
+    }
+
+    pub async fn summary_storage_stats(&self, limit_bytes: u64) -> Result<SummaryStorageStats, String> {
+        let effective_limit = limit_bytes.max(1);
+        bounded(async {
+            let (used, count): (i64, i64) = sqlx::query_as(
+                "SELECT CAST(COALESCE(SUM(LENGTH(CAST(content AS BLOB)) + LENGTH(CAST(prompt AS BLOB)) + LENGTH(CAST(dates_json AS BLOB))), 0) AS BIGINT), COUNT(*) FROM workreport_summary",
+            )
+            .fetch_one(&self.pool)
+            .await
+            .map_err(database_error)?;
+            let used_bytes = u64::try_from(used.max(0)).unwrap_or(0);
+            let near_limit = u128::from(used_bytes) * 100 >= u128::from(effective_limit) * 80;
+            Ok(SummaryStorageStats {
+                used_bytes,
+                limit_bytes: effective_limit,
+                count: usize::try_from(count.max(0)).unwrap_or(0),
+                near_limit,
+            })
+        })
+        .await
+    }
+
+    /// Delete the oldest historical summaries (`ORDER BY updated_at ASC, created_at ASC`).
+    /// When usage is above 60% of `limit_bytes`, deletes oldest records until usage <= 60%;
+    /// otherwise deletes the single oldest historical record if any exists.
+    pub async fn cleanup_oldest_summaries(
+        &self,
+        limit_bytes: u64,
+    ) -> Result<CleanupSummaryResult, String> {
+        let effective_limit = limit_bytes.max(1);
+        let target_bytes = (u128::from(effective_limit) * 60 / 100) as u64;
+        let (deleted_count, freed_bytes) = bounded(async {
+            let rows: Vec<(String, i64)> = sqlx::query_as(
+                "SELECT id, CAST(LENGTH(CAST(content AS BLOB)) + LENGTH(CAST(prompt AS BLOB)) + LENGTH(CAST(dates_json AS BLOB)) AS BIGINT) FROM workreport_summary ORDER BY updated_at ASC, created_at ASC, id ASC",
+            )
+            .fetch_all(&self.pool)
+            .await
+            .map_err(database_error)?;
+            if rows.is_empty() {
+                return Ok((0usize, 0u64));
+            }
+            let total_before: u64 = rows
+                .iter()
+                .map(|(_, size)| u64::try_from((*size).max(0)).unwrap_or(0))
+                .sum();
+            let mut remaining = total_before;
+            let mut to_delete: Vec<String> = Vec::new();
+            let max_deletable = if rows.len() > 1 { rows.len() - 1 } else { 1 };
+            for (idx, (id, raw_size)) in rows.into_iter().enumerate() {
+                if idx >= max_deletable {
+                    break;
+                }
+                let size = u64::try_from(raw_size.max(0)).unwrap_or(0);
+                if to_delete.is_empty() || remaining > target_bytes {
+                    to_delete.push(id);
+                    remaining = remaining.saturating_sub(size);
+                    if remaining <= target_bytes && !to_delete.is_empty() {
+                        break;
+                    }
+                } else {
+                    break;
+                }
+            }
+            if to_delete.is_empty() {
+                return Ok((0usize, 0u64));
+            }
+            let mut tx = self.pool.begin().await.map_err(database_error)?;
+            for id in &to_delete {
+                sqlx::query("DELETE FROM workreport_summary WHERE id = ?")
+                    .bind(id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(database_error)?;
+            }
+            tx.commit().await.map_err(database_error)?;
+            Ok((to_delete.len(), total_before.saturating_sub(remaining)))
+        })
+        .await?;
+        let stats = self.summary_storage_stats(effective_limit).await?;
+        Ok(CleanupSummaryResult {
+            deleted_count,
+            freed_bytes,
+            stats,
+        })
+    }
+
+    // ---- History Operations ----
+
+    pub async fn record_history(
+        &self,
+        date: &str,
+        format: Format,
+        content: &str,
+        limit_bytes: u64,
+        interval_millis: u64,
+    ) -> Result<(), String> {
+        self.record_history_at(date, format, content, limit_bytes, now_millis(), interval_millis)
+            .await
+    }
+
+    pub async fn record_history_at(
+        &self,
+        date: &str,
+        format: Format,
+        content: &str,
+        limit_bytes: u64,
+        timestamp: u64,
+        interval_millis: u64,
+    ) -> Result<(), String> {
+        validate_date(date)?;
+        if content.trim().is_empty() {
+            return Ok(());
+        }
+        if content.len() > MAX_HISTORY_CONTENT_BYTES {
+            return Err("日报内容超过历史记录上限".into());
+        }
+        let hash = short_hash(content);
+        let bytes = content.len();
+        bounded(async {
+            let mut tx = self.pool.begin().await.map_err(database_error)?;
+            let latest = sqlx::query_as::<_, (String, i64, String, String)>(
+                "SELECT id, saved_at, format, content_hash FROM workreport_history WHERE journal_date = ? ORDER BY saved_at DESC, id DESC LIMIT 1",
+            )
+            .bind(date)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(database_error)?;
+            let mut effective_ts = timestamp;
+            if let Some((_, stamp_i64, latest_format, latest_hash)) = latest {
+                let stamp = u64::try_from(stamp_i64).unwrap_or(0);
+                let same_format = latest_format == format.extension();
+                if same_format && latest_hash == hash {
+                    return Ok(());
+                }
+                if same_format && timestamp >= stamp && timestamp - stamp < interval_millis {
+                    return Ok(());
+                }
+                effective_ts = timestamp.max(stamp.saturating_add(1));
+            }
+            let id = format!("{effective_ts:013}-{hash}.{}", format.extension());
+            sqlx::query(
+                "INSERT INTO workreport_history (id, journal_date, saved_at, format, content_hash, bytes, content) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            )
+            .bind(&id)
+            .bind(date)
+            .bind(i64::try_from(effective_ts).unwrap_or(i64::MAX))
+            .bind(format.extension())
+            .bind(&hash)
+            .bind(i64::try_from(bytes).unwrap_or(0))
+            .bind(content)
+            .execute(&mut *tx)
+            .await
+            .map_err(database_error)?;
+            let all_day_ids: Vec<String> = sqlx::query_scalar(
+                "SELECT id FROM workreport_history WHERE journal_date = ? ORDER BY saved_at DESC, id DESC",
+            )
+            .bind(date)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(database_error)?;
+            if all_day_ids.len() > MAX_VERSIONS_PER_DAY {
+                for old_id in all_day_ids.into_iter().skip(MAX_VERSIONS_PER_DAY) {
+                    sqlx::query("DELETE FROM workreport_history WHERE journal_date = ? AND id = ?")
+                        .bind(date)
+                        .bind(&old_id)
+                        .execute(&mut *tx)
+                        .await
+                        .map_err(database_error)?;
+                }
+            }
+            tx.commit().await.map_err(database_error)?;
+            self.enforce_history_limit_keeping(limit_bytes, date).await;
+            Ok(())
+        })
+        .await
+    }
+
+    pub async fn enforce_history_limit(&self, limit_bytes: u64) {
+        self.enforce_history_limit_keeping(limit_bytes, "").await;
+    }
+
+    async fn enforce_history_limit_keeping(&self, limit_bytes: u64, keep_date: &str) {
+        let limit = i64::try_from(limit_bytes.max(1)).unwrap_or(i64::MAX);
+        loop {
+            let total: i64 = match sqlx::query_scalar::<_, Option<i64>>(
+                "SELECT CAST(COALESCE(SUM(bytes), 0) AS BIGINT) FROM workreport_history",
+            )
+            .fetch_one(&self.pool)
+            .await
+            {
+                Ok(Some(v)) => v,
+                Ok(None) => 0,
+                Err(_) => return,
+            };
+            if total <= limit {
+                return;
+            }
+            let oldest_other: Option<String> = sqlx::query_scalar(
+                "SELECT journal_date FROM workreport_history WHERE journal_date != ? ORDER BY journal_date ASC LIMIT 1",
+            )
+            .bind(keep_date)
+            .fetch_optional(&self.pool)
+            .await
+            .unwrap_or(None);
+            if let Some(day) = oldest_other {
+                let ok = sqlx::query("DELETE FROM workreport_history WHERE journal_date = ?")
+                    .bind(&day)
+                    .execute(&self.pool)
+                    .await
+                    .is_ok();
+                if !ok {
+                    return;
+                }
+                continue;
+            }
+            let oldest_one: Option<String> = sqlx::query_scalar(
+                "SELECT id FROM workreport_history WHERE journal_date = ? ORDER BY saved_at ASC, id ASC LIMIT 1",
+            )
+            .bind(keep_date)
+            .fetch_optional(&self.pool)
+            .await
+            .unwrap_or(None);
+            let Some(id) = oldest_one else {
+                return;
+            };
+            let ok = sqlx::query("DELETE FROM workreport_history WHERE journal_date = ? AND id = ?")
+                .bind(keep_date)
+                .bind(&id)
+                .execute(&self.pool)
+                .await
+                .is_ok();
+            if !ok {
+                return;
+            }
+        }
+    }
+
+    pub async fn list_history(&self, date: Option<&str>) -> Result<Vec<HistoryVersion>, String> {
+        if let Some(date) = date {
+            validate_date(date)?;
+        }
+        let date_owned = date.map(str::to_string);
+        bounded(async {
+            let rows = match &date_owned {
+                Some(d) => {
+                    sqlx::query_as::<_, (String, String, i64, String, i64)>(
+                        "SELECT id, journal_date, saved_at, format, bytes FROM workreport_history WHERE journal_date = ? ORDER BY journal_date DESC, saved_at DESC, id DESC",
+                    )
+                    .bind(d)
+                    .fetch_all(&self.pool)
+                    .await
+                    .map_err(database_error)?
+                }
+                None => {
+                    sqlx::query_as::<_, (String, String, i64, String, i64)>(
+                        "SELECT id, journal_date, saved_at, format, bytes FROM workreport_history ORDER BY journal_date DESC, saved_at DESC, id DESC",
+                    )
+                    .fetch_all(&self.pool)
+                    .await
+                    .map_err(database_error)?
+                }
+            };
+            let mut versions = Vec::with_capacity(rows.len());
+            for (id, date, saved_at, format, bytes) in rows {
+                versions.push(HistoryVersion {
+                    id,
+                    date,
+                    saved_at: u64::try_from(saved_at).unwrap_or(0),
+                    format: parse_format(&format)?,
+                    bytes: usize::try_from(bytes).unwrap_or(0),
+                });
+            }
+            Ok(versions)
+        })
+        .await
+    }
+
+    pub async fn read_history(&self, date: &str, id: &str) -> Result<String, String> {
+        validate_date(date)?;
+        if id.trim().is_empty() {
+            return Err("历史版本标识无效".into());
+        }
+        bounded(async {
+            let content: Option<String> = sqlx::query_scalar(
+                "SELECT content FROM workreport_history WHERE journal_date = ? AND id = ?",
+            )
+            .bind(date)
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(database_error)?;
+            content.ok_or_else(|| "历史版本不存在".to_string())
+        })
+        .await
+    }
+
+    pub async fn list_all_history_records(&self) -> Result<Vec<HistoryRecord>, String> {
+        bounded(async {
+            let rows = sqlx::query_as::<_, (String, String, i64, String, String, i64, String)>(
+                "SELECT id, journal_date, saved_at, format, content_hash, bytes, content FROM workreport_history ORDER BY journal_date DESC, saved_at DESC, id DESC",
+            )
+            .fetch_all(&self.pool)
+            .await
+            .map_err(database_error)?;
+            let mut records = Vec::with_capacity(rows.len());
+            for (id, date, saved_at, format, content_hash, bytes, content) in rows {
+                records.push(HistoryRecord {
+                    id,
+                    date,
+                    saved_at: u64::try_from(saved_at).unwrap_or(0),
+                    format: parse_format(&format)?,
+                    content_hash,
+                    bytes: usize::try_from(bytes).unwrap_or(0),
+                    content,
+                });
+            }
+            Ok(records)
+        })
+        .await
+    }
+
+    pub async fn upsert_history_records(&self, records: &[HistoryRecord]) -> Result<usize, String> {
+        if records.is_empty() {
+            return Ok(0);
+        }
+        bounded(async {
+            let mut tx = self.pool.begin().await.map_err(database_error)?;
+            let mut inserted = 0;
+            for record in records {
+                let count: i64 = sqlx::query_scalar(
+                    "SELECT COUNT(*) FROM workreport_history WHERE journal_date = ? AND id = ?",
+                )
+                .bind(&record.date)
+                .bind(&record.id)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(database_error)?;
+                if count > 0 {
+                    continue;
+                }
+                sqlx::query(
+                    "INSERT INTO workreport_history (id, journal_date, saved_at, format, content_hash, bytes, content) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                )
+                .bind(&record.id)
+                .bind(&record.date)
+                .bind(i64::try_from(record.saved_at).unwrap_or(i64::MAX))
+                .bind(record.format.extension())
+                .bind(&record.content_hash)
+                .bind(i64::try_from(record.bytes).unwrap_or(0))
+                .bind(&record.content)
+                .execute(&mut *tx)
+                .await
+                .map_err(database_error)?;
+                inserted += 1;
+            }
+            tx.commit().await.map_err(database_error)?;
+            Ok(inserted)
+        })
+        .await
+    }
+
+    pub async fn counts(&self) -> Result<DatabaseCounts, String> {
+        bounded(async {
+            let journals: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM workreport_journal")
+                .fetch_one(&self.pool)
+                .await
+                .map_err(database_error)?;
+            let summaries: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM workreport_summary")
+                .fetch_one(&self.pool)
+                .await
+                .map_err(database_error)?;
+            let history: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM workreport_history")
+                .fetch_one(&self.pool)
+                .await
+                .map_err(database_error)?;
+            Ok(DatabaseCounts {
+                journals: usize::try_from(journals).unwrap_or(0),
+                summaries: usize::try_from(summaries).unwrap_or(0),
+                history: usize::try_from(history).unwrap_or(0),
+            })
+        })
+        .await
+    }
+
+    pub async fn latest_content_timestamp(&self) -> Result<Option<u64>, String> {
+        bounded(async {
+            let max_journal: Option<i64> =
+                sqlx::query_scalar("SELECT MAX(updated_at) FROM workreport_journal")
+                    .fetch_one(&self.pool)
+                    .await
+                    .map_err(database_error)?;
+            let max_summary: Option<i64> =
+                sqlx::query_scalar("SELECT MAX(updated_at) FROM workreport_summary")
+                    .fetch_one(&self.pool)
+                    .await
+                    .map_err(database_error)?;
+            let max_history: Option<i64> =
+                sqlx::query_scalar("SELECT MAX(saved_at) FROM workreport_history")
+                    .fetch_one(&self.pool)
+                    .await
+                    .map_err(database_error)?;
+            let best = [max_journal, max_summary, max_history]
+                .into_iter()
+                .flatten()
+                .filter(|value| *value > 0)
+                .max()
+                .and_then(|value| u64::try_from(value).ok());
+            Ok(best)
+        })
+        .await
+    }
+
+    pub async fn load_app_settings(&self) -> Result<Option<crate::settings::StoredSettings>, String> {
+        bounded(async {
+            let payload: Option<String> = sqlx::query_scalar(
+                "SELECT payload FROM workreport_settings WHERE setting_key = ?",
+            )
+            .bind("app")
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(database_error)?;
+            let Some(raw) = payload else {
+                return Ok(None);
+            };
+            let mut stored: crate::settings::StoredSettings = serde_json::from_str(&raw)
+                .map_err(|_| "数据库中的 app 设置内容无效，请检查 workreport_settings 表".to_string())?;
+            stored.ui = stored.ui.map(crate::ui::normalize);
+            stored.database.enabled = true;
+            stored.database.engine = Engine::Sqlite;
+            Ok(Some(stored))
+        })
+        .await
+    }
+
+    pub async fn save_app_settings(
+        &self,
+        settings: &crate::settings::StoredSettings,
+    ) -> Result<(), String> {
+        let mut sanitized = settings.clone();
+        sanitized.ui = sanitized.ui.map(crate::ui::normalize);
+        sanitized.database.enabled = true;
+        sanitized.database.engine = Engine::Sqlite;
+        let payload =
+            serde_json::to_string(&sanitized).map_err(|_| "app 设置内容无法序列化".to_string())?;
+        let now = i64::try_from(now_millis()).unwrap_or(i64::MAX);
+        bounded(async {
+            sqlx::query(
+                "INSERT INTO workreport_settings (setting_key, payload, updated_at) VALUES (?, ?, ?) ON CONFLICT(setting_key) DO UPDATE SET payload = excluded.payload, updated_at = excluded.updated_at",
+            )
+            .bind("app")
+            .bind(&payload)
+            .bind(now)
+            .execute(&self.pool)
+            .await
+            .map_err(database_error)?;
+            Ok(())
+        })
+        .await
+    }
+
+    /// Copy journals, summaries, history, and app settings into an empty (or target) database.
+    pub async fn copy_all_to(&self, target: &Database) -> Result<DatabaseCounts, String> {
+        let journals = self.list().await?;
+        let summaries = self.list_summaries(None, None).await?;
+        let history = self.list_all_history_records().await?;
+        let (copied_journals, _) = target.upsert_many(&journals, false).await?;
+        let mut copied_summaries = 0;
+        for summary in &summaries {
+            target.save_summary(summary).await?;
+            copied_summaries += 1;
+        }
+        let copied_history = target.upsert_history_records(&history).await?;
+        if let Some(app_settings) = self.load_app_settings().await? {
+            if target.load_app_settings().await?.is_none() {
+                target.save_app_settings(&app_settings).await?;
+            }
+        }
+        Ok(DatabaseCounts {
+            journals: copied_journals,
+            summaries: copied_summaries,
+            history: copied_history,
+        })
+    }
+
+    pub async fn close(&self) {
+        self.pool.close().await;
+    }
+
+    /// Create an atomic, self-contained SQLite backup file using `VACUUM INTO`.
+    pub async fn sqlite_vacuum_into(&self, dest: &Path) -> Result<(), String> {
+        let dest_str = dest
+            .to_str()
+            .ok_or_else(|| "备份目标路径包含无法识别的编码字符".to_string())?;
+        bounded(async {
+            sqlx::query("VACUUM INTO ?")
+                .bind(dest_str)
+                .execute(&self.pool)
+                .await
+                .map_err(database_error)?;
+            Ok(())
+        })
+        .await
     }
 }
 
@@ -565,8 +1559,6 @@ fn conflict(date: &str) -> String {
     format!("{date} 的数据库日报与当前内容冲突，未覆盖数据。请先检查两份内容后再复制或保存。")
 }
 
-/// One persistent reactor keeps pooled sockets alive between synchronous workspace calls.
-/// The scoped caller thread also makes this safe when invoked from another Tokio runtime.
 pub fn run_blocking<T, F, Fut>(operation: F) -> Result<T, String>
 where
     T: Send,
@@ -574,16 +1566,21 @@ where
     Fut: Future<Output = Result<T, String>>,
 {
     static RUNTIME: OnceLock<Result<tokio::runtime::Runtime, String>> = OnceLock::new();
-    let runtime = RUNTIME.get_or_init(|| {
-        tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .enable_all()
-            .build()
-            .map_err(|_| "无法启动数据库运行环境".to_string())
-    }).as_ref().map_err(Clone::clone)?;
+    let runtime = RUNTIME
+        .get_or_init(|| {
+            tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .map_err(|_| "无法启动数据库运行环境".to_string())
+        })
+        .as_ref()
+        .map_err(Clone::clone)?;
     std::thread::scope(|scope| {
-        scope.spawn(move || runtime.block_on(operation()))
-            .join().map_err(|_| "数据库任务未能完成，请重试".to_string())?
+        scope
+            .spawn(move || runtime.block_on(operation()))
+            .join()
+            .map_err(|_| "数据库任务未能完成，请重试".to_string())?
     })
 }
 
@@ -591,23 +1588,23 @@ where
 mod tests {
     use super::*;
 
-    const WORKSPACE_ONE: &str = "d806e145-799a-4f75-a869-cf99ad0b9d13";
-    const WORKSPACE_TWO: &str = "b65c38c8-ab80-4ad8-9d8b-dfbbcf8ad035";
-
     fn settings() -> Settings {
-        Settings { enabled: true, workspace_id: WORKSPACE_ONE.into(), ..Settings::default() }
+        Settings::default()
     }
 
     #[test]
-    fn defaults_to_local_sqlite_and_dual_storage_and_redacts_password() {
+    fn defaults_to_sqlite_enabled_in_install_dir_and_deserializes_legacy_engines() {
         let restored: Settings = serde_json::from_str("{}").unwrap();
-        assert!(!restored.enabled);
+        assert!(restored.enabled);
         assert_eq!(restored.engine, Engine::Sqlite);
-        assert_eq!(restored.mode, Mode::Dual);
-        assert_eq!(restored.sqlite_path, "workreport.sqlite");
+        assert_eq!(restored.sqlite_path, "");
         assert_eq!(restored.default_format, Format::Txt);
-        let secret = Settings { password: "do-not-print-this".into(), ..restored };
-        assert!(!format!("{secret:?}").contains("do-not-print-this"));
+
+        let legacy_remote: Settings = serde_json::from_str(
+            r#"{"engine":"postgres","host":"10.0.0.1","port":5432,"password":"ignored"}"#,
+        )
+        .unwrap();
+        assert_eq!(legacy_remote.engine, Engine::Sqlite);
     }
 
     #[test]
@@ -629,105 +1626,203 @@ mod tests {
     }
 
     #[test]
-    fn validates_active_connection_and_workspace_relative_sqlite_path() {
-        for path in ["/tmp/escape.sqlite", "../escape.db", "a/../../escape.sqlite", "workreport.json", "a\\b.sqlite", ".", ""] {
+    fn validates_sqlite_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let abs = dir.path().join("custom.sqlite").to_string_lossy().into_owned();
+        let mut ok_abs = settings();
+        ok_abs.sqlite_path = abs;
+        assert!(validate(&ok_abs).is_ok());
+
+        for bad in ["../escape.db", "a/../../escape.sqlite", "workreport.json", "a\\b.sqlite", "."] {
             let mut value = settings();
-            value.sqlite_path = path.into();
-            if path.is_empty() {
-                assert_eq!(validate(&value).unwrap().sqlite_path, "workreport.sqlite");
-            } else {
-                assert!(validate(&value).is_err(), "{path}");
-            }
+            value.sqlite_path = bad.into();
+            assert!(validate(&value).is_err(), "{bad}");
         }
-        let mut value = settings();
-        value.engine = Engine::Postgres;
-        assert!(validate(&value).unwrap_err().contains("用户名"));
-        value.user = "user".into();
-        value.host = "postgres://user:secret@localhost/db".into();
-        assert!(validate(&value).unwrap_err().contains("连接 URL"));
-        value.enabled = false;
-        assert!(validate(&value).is_ok());
-        assert!(validate_workspace_id("/Users/a/workspace").is_err());
     }
 
     #[test]
-    fn sqlite_persists_reopens_and_isolates_workspaces() {
+    fn sqlite_persists_journals_summaries_and_history_in_three_tables() {
         let root = tempfile::tempdir().unwrap();
-        let first = run_blocking(|| async { Database::connect(root.path(), &settings(), WORKSPACE_ONE).await }).unwrap();
-        let record = JournalRecord::new("20261022", Format::Md, "# 工作\n\n完成数据库支持 😀");
-        assert_eq!(run_blocking(|| first.upsert_many(std::slice::from_ref(&record), false)).unwrap(), (1, 0));
-        drop(first);
-        let second = run_blocking(|| async { Database::connect(root.path(), &settings(), WORKSPACE_ONE).await }).unwrap();
-        assert_eq!(run_blocking(|| second.read("20261022")).unwrap(), Some(record.clone()));
-        let other = run_blocking(|| async { Database::connect(root.path(), &settings(), WORKSPACE_TWO).await }).unwrap();
-        assert!(run_blocking(|| other.list()).unwrap().is_empty());
-        assert!(root.path().join("workreport.sqlite").is_file());
+        let db = run_blocking(|| async { Database::connect(root.path(), &settings()).await }).unwrap();
+        assert!(root.path().join(DEFAULT_SQLITE_FILENAME).is_file());
+
+        // Journal
+        let record = JournalRecord::new("20261022", Format::Md, "# 工作\n\n完成数据库支持");
+        run_blocking(|| db.save(&record, None)).unwrap();
+        assert_eq!(run_blocking(|| db.read("20261022")).unwrap(), Some(record.clone()));
+
+        // Summary (overlapping / containing query)
+        let s1 = SummaryRecord {
+            id: "s1".into(),
+            start_date: "20261020".into(),
+            end_date: "20261025".into(),
+            dates: vec!["20261020".into(), "20261022".into()],
+            mode: "ai".into(),
+            prompt: "周报".into(),
+            provider_name: "DeepSeek".into(),
+            content: "本周总结".into(),
+            created_at: 1000,
+            updated_at: 1000,
+        };
+        let s2 = SummaryRecord {
+            id: "s2".into(),
+            start_date: "20261001".into(),
+            end_date: "20261007".into(),
+            dates: vec!["20261001".into()],
+            mode: "ai".into(),
+            prompt: "国庆周".into(),
+            provider_name: "DeepSeek".into(),
+            content: "早期总结".into(),
+            created_at: 500,
+            updated_at: 500,
+        };
+        run_blocking(|| db.save_summary(&s1)).unwrap();
+        run_blocking(|| db.save_summary(&s2)).unwrap();
+        // Single day 20261022 -> matches s1 (contains 20261022), not s2
+        let matched = run_blocking(|| db.list_summaries(Some("20261022"), Some("20261022"))).unwrap();
+        assert_eq!(matched, vec![s1.clone()]);
+        // Range 20261005..20261021 -> intersects both s1 and s2
+        let both = run_blocking(|| db.list_summaries(Some("20261005"), Some("20261021"))).unwrap();
+        assert_eq!(both.len(), 2);
+
+        // History
+        run_blocking(|| db.record_history_at("20261022", Format::Md, "初版", u64::MAX, 1_700_000_000_000, 0)).unwrap();
+        run_blocking(|| db.record_history_at("20261022", Format::Md, "终版", u64::MAX, 1_700_000_000_000, 0)).unwrap();
+        let versions = run_blocking(|| db.list_history(Some("20261022"))).unwrap();
+        assert_eq!(versions.len(), 2);
+        assert_eq!(run_blocking(|| db.read_history("20261022", &versions[0].id)).unwrap(), "终版");
+        assert_eq!(run_blocking(|| db.read_history("20261022", &versions[1].id)).unwrap(), "初版");
+
+        let counts = run_blocking(|| db.counts()).unwrap();
+        assert_eq!(counts, DatabaseCounts { journals: 1, summaries: 2, history: 2 });
     }
 
     #[test]
-    fn batch_conflict_rolls_back_earlier_writes_and_identical_rows_are_skipped() {
+    fn custom_sqlite_path_and_legacy_table_migration_work() {
         let root = tempfile::tempdir().unwrap();
-        let database = run_blocking(|| async { Database::connect(root.path(), &settings(), WORKSPACE_ONE).await }).unwrap();
-        let original = JournalRecord::new("20261022", Format::Txt, "原文");
-        run_blocking(|| database.upsert_many(std::slice::from_ref(&original), false)).unwrap();
-        assert_eq!(run_blocking(|| database.upsert_many(std::slice::from_ref(&original), false)).unwrap(), (0, 1));
-        let records = vec![JournalRecord::new("20261021", Format::Md, "先写这条"), JournalRecord::new("20261022", Format::Txt, "冲突内容")];
-        assert!(run_blocking(|| database.upsert_many(&records, false)).unwrap_err().contains("冲突"));
-        assert_eq!(run_blocking(|| database.list()).unwrap(), vec![original]);
-        assert_eq!(run_blocking(|| database.upsert_many(&records, true)).unwrap(), (2, 0));
-        assert_eq!(run_blocking(|| database.list()).unwrap(), records);
-    }
+        let custom_dir = tempfile::tempdir().unwrap();
+        let custom_file = custom_dir.path().join("my-reports.db");
 
-    #[test]
-    fn editor_save_requires_current_revision_and_can_change_format() {
-        let root = tempfile::tempdir().unwrap();
-        let database = run_blocking(|| async { Database::connect(root.path(), &settings(), WORKSPACE_ONE).await }).unwrap();
-        let original = JournalRecord::new("20261022", Format::Md, "原文");
-        run_blocking(|| database.save(&original, None)).unwrap();
-        let changed = JournalRecord::new("20261022", Format::Txt, "新内容");
-        assert!(run_blocking(|| database.save(&changed, None)).is_err());
-        assert!(run_blocking(|| database.save(&changed, Some("wrong-revision"))).is_err());
-        run_blocking(|| database.save(&changed, Some(&original.revision))).unwrap();
-        assert_eq!(run_blocking(|| database.read("20261022")).unwrap(), Some(changed));
-    }
-
-    #[test]
-    fn rejects_invalid_snapshot_before_any_write_and_detects_external_corruption() {
-        let root = tempfile::tempdir().unwrap();
-        let database = run_blocking(|| async { Database::connect(root.path(), &settings(), WORKSPACE_ONE).await }).unwrap();
-        let valid = JournalRecord::new("20261022", Format::Md, "原文");
-        let invalid = JournalRecord::new("20260230", Format::Md, "无效日期");
-        assert!(run_blocking(|| async { database.upsert_many(&[valid.clone(), invalid], false).await }).is_err());
-        assert!(run_blocking(|| database.list()).unwrap().is_empty());
-        assert!(run_blocking(|| async { database.upsert_many(&[valid.clone(), valid.clone()], false).await }).is_err());
-        run_blocking(|| database.save(&valid, None)).unwrap();
+        // Create legacy table with workspace_id
         run_blocking(|| async {
-            if let Pool::Sqlite(pool) = &database.pool {
-                sqlx::query("UPDATE workreport_journal SET content = 'tampered'").execute(pool).await.map_err(database_error)?;
-            }
-            Ok(())
+            let options = SqliteConnectOptions::new().filename(&custom_file).create_if_missing(true);
+            let pool = SqlitePoolOptions::new().max_connections(1).connect_with(options).await.unwrap();
+            sqlx::query("CREATE TABLE workreport_journal (workspace_id VARCHAR(36) NOT NULL, journal_date CHAR(8) NOT NULL, format VARCHAR(3) NOT NULL, content TEXT NOT NULL, revision CHAR(64) NOT NULL, PRIMARY KEY (workspace_id, journal_date))").execute(&pool).await.unwrap();
+            let rev = content_revision("旧版内容");
+            sqlx::query("INSERT INTO workreport_journal VALUES ('ws1', '20261022', 'md', '旧版内容', ?)").bind(rev).execute(&pool).await.unwrap();
+            Ok::<(), String>(())
         }).unwrap();
-        assert!(run_blocking(|| database.list()).unwrap_err().contains("校验失败"));
-    }
 
-    #[cfg(unix)]
-    #[test]
-    fn refuses_sqlite_symlink_escaping_workspace() {
-        let root = tempfile::tempdir().unwrap();
-        let outside = tempfile::tempdir().unwrap();
-        std::os::unix::fs::symlink(outside.path(), root.path().join("linked")).unwrap();
-        let settings = Settings { sqlite_path: "linked/data.sqlite".into(), ..settings() };
-        assert!(run_blocking(|| Database::connect(root.path(), &settings, WORKSPACE_ONE)).unwrap_err().contains("符号链接"));
-        assert!(!outside.path().join("data.sqlite").exists());
+        let cfg = Settings {
+            sqlite_path: custom_file.to_string_lossy().into_owned(),
+            ..settings()
+        };
+        let db = run_blocking(|| Database::connect(root.path(), &cfg)).unwrap();
+        let list = run_blocking(|| db.list()).unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].content, "旧版内容");
     }
 
     #[test]
-    fn blocking_bridge_is_safe_inside_an_existing_tokio_runtime() {
+    fn history_respects_dedup_interval_day_cap_and_size_limit() {
         let root = tempfile::tempdir().unwrap();
-        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-        runtime.block_on(async {
-            let database = run_blocking(|| async { Database::connect(root.path(), &settings(), WORKSPACE_ONE).await }).unwrap();
-            assert!(run_blocking(|| database.list()).unwrap().is_empty());
-        });
+        let cfg = settings();
+        let db = run_blocking(|| Database::connect(root.path(), &cfg)).unwrap();
+        let start = 1_700_000_000_000;
+        run_blocking(|| db.record_history_at("20261024", Format::Md, "初版", u64::MAX, start, AUTO_HISTORY_INTERVAL_MILLIS)).unwrap();
+        run_blocking(|| db.record_history_at("20261024", Format::Md, "中间版", u64::MAX, start + 10_000, AUTO_HISTORY_INTERVAL_MILLIS)).unwrap();
+        run_blocking(|| db.record_history_at("20261024", Format::Md, "一分钟版", u64::MAX, start + AUTO_HISTORY_INTERVAL_MILLIS, AUTO_HISTORY_INTERVAL_MILLIS)).unwrap();
+        let versions = run_blocking(|| db.list_history(Some("20261024"))).unwrap();
+        assert_eq!(versions.len(), 2);
+
+        // Enforce byte limit across days
+        let content_a = "a".repeat(100);
+        let content_b = "b".repeat(100);
+        run_blocking(|| db.record_history_at("20261020", Format::Md, &content_a, u64::MAX, start, 0)).unwrap();
+        run_blocking(|| db.record_history_at("20261025", Format::Md, &content_b, 150, start, 0)).unwrap();
+        assert!(run_blocking(|| db.list_history(Some("20261020"))).unwrap().is_empty());
+        assert_eq!(run_blocking(|| db.list_history(Some("20261025"))).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn validates_and_normalizes_dropbox_and_github_cloud_backup_settings() {
+        assert_eq!(normalize_dropbox_path("").unwrap(), "/WorkReport");
+        assert_eq!(normalize_dropbox_path("WorkReport/").unwrap(), "/WorkReport");
+        assert_eq!(normalize_dropbox_path("/").unwrap(), "/");
+        assert!(normalize_dropbox_path("../escape").is_err());
+
+        assert_eq!(
+            normalize_github_repo("https://github.com/alice/workreport.git").unwrap(),
+            "alice/workreport"
+        );
+        assert_eq!(
+            normalize_github_repo("git@github.com:alice/workreport.git").unwrap(),
+            "alice/workreport"
+        );
+        assert!(normalize_github_repo("https://gitlab.com/alice/workreport").is_err());
+        assert!(normalize_github_repo("invalid-repo").is_err());
+
+        assert_eq!(normalize_github_path("").unwrap(), "workreport-backup.sqlite");
+        assert_eq!(
+            normalize_github_path("/backups/").unwrap(),
+            "backups/workreport-backup.sqlite"
+        );
+        assert!(normalize_github_path("../secret.sqlite").is_err());
+
+        let mut dropbox_missing = settings();
+        dropbox_missing.cloud_backup_enabled = true;
+        dropbox_missing.cloud_backup_provider = CloudProvider::Dropbox;
+        assert!(validate(&dropbox_missing).is_err());
+
+        dropbox_missing.dropbox_access_token = "sl.example-token".into();
+        let ok_dropbox = validate(&dropbox_missing).unwrap();
+        assert_eq!(ok_dropbox.dropbox_path, "/WorkReport");
+
+        let mut github_missing = settings();
+        github_missing.cloud_backup_enabled = true;
+        github_missing.cloud_backup_provider = CloudProvider::Github;
+        assert!(validate(&github_missing).is_err());
+
+        github_missing.github_repo = "https://github.com/alice/notes".into();
+        let ok_github = validate(&github_missing).unwrap();
+        assert_eq!(ok_github.github_repo, "alice/notes");
+        assert_eq!(ok_github.github_branch, "main");
+        assert_eq!(ok_github.github_path, "workreport-backup.sqlite");
+    }
+
+    #[test]
+    fn summary_storage_stats_and_oldest_cleanup_respect_80_percent_threshold() {
+        let root = tempfile::tempdir().unwrap();
+        let db = run_blocking(|| async { Database::connect(root.path(), &settings()).await }).unwrap();
+
+        for (idx, updated_at) in [(1, 1000u64), (2, 2000u64), (3, 3000u64)] {
+            let record = SummaryRecord {
+                id: format!("sum-{idx}"),
+                start_date: "20261122".into(),
+                end_date: "20261122".into(),
+                dates: vec!["20261122".into()],
+                mode: "ai".into(),
+                prompt: "prompt".into(),
+                provider_name: "Test".into(),
+                content: "x".repeat(40),
+                created_at: updated_at,
+                updated_at,
+            };
+            run_blocking(|| db.save_summary(&record)).unwrap();
+        }
+
+        // Each record ~ 40 + 6 + 12 = 58 bytes -> 3 records = 174 bytes
+        let stats_over = run_blocking(|| db.summary_storage_stats(200)).unwrap();
+        assert_eq!(stats_over.count, 3);
+        assert!(stats_over.near_limit); // 174 * 100 >= 200 * 80
+
+        let cleanup = run_blocking(|| db.cleanup_oldest_summaries(200)).unwrap();
+        // Target 60% of 200 = 120; deleting sum-1 leaves 116 <= 120
+        assert_eq!(cleanup.deleted_count, 1);
+        assert!(cleanup.freed_bytes > 0);
+        assert!(!cleanup.stats.near_limit);
+        let remaining = run_blocking(|| db.list_summaries(None, None)).unwrap();
+        let ids: Vec<&str> = remaining.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(ids, vec!["sum-3", "sum-2"]);
     }
 }

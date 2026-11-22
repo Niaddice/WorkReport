@@ -20,8 +20,6 @@ import { LAYOUT_PRESETS } from './layoutPresets'
 export interface ModuleLayoutOptions {
   /** 读取或保存布局失败时通知页面编排层显示错误。 */
   onError?: (message: string) => void
-  /** 保存时携带当前工作空间路径；后端会校验，避免旧布局写进新空间。 */
-  workspacePath?: () => string | null
 }
 
 /**
@@ -30,8 +28,8 @@ export interface ModuleLayoutOptions {
  * - 布局是一棵可嵌套的分栏树，叶子是模块；
  * - 添加模块追加到最右侧，拖放到其他模块上会生成左右/上下分栏；
  * - 分栏间隙可拖动改变比例；
- * - 所有修改先归一化再写入工作空间的 workreport.json；
- * - 工作空间切换时用 revision 丢弃迟到的读写，避免旧布局写进新空间。
+ * - 所有修改先归一化再写入应用配置目录的 workreport.json；
+ * - 用 revision 丢弃迟到的读写，避免旧布局覆盖新快照。
  */
 export function useModuleLayout(options: ModuleLayoutOptions = {}) {
   const preferences = ref<UiPreferences>(cloneUiPreferences(DEFAULT_UI_PREFERENCES))
@@ -81,19 +79,16 @@ export function useModuleLayout(options: ModuleLayoutOptions = {}) {
 
   function persist() {
     const token = revision
-    const workspacePath = options.workspacePath?.() ?? null
-    if (!workspacePath) return
     const snapshot = cloneUiPreferences(preferences.value)
     pendingSaves++
     saving.value = true
     saveChain = saveChain
       .then(async () => {
-        // 排队期间切换了工作空间或又有更新的布局，就丢弃这次旧快照。
-        if (token !== revision || workspacePath !== (options.workspacePath?.() ?? null)) return
+        if (token !== revision) return
         try {
-          await uiPreferencesApi.save(snapshot, workspacePath)
+          await uiPreferencesApi.save(snapshot)
         } catch (cause) {
-          if (token === revision && workspacePath === (options.workspacePath?.() ?? null)) report(cause)
+          if (token === revision) report(cause)
         }
       })
       .finally(() => {

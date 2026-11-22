@@ -2,6 +2,7 @@
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, useId, watch, type CSSProperties } from 'vue'
 import DOMPurify from 'dompurify'
 import { isTauri } from '@tauri-apps/api/core'
+import { save } from '@tauri-apps/plugin-dialog'
 import {
   PhTextH,
   PhTextB,
@@ -12,6 +13,7 @@ import {
   PhCheck,
   PhCircleNotch,
   PhDotsThree,
+  PhDownloadSimple,
   PhTextItalic,
   PhTextStrikethrough,
   PhListNumbers,
@@ -62,7 +64,7 @@ import { DEFAULT_EDITOR_SETTINGS, type EditorSettings } from '../lib/settingsDra
 import type { GitRepository } from '../lib/useGit'
 
 const moduleContext = inject(MODULE_CONTEXT, null)
-const moduleToolsMode = computed(() => moduleContext?.moduleToolsMode?.value ?? 'floating')
+const moduleToolsMode = computed(() => moduleContext?.moduleToolsMode?.value ?? 'header')
 const previousJournalButton = ref<InstanceType<typeof PreviousJournalButton>>()
 const journalTemplateButton = ref<InstanceType<typeof JournalTemplateButton>>()
 const gitDraftAnchor = ref<HTMLElement>()
@@ -99,7 +101,7 @@ const resolvedGitRepositories = computed(() => props.gitRepositories ?? moduleCo
 const resolvedAiAvailable = computed(
   () => props.aiAvailable ?? (moduleContext?.ai ? availablePolishProviders.value.length > 0 : true),
 )
-const defaultPolishProviderId = computed(() => moduleContext?.ai.defaultProvider.value?.id ?? '')
+const defaultPolishProviderId = computed(() => moduleContext?.ai?.defaultProvider.value?.id ?? '')
 const availablePolishProviders = computed(() => {
   const ai = moduleContext?.ai
   if (!ai) return []
@@ -114,14 +116,14 @@ const availablePolishProviders = computed(() => {
 const polishProviderId = ref('')
 const resolvedAiProviderName = computed(() => {
   if (availablePolishProviders.value.length > 0) {
-    const selected = moduleContext?.ai.settings.value.providers.find(
+    const selected = moduleContext?.ai?.settings.value.providers.find(
       (provider) => provider.id === polishProviderId.value,
     )
     if (selected?.name) return selected.name
   }
-  return moduleContext?.ai.defaultProvider.value?.name || (resolvedAiAvailable.value ? '默认 AI' : '')
+  return moduleContext?.ai?.defaultProvider.value?.name || (resolvedAiAvailable.value ? '默认 AI' : '')
 })
-const resolvedPolishPreference = computed(() => moduleContext?.ai.settings.value.generationPreference?.trim() || '')
+const resolvedPolishPreference = computed(() => moduleContext?.ai?.settings.value.generationPreference?.trim() || '')
 const resolvedPolishDefaultPrompt = computed(() => resolvedPolishPreference.value || DEFAULT_POLISH_PROMPT)
 const emit = defineEmits<{
   edit: [content: string, forceHistory?: boolean]
@@ -459,11 +461,35 @@ const status = computed(() => {
   if (props.error && props.dirty) return '保存失败，草稿已保留'
   if (props.dirty) return '等待保存…'
   if (justSaved.value) return '已自动保存'
-  if (props.storageMode === 'database') return '已保存到数据库'
-  if (props.document?.backupWarning) return '文件已保存，数据库备份待重试'
-  if (props.storageMode === 'dual') return '已保存到文件与数据库'
-  return '已保存到工作空间'
+  return '已保存到数据库'
 })
+
+async function exportJournal() {
+  const doc = props.document
+  if (!doc || !hasContent.value) return
+  if (!isTauri()) {
+    pushMessage({ tone: 'error', text: '请在桌面应用中导出日报文件。' })
+    return
+  }
+  const format = doc.format === 'md' ? 'md' : 'txt'
+  try {
+    const targetPath = await save({
+      title: '导出当前日报',
+      defaultPath: `${props.date}.${format}`,
+      filters: [
+        {
+          name: format === 'md' ? 'Markdown 文件' : '纯文本文件',
+          extensions: [format],
+        },
+      ],
+    })
+    if (!targetPath) return
+    await api.exportFile(targetPath, props.content)
+    pushMessage({ tone: 'success', text: '日报已导出到本地文件。' })
+  } catch (cause) {
+    pushMessage({ tone: 'error', text: `导出日报失败：${String(cause)}` })
+  }
+}
 
 const saveTooltip = computed(() => {
   if (props.savedAt) {
@@ -1054,7 +1080,7 @@ function closePolishDialog() {
 }
 function configurePolishAi() {
   closePolishDialog()
-  moduleContext?.actions.openAiSettings()
+  moduleContext?.actions?.openAiSettings()
 }
 function applyPolishResult() {
   if (!polishSession.value || !polishResult.value.trim()) return
@@ -1221,14 +1247,23 @@ useRegisterPanelTools(() => {
     })
   }
   if (hasContent.value) {
-    items.push({
-      id: 'copy-draft',
-      label: copied.value ? '已复制' : props.filePath ? '复制文件内容' : '复制日报',
-      icon: copied.value ? PhCheck : PhCopy,
-      active: copied.value,
-      disabled: props.disabled,
-      onClick: () => void copyDraft(),
-    })
+    items.push(
+      {
+        id: 'copy-draft',
+        label: copied.value ? '已复制' : props.filePath ? '复制文件内容' : '复制日报',
+        icon: copied.value ? PhCheck : PhCopy,
+        active: copied.value,
+        disabled: props.disabled,
+        onClick: () => void copyDraft(),
+      },
+      {
+        id: 'export-draft',
+        label: '导出为文件…',
+        icon: PhDownloadSimple,
+        disabled: props.disabled,
+        onClick: () => void exportJournal(),
+      },
+    )
   }
   return items
 })
@@ -1438,6 +1473,17 @@ useRegisterPanelTools(() => {
                 <Transition name="button-label" mode="out-in"
                   ><PhCheck v-if="copied" key="copied" :size="14" /><PhCopy v-else key="copy" :size="14"
                 /></Transition>
+              </button>
+              <button
+                v-if="hasContent && !filePath"
+                type="button"
+                class="editor-tool-button export-icon"
+                title="导出为本地文件"
+                aria-label="导出为本地文件"
+                :disabled="disabled"
+                @click="exportJournal"
+              >
+                <PhDownloadSimple :size="14" aria-hidden="true" />
               </button>
             </div>
             <template v-else>
