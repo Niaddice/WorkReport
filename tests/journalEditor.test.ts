@@ -97,6 +97,88 @@ async function resizeToolbar(wrapper: VueWrapper, width: number, gap = 0) {
   await flushPromises()
 }
 
+describe('TXT editor tab input', () => {
+  it.each([
+    { content: '', start: 0, end: 0, expected: '\t', caret: 1 },
+    { content: '中文📝内容', start: 4, end: 4, expected: '中文📝\t内容', caret: 5 },
+    { content: '前📝选中后', start: 1, end: 5, expected: '前\t后', caret: 2 },
+  ])('inserts a tab between offsets $start and $end and keeps TXT focus', async (test) => {
+    const wrapper = await mountEditor(test.content, 'txt')
+    const input = wrapper.get<HTMLTextAreaElement>('textarea').element
+    input.focus()
+    input.setSelectionRange(test.start, test.end)
+    const event = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
+
+    input.dispatchEvent(event)
+    await flushPromises()
+
+    expect(event.defaultPrevented).toBe(true)
+    expect(input.value).toBe(test.expected)
+    expect(wrapper.props('content')).toBe(test.expected)
+    expect(wrapper.emitted('edit')).toEqual([[test.expected, true]])
+    expect(input.selectionStart).toBe(test.caret)
+    expect(input.selectionEnd).toBe(test.caret)
+    expect(document.activeElement).toBe(input)
+    expect(wrapper.get<HTMLButtonElement>('.editor-body-tools .journal-template-trigger').element.tabIndex).toBe(0)
+  })
+
+  it('keeps consecutive tabs at the caret before the parent acknowledges the edits', async () => {
+    const wrapper = await mountEditor('首尾', 'txt')
+    await wrapper.setProps({ onEdit: undefined })
+    const input = wrapper.get<HTMLTextAreaElement>('textarea').element
+    input.focus()
+    input.setSelectionRange(1, 1)
+
+    for (let index = 0; index < 2; index++) {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }))
+    }
+
+    expect(wrapper.emitted('edit')).toEqual([
+      ['首\t尾', true],
+      ['首\t\t尾', true],
+    ])
+    await wrapper.setProps({ content: '首\t\t尾' })
+    expect(input.value).toBe('首\t\t尾')
+    expect(input.selectionStart).toBe(3)
+    expect(input.selectionEnd).toBe(3)
+    expect(document.activeElement).toBe(input)
+  })
+
+  it('preserves modified Tab navigation and input method composition', async () => {
+    const wrapper = await mountEditor('原文', 'txt')
+    const input = wrapper.get<HTMLTextAreaElement>('textarea').element
+    for (const options of [
+      { shiftKey: true },
+      { ctrlKey: true },
+      { metaKey: true },
+      { altKey: true },
+      { isComposing: true },
+      { keyCode: 229 },
+    ]) {
+      const event = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true, ...options })
+      input.dispatchEvent(event)
+      expect(event.defaultPrevented).toBe(false)
+      expect(input.value).toBe('原文')
+    }
+    expect(wrapper.emitted('edit')).toBeUndefined()
+  })
+
+  it('does not edit a disabled textarea or a key event that has already been handled', async () => {
+    const wrapper = await mountEditor('原文', 'txt')
+    const input = wrapper.get<HTMLTextAreaElement>('textarea').element
+    const handled = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
+    handled.preventDefault()
+    input.dispatchEvent(handled)
+    await wrapper.setProps({ disabled: true })
+    const disabled = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
+    input.dispatchEvent(disabled)
+
+    expect(disabled.defaultPrevented).toBe(false)
+    expect(input.value).toBe('原文')
+    expect(wrapper.emitted('edit')).toBeUndefined()
+  })
+})
+
 describe('editor focus after a temporary refresh', () => {
   it.each(['md', 'txt'] as const)(
     'restores %s focus and selection after the refresh disables the editor',

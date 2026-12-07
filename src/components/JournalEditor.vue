@@ -602,6 +602,17 @@ function onInput(event: Event) {
   emit('edit', (event.target as HTMLTextAreaElement).value)
   scrollSync.captureEditor()
 }
+function onTextTab(event: KeyboardEvent) {
+  if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || props.disabled) return
+  event.preventDefault()
+  event.stopPropagation()
+  const input = event.currentTarget as HTMLTextAreaElement
+  const start = input.selectionStart
+  input.value = `${input.value.slice(0, start)}\t${input.value.slice(input.selectionEnd)}`
+  input.setSelectionRange(start + 1, start + 1)
+  emit('edit', input.value, true)
+  scrollSync.captureEditor()
+}
 function onRichEdit(content: string, forceHistory = false) {
   emit('edit', content, forceHistory)
   scrollSync.captureEditor()
@@ -1374,6 +1385,7 @@ useRegisterPanelTools(() => {
               :aria-label="filePath ? '文件文本内容' : '日报文本内容'"
               :placeholder="filePath ? '编辑文件内容…' : '写下今天的工作…'"
               @input="onInput"
+              @keydown.tab.exact="onTextTab"
               @select="updateSelectedTextState"
               @keyup="updateSelectedTextState"
               @mouseup="updateSelectedTextState"
