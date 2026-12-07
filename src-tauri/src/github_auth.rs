@@ -346,7 +346,6 @@ mod tests {
 
     #[cfg(unix)]
     fn fake_cli(directory: &Path, login: &str) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
         let path = directory.join("gh");
         let script = format!(r#"#!/bin/sh
 case "$*" in
@@ -362,8 +361,7 @@ case "$*" in
   *) exit 4 ;;
 esac
 "#);
-        std::fs::write(&path, script).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        crate::test_support::write_executable(&path, script).unwrap();
         path
     }
 

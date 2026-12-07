@@ -2269,11 +2269,9 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn cli_receives_the_saved_preference_and_original_report() {
-        use std::os::unix::fs::PermissionsExt;
         let root = tempfile::tempdir().unwrap();
         let executable = root.path().join("mock-cli");
-        fs::write(&executable, "#!/bin/sh\n/bin/cat\n").unwrap();
-        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+        crate::test_support::write_executable(&executable, "#!/bin/sh\n/bin/cat\n").unwrap();
         let provider = Provider {
             id: "mock".into(),
             name: "Mock CLI".into(),
@@ -2340,11 +2338,9 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn cursor_and_grok_list_models_with_their_documented_command() {
-        use std::os::unix::fs::PermissionsExt;
         let root = tempfile::tempdir().unwrap();
         let executable = root.path().join("mock-cli");
-        fs::write(&executable, "#!/bin/sh\n[ \"$1\" = models ] || exit 4\nprintf 'auto - Auto\\ngrok-4.7 - Grok\\n'\n").unwrap();
-        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+        crate::test_support::write_executable(&executable, "#!/bin/sh\n[ \"$1\" = models ] || exit 4\nprintf 'auto - Auto\\ngrok-4.7 - Grok\\n'\n").unwrap();
         for kind in [ProviderKind::Cursor, ProviderKind::Grok] {
             let models = list_cli_models(&kind, executable.to_str().unwrap()).await.unwrap();
             assert_eq!(models.len(), 2);
@@ -2354,19 +2350,17 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn cursor_completion_uses_ask_mode_stdin_and_returns_only_the_final_result() {
-        use std::os::unix::fs::PermissionsExt;
         let root = tempfile::tempdir().unwrap();
         let executable = root.path().join("mock-cursor");
         let args_file = root.path().join("args.txt");
         let prompt_file = root.path().join("prompt.txt");
         let config_file = root.path().join("config.json");
-        fs::write(&executable, format!(r#"#!/bin/sh
+        crate::test_support::write_executable(&executable, format!(r#"#!/bin/sh
 printf '%s\n' "$@" > '{}'
 cat > '{}'
 cat .cursor/cli.json > '{}'
 printf '%s' '{{"type":"result","subtype":"success","is_error":false,"result":"润色后的正文"}}'
 "#, args_file.display(), prompt_file.display(), config_file.display())).unwrap();
-        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
         let provider = Provider { id: "cursor".into(), name: "Cursor".into(), kind: ProviderKind::Cursor,
             executable: executable.to_string_lossy().into_owned(), model: "composer-2".into(), base_url: String::new(), api_key: String::new() };
         assert_eq!(cli_completion(&provider, "只处理传入文字", "测试").await.unwrap(), "润色后的正文");
@@ -2381,14 +2375,12 @@ printf '%s' '{{"type":"result","subtype":"success","is_error":false,"result":"�
     #[cfg(unix)]
     #[tokio::test]
     async fn cursor_failure_json_never_returns_error_details_as_generated_text() {
-        use std::os::unix::fs::PermissionsExt;
         let root = tempfile::tempdir().unwrap();
         let executable = root.path().join("mock-cursor");
-        fs::write(&executable, r#"#!/bin/sh
+        crate::test_support::write_executable(&executable, r#"#!/bin/sh
 cat >/dev/null
 printf '%s' '{"type":"result","subtype":"error","is_error":true,"result":"secret-token"}'
 "#).unwrap();
-        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
         let provider = Provider { id: "cursor".into(), name: "Cursor".into(), kind: ProviderKind::Cursor,
             executable: executable.to_string_lossy().into_owned(), model: String::new(), base_url: String::new(), api_key: String::new() };
         let error = cli_completion(&provider, "请求正文", "测试").await.unwrap_err();
@@ -2397,12 +2389,11 @@ printf '%s' '{"type":"result","subtype":"error","is_error":true,"result":"secret
     #[cfg(unix)]
     #[tokio::test]
     async fn grok_completion_passes_single_prompt_literally_and_disables_tools_and_updates() {
-        use std::os::unix::fs::PermissionsExt;
         let root = tempfile::tempdir().unwrap();
         let executable = root.path().join("mock-grok");
         let prompt_file = root.path().join("prompt.txt");
         let args_file = root.path().join("args.txt");
-        fs::write(&executable, format!(r#"#!/bin/sh
+        crate::test_support::write_executable(&executable, format!(r#"#!/bin/sh
 printf '%s\n' "$@" > '{}'
 while [ "$#" -gt 0 ]; do
   if [ "$1" = '-p' ]; then shift; printf '%s' "$1" > '{}'; fi
@@ -2410,7 +2401,6 @@ while [ "$#" -gt 0 ]; do
 done
 printf '生成的日报'
 "#, args_file.display(), prompt_file.display())).unwrap();
-        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
         let provider = Provider { id: "grok".into(), name: "Grok Build".into(), kind: ProviderKind::Grok,
             executable: executable.to_string_lossy().into_owned(), model: "grok-4.7".into(), base_url: String::new(), api_key: String::new() };
         let prompt = "正文含空格与\n换行、$(touch SHOULD_NOT_EXIST) 和 `whoami`";
@@ -2468,15 +2458,13 @@ printf '生成的日报'
     #[cfg(unix)]
     #[tokio::test]
     async fn lists_visible_models_from_codex_cli() {
-        use std::os::unix::fs::PermissionsExt;
         let root = tempfile::tempdir().unwrap();
         let executable = root.path().join("mock-codex");
-        fs::write(
+        crate::test_support::write_executable(
             &executable,
             "#!/bin/sh\n[ \"$1\" = \"debug\" ] || exit 4\n[ \"$2\" = \"models\" ] || exit 4\nprintf '%s' '{\"models\":[{\"slug\":\"gpt-a\",\"display_name\":\"GPT A\",\"visibility\":\"list\",\"supported_in_api\":true},{\"slug\":\"hidden\",\"visibility\":\"hide\",\"supported_in_api\":true}]}'\n",
         )
         .unwrap();
-        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
         let models = list_cli_models(&ProviderKind::Codex, executable.to_str().unwrap())
             .await
             .unwrap();
@@ -2487,15 +2475,13 @@ printf '生成的日报'
     #[cfg(unix)]
     #[tokio::test]
     async fn lists_opencode_models_from_cli() {
-        use std::os::unix::fs::PermissionsExt;
         let root = tempfile::tempdir().unwrap();
         let executable = root.path().join("mock-opencode");
-        fs::write(
+        crate::test_support::write_executable(
             &executable,
             "#!/bin/sh\n[ \"$1\" = \"models\" ] || exit 4\nprintf 'opencode/model-a\\nanthropic/model-b\\nnot-a-model\\n'\n",
         )
         .unwrap();
-        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
         let models = list_cli_models(&ProviderKind::Opencode, executable.to_str().unwrap())
             .await
             .unwrap();
@@ -2506,11 +2492,9 @@ printf '生成的日报'
     #[cfg(unix)]
     #[tokio::test]
     async fn reports_cli_model_listing_failure_without_echoing_stderr() {
-        use std::os::unix::fs::PermissionsExt;
         let root = tempfile::tempdir().unwrap();
         let executable = root.path().join("mock-codex");
-        fs::write(&executable, "#!/bin/sh\necho 'secret-token' >&2\nexit 7\n").unwrap();
-        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+        crate::test_support::write_executable(&executable, "#!/bin/sh\necho 'secret-token' >&2\nexit 7\n").unwrap();
         let error = list_cli_models(&ProviderKind::Codex, executable.to_str().unwrap())
             .await
             .unwrap_err();
@@ -2520,10 +2504,9 @@ printf '生成的日报'
     #[cfg(unix)]
     #[tokio::test]
     async fn codex_polish_uses_low_latency_flags_and_reads_last_message() {
-        use std::os::unix::fs::PermissionsExt;
         let root = tempfile::tempdir().unwrap();
         let executable = root.path().join("mock-codex");
-        fs::write(
+        crate::test_support::write_executable(
             &executable,
             r#"#!/bin/sh
 dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -2539,7 +2522,6 @@ done
 "#,
         )
         .unwrap();
-        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
         let provider = Provider {
             id: "mock-codex".into(),
             name: "Mock Codex".into(),
@@ -2684,10 +2666,9 @@ done
     #[cfg(unix)]
     #[tokio::test]
     async fn codex_streaming_emits_incremental_agent_message_deltas() {
-        use std::os::unix::fs::PermissionsExt;
         let root = tempfile::tempdir().unwrap();
         let executable = root.path().join("mock-codex-stream");
-        fs::write(
+        crate::test_support::write_executable(
             &executable,
             r#"#!/bin/sh
 out=""
@@ -2709,7 +2690,6 @@ printf '你好，日报已完成。' > "$out"
 "#,
         )
         .unwrap();
-        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
         let provider = Provider {
             id: "mock-codex-stream".into(),
             name: "Codex 客户端".into(),

@@ -15,6 +15,8 @@ mod icloud_backup;
 mod network;
 mod report_export;
 mod settings;
+#[cfg(all(test, unix))]
+mod test_support;
 mod ui;
 mod updates;
 mod workspace;
