@@ -12,6 +12,7 @@ import {
   excelTemplateName,
   loadRecentExcelTemplates,
   rememberExcelTemplate,
+  reportDateRange,
   reportOverlapsRange,
   validExcelDates,
   type ExcelExportFile,
@@ -174,6 +175,7 @@ const visibleExports = computed(() => {
   const current = dates.value
   return exports.value.filter((file) => reportOverlapsRange(file, current[0]!, current[current.length - 1]!))
 })
+const undatedExportsCount = computed(() => exports.value.filter((file) => !reportDateRange(file)).length)
 const localBlockedReason = computed(() => {
   if (!settings.value.outputDirectory.trim()) return '使用前请先选定 Excel 报告输出目录。'
   if (!validExcelDates(dates.value)) return '请选择有效的日期或日期范围。'
@@ -535,6 +537,12 @@ useRegisterPanelTools(() => [
               </button>
             </li>
           </ul>
+          <p v-if="!exportsLoading && !exportsError && undatedExportsCount" class="excel-exports-state">
+            另有 {{ undatedExportsCount }} 份报告未标注日期，
+            <button type="button" class="text-action" :disabled="directoryOpening" @click="openDirectory">
+              在输出目录查看
+            </button>
+          </p>
         </div>
       </section>
     </div>

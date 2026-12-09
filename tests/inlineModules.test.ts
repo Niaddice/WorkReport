@@ -472,6 +472,71 @@ describe('inline modules', () => {
     wrapper.unmount()
   })
 
+  it('excludes undated legacy exports from the selected day without using their modification date', async () => {
+    const value = context()
+    value.journal.selectedDate.value = '20261208'
+    value.excel.settings.value = { ...value.excel.settings.value, outputDirectory: '/reports' }
+    vi.spyOn(value.excel, 'loadExports').mockResolvedValue(true)
+    const wrapper = mountWithContext(ExcelModule, value)
+    try {
+      await flushPromises()
+      value.excel.exports.value = [
+        {
+          filename: '外包人员工作周报-张三-20261114.xlsx',
+          path: '/reports/外包人员工作周报-张三-20261114.xlsx',
+          modified: Date.UTC(2026, 10, 14, 8, 34),
+          size: 11000,
+        },
+        {
+          filename: '当前项目成果.xlsx',
+          path: '/reports/当前项目成果.xlsx',
+          modified: Date.UTC(2026, 11, 9),
+          size: 100,
+          startDate: '20261208',
+          endDate: '20261208',
+        },
+        {
+          filename: '报告_20261114-20261114_old.xlsx',
+          path: '/reports/报告_20261114-20261114_old.xlsx',
+          modified: Date.UTC(2026, 11, 8),
+          size: 100,
+        },
+        {
+          filename: '未标注日期.xlsx',
+          path: '/reports/未标注日期.xlsx',
+          modified: Date.UTC(2026, 11, 8),
+          size: 100,
+        },
+      ]
+      await nextTick()
+      const visible = () => wrapper.findAll('.excel-export-name').map((item) => item.text())
+      expect(wrapper.get('.excel-module-range').text()).toContain('2026 年 12 月 8 日')
+      expect(visible()).toEqual(['当前项目成果.xlsx'])
+      const undatedNotice = wrapper.findAll('.excel-exports-state').find((item) => item.text().includes('未标注日期'))!
+      expect(undatedNotice.text()).toContain('2 份报告未标注日期')
+      await undatedNotice.get('button').trigger('click')
+      expect(value.actions.openExcelOutputDirectory).toHaveBeenCalledTimes(1)
+
+      value.journal.selectedDate.value = '20261114'
+      await nextTick()
+      expect(visible()).toEqual(['报告_20261114-20261114_old.xlsx'])
+
+      value.journal.selectedDate.value = '20261209'
+      await nextTick()
+      expect(visible()).toEqual([])
+      expect(wrapper.get('.excel-exports-state').text()).toContain('没有对应的报告')
+
+      value.journal.selectedDate.value = '20261208'
+      value.excel.exports.value = value.excel.exports.value.slice(0, 1)
+      await nextTick()
+      expect(visible()).toEqual([])
+      expect(wrapper.get('.excel-exports-state').text()).toContain('当前选择日期没有对应的报告')
+      expect(wrapper.get('.excel-exports-content').text()).toContain('1 份报告未标注日期')
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
   it('generates the full selected range across weeks after confirmation', async () => {
     const value = configuredExcelContext()
     const dates = [

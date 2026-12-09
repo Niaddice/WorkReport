@@ -171,7 +171,7 @@ export function reportOverlapsRange(
   end: string,
 ): boolean {
   const range = reportDateRange(file)
-  return !range || (range.start <= end && range.end >= start)
+  return !!range && range.start <= end && range.end >= start
 }
 
 function readPreviewSettings(): ExcelSettings {

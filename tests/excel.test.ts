@@ -134,8 +134,16 @@ describe('report range overlap', () => {
     expect(reportOverlapsRange(report, '20261101', '20261130')).toBe(true)
     expect(reportOverlapsRange(report, '20261001', '20261231')).toBe(true)
   })
-  it('keeps unrecognised files visible regardless of the range', () => {
-    expect(reportOverlapsRange('week.xlsx', '20261026', '20261101')).toBe(true)
+  it('does not associate files without a report date range with every selection', () => {
+    expect(reportOverlapsRange('week.xlsx', '20261026', '20261101')).toBe(false)
+    expect(reportOverlapsRange('外包人员工作周报-张三-20261114.xlsx', '20261208', '20261208')).toBe(false)
+    expect(
+      reportOverlapsRange(
+        { filename: '自定义报告.xlsx', startDate: '20260229', endDate: '20260301' },
+        '20261208',
+        '20261208',
+      ),
+    ).toBe(false)
   })
   it('hides reports from a different week', () => {
     expect(reportOverlapsRange('周报_20261019-20261025_old.xlsx', '20261026', '20261101')).toBe(false)
