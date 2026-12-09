@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { isTauri } from '@tauri-apps/api/core'
 import { PhBroom, PhClockCounterClockwise, PhFloppyDisk, PhWarning } from '@phosphor-icons/vue'
 import AiSummaryDialog from '../AiSummaryDialog.vue'
+import ExcelReportDialog from '../ExcelReportDialog.vue'
 import SummaryGenerationDialog from '../SummaryGenerationDialog.vue'
 import SummaryHistoryDialog from '../SummaryHistoryDialog.vue'
 import SummaryIntersectingDrawer from '../SummaryIntersectingDrawer.vue'
@@ -643,46 +644,49 @@ watch(
       </div>
     </div>
     <div class="summary-module-panel">
-      <AiSummaryDialog
-        inline
-        :visible="true"
-        :prepared="!!activeSaved || prepared"
-        :preparing="preparing"
-        :prepare-error="prepareError"
-        :ai-available="aiConfigured"
-        :generating="summaryGenerating"
-        :elapsed-seconds="summaryElapsedSeconds"
-        :dates="displayedDates"
-        :result="displayedResult"
-        :error="activeSaved ? '' : prepared ? summaryError : ''"
-        :provider="displayedProvider"
-        :mode="displayedMode"
-        :output-loading="outputLoading"
-        :output-exporting="outputExporting"
-        :output-error="outputError"
-        :excel-enabled="false"
-        :excel-preparing="false"
-        :excel-exporting="false"
-        :excel-blocked-reason="''"
-        :excel-result="null"
-        :excel-preview="null"
-        :excel-error="''"
-        can-direct-organize
-        :can-switch-merged="!!activeSaved || directKind === 'organized'"
-        @close="stopSummary"
-        @ai="openGeneration"
-        @direct-organize="runDirectOrganizedSummary"
-        @switch-merged="switchToMergedSummary"
-        @configure-ai="actions.openAiSettings"
-        @export="handleExport"
-        @excel="noop"
-        @excel-unavailable="noop"
-        @cancel-excel="noop"
-        @confirm-excel="noop"
-        @discard-excel="noop"
-        @regenerate-excel="noop"
-        @open-excel-directory="noop"
-      />
+      <ExcelReportDialog v-slot="{ tools }">
+        <AiSummaryDialog
+          :additional-tools="tools"
+          inline
+          :visible="true"
+          :prepared="!!activeSaved || prepared"
+          :preparing="preparing"
+          :prepare-error="prepareError"
+          :ai-available="aiConfigured"
+          :generating="summaryGenerating"
+          :elapsed-seconds="summaryElapsedSeconds"
+          :dates="displayedDates"
+          :result="displayedResult"
+          :error="activeSaved ? '' : prepared ? summaryError : ''"
+          :provider="displayedProvider"
+          :mode="displayedMode"
+          :output-loading="outputLoading"
+          :output-exporting="outputExporting"
+          :output-error="outputError"
+          :excel-enabled="false"
+          :excel-preparing="false"
+          :excel-exporting="false"
+          :excel-blocked-reason="''"
+          :excel-result="null"
+          :excel-preview="null"
+          :excel-error="''"
+          can-direct-organize
+          :can-switch-merged="!!activeSaved || directKind === 'organized'"
+          @close="stopSummary"
+          @ai="openGeneration"
+          @direct-organize="runDirectOrganizedSummary"
+          @switch-merged="switchToMergedSummary"
+          @configure-ai="actions.openAiSettings"
+          @export="handleExport"
+          @excel="noop"
+          @excel-unavailable="noop"
+          @cancel-excel="noop"
+          @confirm-excel="noop"
+          @discard-excel="noop"
+          @regenerate-excel="noop"
+          @open-excel-directory="noop"
+        />
+      </ExcelReportDialog>
     </div>
     <SummaryIntersectingDrawer
       :open="drawerOpen"

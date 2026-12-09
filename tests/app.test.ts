@@ -424,7 +424,6 @@ describe('function rail', () => {
       '日历',
       '编辑',
       '数据概览',
-      'Excel报告',
       '总结',
       'Git',
       '布局',

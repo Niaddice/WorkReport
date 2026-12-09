@@ -41,19 +41,6 @@ export interface ExcelPreview {
   }[]
   sheets: ExcelSheetPreviewData[]
 }
-export interface ExcelExportFile {
-  filename: string
-  path: string
-  modified: number
-  size: number
-  startDate?: string
-  endDate?: string
-}
-export interface ExcelExportPreview {
-  filename: string
-  path: string
-  sheets: ExcelSheetPreviewData[]
-}
 export const EXCEL_STORAGE_KEY = 'work-report.excel-preview'
 export const RECOMMENDED_EXCEL_CONTENT_PROMPT =
   '根据所选日期的日报，按项目归类整理工作成果、进展、问题和下一步计划，保留事实、数字和完成状态。输出清晰、可核对的 Markdown 正文，不包含 Excel 单元格坐标或填表规则。'
@@ -148,32 +135,6 @@ export function validExcelDates(dates: string[]): boolean {
   return true
 }
 
-export function reportDateRange(
-  file: string | Pick<ExcelExportFile, 'filename' | 'startDate' | 'endDate'>,
-): { start: string; end: string } | null {
-  if (
-    typeof file !== 'string' &&
-    file.startDate &&
-    file.endDate &&
-    validExcelDates([file.startDate, file.endDate]) &&
-    file.startDate <= file.endDate
-  )
-    return { start: file.startDate, end: file.endDate }
-  const filename = typeof file === 'string' ? file : file.filename
-  const match = /^(?:总结|周报|报告|Excel报告)_(\d{8})-(\d{8})_/.exec(filename)
-  if (!match || !validExcelDates([match[1]!, match[2]!]) || match[1]! > match[2]!) return null
-  return { start: match[1]!, end: match[2]! }
-}
-
-export function reportOverlapsRange(
-  file: string | Pick<ExcelExportFile, 'filename' | 'startDate' | 'endDate'>,
-  start: string,
-  end: string,
-): boolean {
-  const range = reportDateRange(file)
-  return !!range && range.start <= end && range.end >= start
-}
-
 function readPreviewSettings(): ExcelSettings {
   const saved = globalThis.localStorage.getItem(EXCEL_STORAGE_KEY)
   if (!saved) return cloneExcelSettings(DEFAULT_EXCEL_SETTINGS)
@@ -200,20 +161,12 @@ export function useExcel() {
   const previewPrompt = ref('')
   const result = ref<ExcelExportResult | null>(null)
   const exportError = ref('')
-  const exports = ref<ExcelExportFile[]>([])
-  const exportsLoading = ref(false)
-  const exportsError = ref('')
-  const exportPreview = ref<ExcelExportPreview | null>(null)
-  const previewOpening = ref(false)
-  const previewOpenError = ref('')
   let loadTask: Promise<boolean> | undefined
   let scope = 0
   let requestId = ''
   let exportRevision = 0
-  let exportsRevision = 0
   let contentDates = ''
   let writingPreviewId = ''
-  let exportPreviewRevision = 0
 
   function discardToken(id: string): Promise<void> {
     return isTauri() ? invoke<void>('discard_excel_preview', { previewId: id }).catch(() => {}) : Promise.resolve()
@@ -257,69 +210,14 @@ export function useExcel() {
     return cancel()
   }
 
-  function closeExportPreview() {
-    exportPreviewRevision++
-    exportPreview.value = null
-    previewOpening.value = false
-    previewOpenError.value = ''
-  }
-
-  async function loadExports(): Promise<boolean> {
-    const revision = ++exportsRevision
-    const current = () => revision === exportsRevision
-    exportsError.value = ''
-    if (!isTauri() || !settings.value.outputDirectory.trim()) {
-      exports.value = []
-      exportsLoading.value = false
-      return false
-    }
-    exportsLoading.value = true
-    try {
-      const value = await invoke<ExcelExportFile[]>('list_excel_exports')
-      if (!current()) return false
-      exports.value = Array.isArray(value) ? value : []
-      return true
-    } catch (cause) {
-      if (current()) exportsError.value = `读取已导出报告失败：${String(cause)}`
-      return false
-    } finally {
-      if (current()) exportsLoading.value = false
-    }
-  }
-
-  async function openExport(path: string): Promise<boolean> {
-    if (!isTauri() || !settings.value.outputDirectory.trim()) return false
-    const revision = ++exportPreviewRevision
-    const current = () => revision === exportPreviewRevision
-    previewOpening.value = true
-    previewOpenError.value = ''
-    exportPreview.value = null
-    try {
-      const value = await invoke<ExcelExportPreview>('read_excel_export', { path })
-      if (!current()) return false
-      exportPreview.value = value && Array.isArray(value.sheets) ? value : null
-      return !!exportPreview.value
-    } catch (cause) {
-      if (current()) previewOpenError.value = `读取 Excel 内容失败：${String(cause)}`
-      return false
-    } finally {
-      if (current()) previewOpening.value = false
-    }
-  }
-
   function clearSelection() {
     void cancel()
     result.value = null
     exportError.value = ''
-    closeExportPreview()
   }
 
   function clearExport() {
     clearSelection()
-    exportsRevision++
-    exports.value = []
-    exportsLoading.value = false
-    exportsError.value = ''
   }
 
   function load(): Promise<boolean> {
@@ -354,20 +252,6 @@ export function useExcel() {
     settings.value = cloneExcelSettings(DEFAULT_EXCEL_SETTINGS)
     error.value = ''
     return load()
-  }
-
-  async function saveOutputDirectory(directory: string): Promise<boolean> {
-    if (!isTauri()) return false
-    exportError.value = ''
-    try {
-      const updated = await invoke<ExcelSettings>('save_excel_output_directory', { outputDirectory: directory })
-      acceptSaved(updated)
-      void loadExports()
-      return true
-    } catch (cause) {
-      exportError.value = `设置输出目录失败：${String(cause)}`
-      return false
-    }
   }
 
   async function generateContent(dates: string[], prompt?: string, options?: ExcelGenerationOptions): Promise<boolean> {
@@ -408,7 +292,7 @@ export function useExcel() {
       }
       if (!current()) return false
       if (!settings.value.outputDirectory.trim()) {
-        exportError.value = '使用 Excel 模块前，请先选定输出目录。'
+        exportError.value = '生成 Excel 报告前，请先选定输出目录。'
         return false
       }
       if (!settings.value.enabled) {
@@ -488,7 +372,7 @@ export function useExcel() {
       }
       if (!current()) return false
       if (!settings.value.outputDirectory.trim()) {
-        exportError.value = '使用 Excel 模块前，请先选定输出目录。'
+        exportError.value = '生成 Excel 报告前，请先选定输出目录。'
         return false
       }
       if (!settings.value.enabled) {
@@ -577,7 +461,6 @@ export function useExcel() {
     error,
     load,
     reload,
-    saveOutputDirectory,
     generateContent,
     prepareSelection,
     confirmPreview,
@@ -595,15 +478,6 @@ export function useExcel() {
     exporting,
     result,
     exportError,
-    exports,
-    exportsLoading,
-    exportsError,
-    exportPreview,
-    previewOpening,
-    previewOpenError,
-    loadExports,
-    openExport,
-    closeExportPreview,
     acceptSaved,
   }
 }

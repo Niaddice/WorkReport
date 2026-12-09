@@ -55,6 +55,8 @@ const props = defineProps<{
   excelError: string
   canDirectOrganize?: boolean
   canSwitchMerged?: boolean
+  /** 合并到总结标题栏和浮动下拉中的附加操作。 */
+  additionalTools?: PanelToolItem[]
 }>()
 const emit = defineEmits<{
   close: []
@@ -116,10 +118,15 @@ const elapsedLabel = computed(() => {
   return seconds < 60 ? `${seconds} 秒` : `${Math.floor(seconds / 60)} 分 ${String(seconds % 60).padStart(2, '0')} 秒`
 })
 watch(
-  [() => props.visible, dialog],
-  ([visible]) => {
+  () => props.visible,
+  (visible) => {
     activeMenu.value = null
     if (!visible) cancelExcelConfirmation()
+  },
+)
+watch(
+  [() => props.visible, dialog],
+  ([visible]) => {
     if (props.inline) return
     if (visible) dialogMotion.open()
     else void dialogMotion.close()
@@ -137,7 +144,7 @@ watch(
   },
 )
 watch(exportDisabled, (disabled) => {
-  if (disabled && exportMenuOpen.value) closeMenu()
+  if (disabled && !props.additionalTools?.length && exportMenuOpen.value) closeMenu()
 })
 function closeMenu(focus = false) {
   const button = exportButton.value
@@ -148,7 +155,7 @@ function menuItems() {
   return [...(exportMenu.value?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)') ?? [])]
 }
 async function showMenu(kind: MenuKind, last = false) {
-  if (exportDisabled.value) return
+  if (exportDisabled.value && !props.additionalTools?.length) return
   activeMenu.value = kind
   await nextTick()
   if (activeMenu.value !== kind) return
@@ -227,6 +234,13 @@ const moduleToolsMode = computed(() =>
   props.inline ? (moduleContext?.moduleToolsMode?.value ?? 'header') : 'floating',
 )
 
+function runAdditionalTool(item: PanelToolItem) {
+  if (item.disabled) return
+  const anchor = exportButton.value
+  closeMenu()
+  item.onClick(anchor)
+}
+
 async function copySummary() {
   try {
     if (isTauri()) await api.copy(props.result)
@@ -295,7 +309,7 @@ if (props.inline) {
         },
       )
     }
-    return items
+    return [...items, ...(props.additionalTools ?? [])]
   })
 }
 </script>
@@ -337,14 +351,19 @@ if (props.inline) {
               ><PhCheck v-if="copied" key="copied" :size="14" /><PhCopy v-else key="copy" :size="14"
             /></Transition>
           </button>
-          <div v-if="result" ref="exportControl" class="summary-export" @keydown="onMenuKeydown('export', $event)">
+          <div
+            v-if="result || additionalTools?.length"
+            ref="exportControl"
+            class="summary-export"
+            @keydown="onMenuKeydown('export', $event)"
+          >
             <button
               ref="exportButton"
               type="button"
               class="summary-result-icon summary-export-icon"
-              :disabled="exportDisabled"
-              :title="outputExporting ? '正在导出' : '导出总结'"
-              :aria-label="outputExporting ? '正在导出' : '导出总结'"
+              :disabled="!additionalTools?.length && exportDisabled"
+              :title="additionalTools?.length ? '总结操作' : outputExporting ? '正在导出' : '导出总结'"
+              :aria-label="additionalTools?.length ? '总结操作' : outputExporting ? '正在导出' : '导出总结'"
               aria-haspopup="menu"
               :aria-expanded="exportMenuOpen"
               aria-controls="summary-export-menu"
@@ -363,12 +382,32 @@ if (props.inline) {
                 ref="exportMenu"
                 class="summary-export-menu"
                 role="menu"
-                aria-label="选择总结导出格式"
+                :aria-label="additionalTools?.length ? '总结操作' : '选择总结导出格式'"
               >
-                <button type="button" role="menuitem" @click="exportAs('md')">
+                <button v-if="result" type="button" role="menuitem" :disabled="exportDisabled" @click="exportAs('md')">
                   <PhFileText :size="16" aria-hidden="true" /><span>Markdown <small>.md</small></span></button
-                ><button type="button" role="menuitem" @click="exportAs('txt')">
+                ><button
+                  v-if="result"
+                  type="button"
+                  role="menuitem"
+                  :disabled="exportDisabled"
+                  @click="exportAs('txt')"
+                >
                   <PhFileText :size="16" aria-hidden="true" /><span>TXT <small>.txt</small></span>
+                </button>
+                <button
+                  v-for="item in additionalTools"
+                  :key="item.id"
+                  type="button"
+                  role="menuitem"
+                  :data-tool-id="item.id"
+                  :disabled="item.disabled"
+                  :aria-haspopup="item.hasPopup"
+                  @click="runAdditionalTool(item)"
+                >
+                  <PhCircleNotch v-if="item.loading" class="spin" :size="16" aria-hidden="true" />
+                  <component :is="item.icon" v-else :size="16" aria-hidden="true" />
+                  <span>{{ item.label }}</span>
                 </button>
               </div></Transition
             >
@@ -485,6 +524,7 @@ if (props.inline) {
       </footer>
     </dialog>
     <dialog
+      v-if="excelEnabled"
       ref="excelConfirmation"
       tabindex="-1"
       role="alertdialog"
@@ -514,6 +554,7 @@ if (props.inline) {
     </dialog>
   </Teleport>
   <ExcelPreviewDialog
+    v-if="excelEnabled"
     :visible="visible && !!excelPreview"
     :preview="excelPreview"
     :exporting="excelExporting"

@@ -60,6 +60,23 @@ export interface ModuleSectionItem {
   targetId: string
 }
 
+const EXCEL_SECTIONS: ModuleSectionItem[] = [
+  {
+    id: 'excel-export',
+    title: 'Excel 输出',
+    desc: '生成配置、模板与提示词',
+    icon: PhFileXls,
+    targetId: 'excel-output-title',
+  },
+  {
+    id: 'excel-files',
+    title: '输出目录',
+    desc: '保存目录与文件命名模板',
+    icon: PhFolder,
+    targetId: 'excel-directory-title',
+  },
+]
+
 // 保持各模块自身的设置选项列表
 const MODULE_SECTIONS_CONFIG: Record<string, ModuleSectionItem[]> = {
   editor: [
@@ -115,22 +132,7 @@ const MODULE_SECTIONS_CONFIG: Record<string, ModuleSectionItem[]> = {
       targetId: 'git-advanced-heading',
     },
   ],
-  excel: [
-    {
-      id: 'excel-export',
-      title: 'Excel 输出',
-      desc: '生成配置、模板与提示词',
-      icon: PhFileXls,
-      targetId: 'excel-output-title',
-    },
-    {
-      id: 'excel-files',
-      title: '输出目录',
-      desc: '保存目录与文件命名模板',
-      icon: PhFolder,
-      targetId: 'excel-directory-title',
-    },
-  ],
+  excel: EXCEL_SECTIONS,
   summary: [
     {
       id: 'summary-ai',
@@ -146,6 +148,7 @@ const MODULE_SECTIONS_CONFIG: Record<string, ModuleSectionItem[]> = {
       icon: PhChatTeardropText,
       targetId: 'summary-prompt-title',
     },
+    ...EXCEL_SECTIONS,
   ],
   calendar: [
     {

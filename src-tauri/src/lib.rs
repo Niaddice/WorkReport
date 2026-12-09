@@ -1087,23 +1087,6 @@ fn validate_excel_settings(
 }
 
 #[tauri::command]
-async fn save_excel_output_directory(
-    app: tauri::AppHandle,
-    state: State<'_, AppState>,
-    output_directory: String,
-) -> Result<excel::Settings, String> {
-    ensure_store_initialized(&app, &state)?;
-    run_store(state.0.clone(), move |store| {
-        let canonical = excel::prepare_output_directory(&output_directory)?;
-        let mut stored = store.stored_settings()?;
-        stored.excel.output_directory = canonical.to_string_lossy().into_owned();
-        store.save_app_settings_to_db(&stored)?;
-        Ok(stored.excel)
-    })
-    .await
-}
-
-#[tauri::command]
 async fn open_excel_output_directory(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
@@ -1136,7 +1119,7 @@ fn excel_snapshot_with_overrides(
 ) -> Result<ExcelSnapshot, String> {
     let (start, end) = excel::validate_dates(dates)?;
     if stored.excel.output_directory.trim().is_empty() {
-        return Err("使用 Excel 模块前，请先选定输出目录".into());
+        return Err("生成 Excel 报告前，请先选定输出目录".into());
     }
     if !stored.excel.enabled {
         return Err("请先在 Excel 设置中启用 Excel 输出".into());
@@ -1454,51 +1437,6 @@ async fn confirm_excel(
 #[tauri::command]
 fn discard_excel_preview(runtime: State<'_, excel::Runtime>, preview_id: String) {
     runtime.discard(&preview_id);
-}
-
-#[tauri::command]
-async fn list_excel_exports(
-    app: tauri::AppHandle,
-    store_state: State<'_, AppState>,
-) -> Result<Vec<excel::ExportFile>, String> {
-    ensure_store_initialized(&app, &store_state)?;
-    run_store(store_state.0.clone(), move |store| {
-        let stored = store.stored_settings()?;
-        if stored.excel.output_directory.trim().is_empty() {
-            return Ok(Vec::new());
-        }
-        let directory = excel::prepare_output_directory(&stored.excel.output_directory)?;
-        excel::list_exports(&directory)
-    })
-    .await
-}
-
-#[tauri::command]
-async fn read_excel_export(
-    app: tauri::AppHandle,
-    store_state: State<'_, AppState>,
-    path: String,
-) -> Result<excel::ExportPreview, String> {
-    ensure_store_initialized(&app, &store_state)?;
-    run_store(store_state.0.clone(), move |store| {
-        let stored = store.stored_settings()?;
-        let canonical_directory = excel::prepare_output_directory(&stored.excel.output_directory)?;
-        let target = std::fs::canonicalize(&path).map_err(|_| "Excel 文件不存在".to_string())?;
-        if !target.starts_with(&canonical_directory) {
-            return Err("只能预览 Excel 输出目录中的文件".into());
-        }
-        let sheets = excel::read_export(&target)?;
-        Ok(excel::ExportPreview {
-            filename: target
-                .file_name()
-                .and_then(|value| value.to_str())
-                .unwrap_or_default()
-                .to_string(),
-            path: target.to_string_lossy().into_owned(),
-            sheets,
-        })
-    })
-    .await
 }
 
 #[tauri::command]
@@ -1917,13 +1855,10 @@ pub fn run() {
             backup_to_cloud,
             restore_from_cloud,
             open_excel_output_directory,
-            save_excel_output_directory,
             generate_excel_content,
             prepare_excel,
             confirm_excel,
             discard_excel_preview,
-            list_excel_exports,
-            read_excel_export,
             read_git_daily_log,
             read_git_repository,
             read_git_history,

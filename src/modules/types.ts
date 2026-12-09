@@ -38,7 +38,7 @@ export interface ModuleDefinition {
   help: readonly string[]
   /** 新工作空间的默认布局是否启用。 */
   defaultEnabled: boolean
-  /** 隐藏模块：从入口与持久化布局中隐藏，但保留组件定义以便兼容或后续恢复。 */
+  /** 隐藏模块：不提供独立展示入口，可保留设置定义与旧布局迁移标识。 */
   hidden?: boolean
 }
 
@@ -133,7 +133,7 @@ export const MODULE_IDS: readonly ModuleType[] = [
   'git',
 ]
 
-export const HIDDEN_MODULE_IDS: readonly ModuleType[] = ['history']
+export const HIDDEN_MODULE_IDS: readonly ModuleType[] = ['history', 'excel']
 
 export function isModuleId(value: unknown): value is ModuleId {
   return (

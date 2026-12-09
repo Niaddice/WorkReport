@@ -43,7 +43,6 @@ function commandResult(command: string): unknown {
     case 'list_previews':
     case 'list_summaries':
     case 'list_entry_history':
-    case 'list_excel_exports':
       return []
     case 'load_holiday_data':
       return { years: [], failures: [] }
@@ -119,7 +118,15 @@ function panel(wrapper: VueWrapper, id: string) {
 }
 
 async function openModuleSettings(wrapper: VueWrapper, id: string) {
-  await panel(wrapper, id).get('.module-settings-button').trigger('click')
+  if (id === 'excel') {
+    await panel(wrapper, 'summary').get('.module-tools-button').trigger('click')
+    await flushPromises()
+    await wrapper
+      .get('.module-tools-menu')
+      .findAll('.module-tools-option')
+      .find((item) => item.text() === 'Excel 设置')!
+      .trigger('click')
+  } else await panel(wrapper, id).get('.module-settings-button').trigger('click')
   await flushPromises()
   await flushPromises()
 }
@@ -471,21 +478,112 @@ describe('module settings entry in module title bars', () => {
     }
   })
 
-  it('saves Excel output directory from the Excel module settings', async () => {
+  it('edits and saves the existing summary and complete Excel configuration from the summary gear', async () => {
+    const excel = {
+      enabled: true,
+      templatePath: '/templates/old.xlsx',
+      contentPrompt: '原有内容生成规则',
+      prompt: '原有 Excel 填充规则',
+      outputDirectory: '/tmp/old-reports',
+      filenameTemplate: '原报告_{start_date}',
+    }
+    invoke.mockImplementation(async (command: string, args?: { settings: AppSettings }) => {
+      if (command === 'load_excel_settings') return excel
+      if (command === 'load_ai_settings')
+        return {
+          providers: [
+            { id: 'ai', name: '报告 AI', kind: 'http', model: 'test', baseUrl: 'https://example.test', apiKey: '' },
+          ],
+          defaultProviderId: 'ai',
+          generationPreference: '',
+          summaryPrompt: '原有总结规则',
+        }
+      if (command === 'save_app_settings') return args!.settings
+      return commandResult(command)
+    })
+    pickDirectory.mockResolvedValueOnce('/templates/new.xlsx')
     const wrapper = await openDemoWorkspace()
     try {
-      await addModule(wrapper, 'Excel报告')
-      await openModuleSettings(wrapper, 'excel')
+      await addModule(wrapper, '总结')
+      await openModuleSettings(wrapper, 'summary')
       const dialog = wrapper.get('.module-settings-dialog')
-      expect(dialog.text()).toContain('Excel 设置')
+      expect(dialog.get('.module-settings-sidebar-title').text()).toBe('总结设置')
+      expect(dialog.text()).toContain('报告 AI')
       expect(dialog.text()).toContain('启用 Excel 输出')
-      expect(dialog.find('#excel-output-directory').exists()).toBe(true)
+      expect(dialog.get<HTMLTextAreaElement>('#summary-prompt').element.value).toBe('原有总结规则')
+      expect(dialog.get<HTMLInputElement>('#excel-template').element.value).toBe(excel.templatePath)
+      expect(dialog.get<HTMLTextAreaElement>('#excel-content-prompt').element.value).toBe(excel.contentPrompt)
+      expect(dialog.get<HTMLTextAreaElement>('#excel-output-prompt').element.value).toBe(excel.prompt)
+      expect(dialog.get<HTMLInputElement>('#excel-output-directory').element.value).toBe(excel.outputDirectory)
+      expect(dialog.get<HTMLInputElement>('#excel-filename-template').element.value).toBe(excel.filenameTemplate)
+
+      await dialog.get('#summary-prompt').setValue('新的总结规则')
+      await dialog.get('#excel-template').element.closest('.excel-path-control')!.querySelector('button')!.click()
+      await flushPromises()
+      await dialog.get('#excel-content-prompt').setValue('新的内容生成规则')
+      await dialog.get('#excel-output-prompt').setValue('新的 Excel 填充规则')
       await dialog.get('#excel-output-directory').setValue('/tmp/excel-exports')
+      await dialog.get('#excel-filename-template').setValue('项目周报_{start_date}_{end_date}')
       await dialog.get('.module-settings-save').trigger('click')
       await flushPromises()
       await flushPromises()
       expect(saveCalls()).toHaveLength(1)
-      expect(savedSettings().excel.outputDirectory).toBe('/tmp/excel-exports')
+      expect(savedSettings()).toMatchObject({
+        ai: { summaryPrompt: '新的总结规则', defaultProviderId: 'ai' },
+        excel: {
+          enabled: true,
+          templatePath: '/templates/new.xlsx',
+          contentPrompt: '新的内容生成规则',
+          prompt: '新的 Excel 填充规则',
+          outputDirectory: '/tmp/excel-exports',
+          filenameTemplate: '项目周报_{start_date}_{end_date}',
+        },
+      })
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it.each([
+    { field: 'templatePath', value: '/templates/invalid.txt', error: '.xlsx 格式' },
+    { field: 'outputDirectory', value: '', error: '先选定输出目录' },
+    { field: 'prompt', value: '', error: '请填写 Excel 填充提示词' },
+    { field: 'filenameTemplate', value: '../reports', error: '不能包含路径分隔符' },
+  ])('blocks saving summary settings when Excel $field is invalid', async ({ field, value, error }) => {
+    invoke.mockImplementation(async (command: string, args?: { settings: AppSettings }) => {
+      if (command === 'load_excel_settings')
+        return {
+          enabled: true,
+          templatePath: '/templates/report.xlsx',
+          contentPrompt: '归纳报告正文',
+          prompt: '填入工作表 B5',
+          outputDirectory: '/tmp/reports',
+          filenameTemplate: '报告_{start_date}',
+          [field]: value,
+        }
+      if (command === 'load_ai_settings')
+        return {
+          providers: [
+            { id: 'ai', name: '报告 AI', kind: 'http', model: 'test', baseUrl: 'https://example.test', apiKey: '' },
+          ],
+          defaultProviderId: 'ai',
+          generationPreference: '',
+          summaryPrompt: '',
+        }
+      if (command === 'save_app_settings') return args!.settings
+      return commandResult(command)
+    })
+    const wrapper = await openDemoWorkspace()
+    try {
+      await addModule(wrapper, '总结')
+      await openModuleSettings(wrapper, 'summary')
+      const dialog = wrapper.get('.module-settings-dialog')
+      await dialog.get('#summary-prompt').setValue('修改总结提示词也必须通过 Excel 配置校验')
+      await dialog.get('.module-settings-save').trigger('click')
+      await flushPromises()
+      expect(saveCalls()).toHaveLength(0)
+      expect(dialog.isVisible()).toBe(true)
+      expect(dialog.text()).toContain(error)
     } finally {
       wrapper.unmount()
     }
@@ -540,14 +638,17 @@ describe('module settings entry in module title bars', () => {
       await dialog.get('.module-settings-close').trigger('click')
       await flushPromises()
 
-      // 3. 打开 Excel 设置：左侧导航展示 Excel 模块自身的设置选项
-      await addModule(wrapper, 'Excel报告')
+      // 3. 从总结菜单定位 Excel 配置，同时保留总结的设置选项
+      await addModule(wrapper, '总结')
       await openModuleSettings(wrapper, 'excel')
-      expect(dialog.get('.module-settings-sidebar-title').text()).toBe('Excel 设置')
+      expect(dialog.get('.module-settings-sidebar-title').text()).toBe('总结设置')
       const excelNavItems = dialog.findAll('.module-settings-nav-item')
-      expect(excelNavItems.length).toBe(2)
-      expect(excelNavItems[0]!.text()).toContain('Excel 输出')
-      expect(excelNavItems[1]!.text()).toContain('输出目录')
+      expect(excelNavItems.length).toBe(4)
+      expect(excelNavItems[0]!.text()).toContain('默认 AI')
+      expect(excelNavItems[1]!.text()).toContain('总结提示词')
+      expect(excelNavItems[2]!.text()).toContain('Excel 输出')
+      expect(excelNavItems[3]!.text()).toContain('输出目录')
+      expect(excelNavItems[2]!.attributes('aria-current')).toBe('page')
     } finally {
       wrapper.unmount()
     }

@@ -78,8 +78,6 @@ function commandResult(command: string): unknown {
         outputDirectory: '',
         filenameTemplate: '{start_date}_to_{end_date}',
       }
-    case 'list_excel_exports':
-      return []
     case 'load_database_settings':
       return { ...DEFAULT_DATABASE_SETTINGS }
     case 'load_editor_settings':
@@ -137,6 +135,18 @@ async function openModuleSettings(wrapper: VueWrapper, id: string) {
 
 async function addModule(wrapper: VueWrapper, label: string) {
   await wrapper.get(`.app-rail [aria-label="${label}"]`).trigger('click')
+  await flushPromises()
+}
+
+async function openSummaryTool(wrapper: VueWrapper, label: string) {
+  await panel(wrapper, 'summary').get('.module-tools-button').trigger('click')
+  await flushPromises()
+  const item = wrapper
+    .get('.module-tools-menu')
+    .findAll('.module-tools-option')
+    .find((button) => button.text() === label)
+  expect(item, `总结功能菜单应包含「${label}」`).toBeDefined()
+  await item!.trigger('click')
   await flushPromises()
 }
 
@@ -648,6 +658,68 @@ describe('modular home integration', () => {
     }
   })
 
+  it('keeps Excel settings and output-directory access in the summary menu without listing or refreshing exports', async () => {
+    invoke.mockImplementation(async (command: string, args?: { settings: AppSettings }) => {
+      if (command === 'load_appearance_settings') return { scale: 100, moduleToolsMode: 'header' }
+      if (command === 'load_excel_settings')
+        return { ...(commandResult(command) as AppSettings['excel']), outputDirectory: '/tmp/excel-out' }
+      if (command === 'save_app_settings') return args!.settings
+      return commandResult(command)
+    })
+    const wrapper = await openDemoWorkspace()
+    try {
+      await addModule(wrapper, '总结')
+      expect(wrapper.find('.app-rail [aria-label="Excel报告"]').exists()).toBe(false)
+      expect(wrapper.find('[data-module-id="excel"]').exists()).toBe(false)
+      expect(wrapper.find('.excel-exports').exists()).toBe(false)
+
+      await panel(wrapper, 'summary').get('.module-tools-button').trigger('click')
+      await flushPromises()
+      const labels = wrapper
+        .get('.module-tools-menu')
+        .findAll('.module-tools-option')
+        .map((item) => item.text())
+      expect(labels).toEqual(expect.arrayContaining(['AI 总结', '生成 Excel 报告', '打开输出目录', 'Excel 设置']))
+      expect(labels.some((label) => label.includes('刷新已导出报告'))).toBe(false)
+      await wrapper
+        .get('.module-tools-menu')
+        .findAll('.module-tools-option')
+        .find((item) => item.text() === '打开输出目录')!
+        .trigger('click')
+      await flushPromises()
+      expect(invoke).toHaveBeenCalledWith('open_excel_output_directory')
+
+      await openSummaryTool(wrapper, 'Excel 设置')
+      expect(wrapper.get('.module-settings-sidebar-title').text()).toBe('总结设置')
+      expect(wrapper.get('.module-settings-nav-item[aria-current="page"]').text()).toContain('Excel 输出')
+      await wrapper.get('#excel-output-directory').setValue('/tmp/updated-reports')
+      await wrapper.get('.module-settings-save').trigger('click')
+      await flushPromises()
+      expect(invoke).toHaveBeenCalledWith('save_app_settings', {
+        settings: expect.objectContaining({
+          excel: expect.objectContaining({ outputDirectory: '/tmp/updated-reports' }),
+        }),
+      })
+      expect(invoke.mock.calls.some(([command]) => command === 'list_excel_exports')).toBe(false)
+      await panel(wrapper, 'summary').get('.module-settings-button').trigger('click')
+      await flushPromises()
+      expect(wrapper.get('.module-settings-sidebar-title').text()).toBe('总结设置')
+      expect(wrapper.find('#summary-prompt').exists()).toBe(true)
+      expect(wrapper.find('#excel-output-directory').exists()).toBe(true)
+      await wrapper.get('.module-settings-close').trigger('click')
+      await flushPromises()
+
+      await openSummaryTool(wrapper, '生成 Excel 报告')
+      await wrapper.get('.excel-preview-dialog[open] .excel-configure-excel').trigger('click')
+      await flushPromises()
+      expect(wrapper.get('.module-settings-sidebar-title').text()).toBe('总结设置')
+      expect(wrapper.get('.module-settings-nav-item[aria-current="page"]').text()).toContain('Excel 输出')
+      expect(wrapper.find('.excel-preview-dialog[open]').exists()).toBe(false)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
   it('confirms generated Excel content before filling and keeps the two temporary prompts out of saved settings', async () => {
     const configured = {
       enabled: true,
@@ -658,6 +730,7 @@ describe('modular home integration', () => {
       prompt: '设置中的填充规则',
     }
     invoke.mockImplementation(async (command: string) => {
+      if (command === 'load_appearance_settings') return { scale: 100, moduleToolsMode: 'header' }
       if (command === 'load_excel_settings') return configured
       if (command === 'load_ai_settings')
         return {
@@ -692,9 +765,8 @@ describe('modular home integration', () => {
     })
     const wrapper = await openDemoWorkspace()
     try {
-      await wrapper.get('.app-rail [aria-label="Excel报告"]').trigger('click')
-      await flushPromises()
-      await wrapper.get('.excel-generate-button').trigger('click')
+      await addModule(wrapper, '总结')
+      await openSummaryTool(wrapper, '生成 Excel 报告')
       expect(invoke.mock.calls.some(([command]) => command === 'prepare_excel')).toBe(false)
       await wrapper.get('#excel-session-content-prompt').setValue('本次只提炼项目成果')
       await wrapper.get('.excel-start-generation').trigger('click')
@@ -721,9 +793,9 @@ describe('modular home integration', () => {
       expect(invoke.mock.calls.filter(([command]) => command === 'generate_excel_content')).toHaveLength(1)
       expect(invoke.mock.calls.some(([command]) => command === 'confirm_excel')).toBe(false)
       expect(invoke.mock.calls.some(([command]) => command === 'save_app_settings')).toBe(false)
-      await wrapper.get('.excel-preview-dialog [aria-label="关闭 Excel报告"]').trigger('click')
+      await wrapper.get('.excel-preview-dialog[open] [aria-label="关闭 Excel报告"]').trigger('click')
       await flushPromises()
-      await wrapper.get('.excel-generate-button').trigger('click')
+      await openSummaryTool(wrapper, '生成 Excel 报告')
       expect(wrapper.get<HTMLTextAreaElement>('#excel-session-content-prompt').element.value).toBe(
         configured.contentPrompt,
       )
@@ -743,6 +815,7 @@ describe('modular home integration', () => {
       filenameTemplate: '{start_date}_to_{end_date}',
     }
     invoke.mockImplementation(async (command: string) => {
+      if (command === 'load_appearance_settings') return { scale: 100, moduleToolsMode: 'header' }
       if (command === 'load_excel_settings') return configured
       if (command === 'load_ai_settings')
         return {
@@ -787,9 +860,8 @@ describe('modular home integration', () => {
     pickDirectory.mockResolvedValueOnce('/templates/monthly.xlsx')
     const wrapper = await openDemoWorkspace()
     try {
-      await wrapper.get('.app-rail [aria-label="Excel报告"]').trigger('click')
-      await flushPromises()
-      await wrapper.get('.excel-generate-button').trigger('click')
+      await addModule(wrapper, '总结')
+      await openSummaryTool(wrapper, '生成 Excel 报告')
       await flushPromises()
 
       const providerSelect = wrapper
@@ -854,6 +926,7 @@ describe('modular home integration', () => {
         return new Promise<typeof entry>((resolve) => {
           finishSave = resolve
         })
+      if (command === 'load_appearance_settings') return { scale: 100, moduleToolsMode: 'header' }
       if (command === 'load_excel_settings')
         return {
           enabled: true,
@@ -885,15 +958,15 @@ describe('modular home integration', () => {
     })
     const wrapper = await openDemoWorkspace()
     try {
-      await addModule(wrapper, 'Excel报告')
+      await addModule(wrapper, '总结')
       wrapper.getComponent(JournalEditor).vm.$emit('edit', '尚未保存的新日报内容')
-      await wrapper.get('.excel-generate-button').trigger('click')
+      await openSummaryTool(wrapper, '生成 Excel 报告')
       await wrapper.get('.excel-start-generation').trigger('click')
       await flushPromises()
       expect(finishSave).toBeTypeOf('function')
       expect(invoke.mock.calls.some(([command]) => command === 'generate_excel_content')).toBe(false)
 
-      await wrapper.get('.excel-preview-dialog [aria-label="关闭 Excel报告"]').trigger('click')
+      await wrapper.get('.excel-preview-dialog[open] [aria-label="关闭 Excel报告"]').trigger('click')
       finishSave({ ...entry, content: '尚未保存的新日报内容', revision: 'v2' })
       await flushPromises()
       expect(invoke.mock.calls.some(([command]) => command === 'generate_excel_content')).toBe(false)
@@ -938,48 +1011,6 @@ describe('modular home integration', () => {
       wrapper.unmount()
     }
   })
-
-  it.each(['single', 'range', 'same-day'] as const)(
-    'reloads Excel reports from disk after a %s calendar selection without manual refresh',
-    async (selection) => {
-      const target = selection === 'same-day' ? dayjs() : dayjs().startOf('month').date(10)
-      const end = target.add(2, 'day')
-      const filename = `总结_${target.format('YYYYMMDD')}-${end.format('YYYYMMDD')}_calendar.xlsx`
-      let diskReports: { filename: string; path: string; modified: number; size: number }[] = []
-      invoke.mockImplementation(async (command: string) => {
-        if (command === 'load_excel_settings')
-          return {
-            enabled: true,
-            templatePath: '',
-            prompt: '',
-            outputDirectory: '/tmp/excel',
-            filenameTemplate: '{start_date}_to_{end_date}',
-          }
-        if (command === 'list_excel_exports') return [...diskReports]
-        return commandResult(command)
-      })
-      const wrapper = await openDemoWorkspace()
-      try {
-        await wrapper.get('.app-rail [aria-label="Excel报告"]').trigger('click')
-        await flushPromises()
-        expect(wrapper.findAll('.excel-export-name')).toHaveLength(0)
-        const reads = invoke.mock.calls.filter(([command]) => command === 'list_excel_exports').length
-        diskReports = [{ filename, path: `/tmp/excel/${filename}`, modified: 0, size: 100 }]
-        const day = (date: ReturnType<typeof dayjs>) =>
-          wrapper.get(`.calendar-panel .day-cell[aria-label^="${date.format('YYYY年M月D日 ')}"]`)
-        if (selection === 'range') {
-          await day(target).trigger('pointerdown', { button: 0 })
-          await day(end).trigger('pointerenter')
-          window.dispatchEvent(new Event('pointerup'))
-        } else await day(target).trigger('click')
-        await flushPromises()
-        expect(wrapper.findAll('.excel-export-name').map((item) => item.text())).toEqual([filename])
-        expect(invoke.mock.calls.filter(([command]) => command === 'list_excel_exports').length).toBeGreaterThan(reads)
-      } finally {
-        wrapper.unmount()
-      }
-    },
-  )
 
   it.each(['calendar', 'overview'] as const)(
     'keeps the last clicked module %s active after a delayed calendar selection',
@@ -1411,19 +1442,20 @@ describe('modular home integration', () => {
     wrapper.unmount()
   })
 
-  it('adds overview, AI summary and Excel modules from the right rail while removing history module', async () => {
+  it('adds overview and summary while keeping the legacy history and Excel modules out of the rail', async () => {
     const wrapper = await openDemoWorkspace()
     expect(wrapper.find('.app-rail [aria-label="历史记录"]').exists()).toBe(false)
-    for (const label of ['数据概览', '总结', 'Excel报告']) {
+    for (const label of ['数据概览', '总结']) {
       await wrapper.find(`.app-rail [aria-label="${label}"]`).trigger('click')
       await flushPromises()
     }
-    expect(wrapper.findAll('.module-panel')).toHaveLength(5)
-    expect(savedIds()).toEqual(['calendar', 'editor', 'overview', 'summary', 'excel'])
+    expect(wrapper.findAll('.module-panel')).toHaveLength(4)
+    expect(savedIds()).toEqual(['calendar', 'editor', 'overview', 'summary'])
     expect(wrapper.find('.history-module').exists()).toBe(false)
     expect(wrapper.find('.overview-module').exists()).toBe(true)
     expect(wrapper.find('.summary-module').exists()).toBe(true)
-    expect(wrapper.find('.excel-module').exists()).toBe(true)
+    expect(wrapper.find('.app-rail [aria-label="Excel报告"]').exists()).toBe(false)
+    expect(wrapper.find('.excel-module').exists()).toBe(false)
     expect(wrapper.find('.app-rail [aria-label="总结"]').attributes('aria-pressed')).toBe('true')
     wrapper.unmount()
   })

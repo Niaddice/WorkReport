@@ -4,11 +4,8 @@ import {
   DEFAULT_EXCEL_SETTINGS,
   EXCEL_STORAGE_KEY,
   RECOMMENDED_EXCEL_CONTENT_PROMPT,
-  reportDateRange,
-  reportOverlapsRange,
   validExcelDates,
   useExcel,
-  type ExcelExportFile,
   type ExcelExportResult,
   type ExcelPreview,
   type ExcelSettings,
@@ -85,121 +82,6 @@ describe('Excel selection dates', () => {
   })
 })
 
-describe('report date range parsing', () => {
-  it('parses the standard weekly filename range', () => {
-    expect(reportDateRange('周报_20261019-20261025_abc123.xlsx')).toEqual({ start: '20261019', end: '20261025' })
-    expect(reportDateRange('周报_20260928-20261004_xyz.xlsx')).toEqual({ start: '20260928', end: '20261004' })
-  })
-  it('parses general report names and keeps legacy weekly names compatible', () => {
-    expect(reportDateRange('总结_20261001-20261115_20261028_160500.xlsx')).toEqual({
-      start: '20261001',
-      end: '20261115',
-    })
-    expect(reportDateRange('总结_20261001-20261115_20261028_160500_1.xlsx')).toEqual({
-      start: '20261001',
-      end: '20261115',
-    })
-    expect(reportDateRange('报告_20261001-20261115_new.xlsx')).toEqual({ start: '20261001', end: '20261115' })
-    expect(reportDateRange('Excel报告_20261201-20270131_new.xlsx')).toEqual({ start: '20261201', end: '20270131' })
-  })
-  it('does not treat invalid or reversed date ranges as recognised metadata', () => {
-    expect(reportDateRange('报告_20260229-20260301_bad.xlsx')).toBeNull()
-    expect(reportDateRange('报告_20261101-20261001_bad.xlsx')).toBeNull()
-  })
-  it('returns null for unrecognised filenames', () => {
-    expect(reportDateRange('week.xlsx')).toBeNull()
-    expect(reportDateRange('周报_20261019.xlsx')).toBeNull()
-    expect(reportDateRange('20261019-20261025.xlsx')).toBeNull()
-    expect(reportDateRange('')).toBeNull()
-  })
-  it('uses recorded dates for custom names and gives valid metadata priority over a legacy name', () => {
-    expect(reportDateRange({ filename: '项目成果.xlsx', startDate: '20261019', endDate: '20261025' })).toEqual({
-      start: '20261019',
-      end: '20261025',
-    })
-    const renamed = { filename: '总结_20260901-20260902_old.xlsx', startDate: '20261019', endDate: '20261025' }
-    expect(reportOverlapsRange(renamed, '20261021', '20261021')).toBe(true)
-    expect(reportOverlapsRange(renamed, '20261101', '20261130')).toBe(false)
-    expect(reportDateRange({ ...renamed, startDate: '20260229' })).toEqual({ start: '20260901', end: '20260902' })
-  })
-})
-
-describe('report range overlap', () => {
-  const report = '周报_20261026-20261101_abc.xlsx'
-  it('matches when the report overlaps the selected range', () => {
-    expect(reportOverlapsRange(report, '20261026', '20261101')).toBe(true)
-    expect(reportOverlapsRange(report, '20261028', '20261028')).toBe(true)
-    expect(reportOverlapsRange(report, '20261028', '20261030')).toBe(true)
-    expect(reportOverlapsRange(report, '20261001', '20261026')).toBe(true)
-    expect(reportOverlapsRange(report, '20261101', '20261130')).toBe(true)
-    expect(reportOverlapsRange(report, '20261001', '20261231')).toBe(true)
-  })
-  it('does not associate files without a report date range with every selection', () => {
-    expect(reportOverlapsRange('week.xlsx', '20261026', '20261101')).toBe(false)
-    expect(reportOverlapsRange('外包人员工作周报-张三-20261114.xlsx', '20261208', '20261208')).toBe(false)
-    expect(
-      reportOverlapsRange(
-        { filename: '自定义报告.xlsx', startDate: '20260229', endDate: '20260301' },
-        '20261208',
-        '20261208',
-      ),
-    ).toBe(false)
-  })
-  it('hides reports from a different week', () => {
-    expect(reportOverlapsRange('周报_20261019-20261025_old.xlsx', '20261026', '20261101')).toBe(false)
-    expect(reportOverlapsRange(report, '20261102', '20261108')).toBe(false)
-  })
-})
-
-describe('Excel export list refresh', () => {
-  const file = (name: string): ExcelExportFile => ({
-    filename: name,
-    path: `/reports/${name}`,
-    modified: 0,
-    size: 1,
-  })
-
-  it('keeps the latest list when an earlier directory read finishes later', async () => {
-    const earlier = deferred<ExcelExportFile[]>()
-    const latest = deferred<ExcelExportFile[]>()
-    vi.mocked(invoke).mockReturnValueOnce(earlier.promise).mockReturnValueOnce(latest.promise)
-    const excel = useExcel()
-    excel.acceptSaved(configured)
-    const previousRead = excel.loadExports()
-    const currentRead = excel.loadExports()
-    latest.resolve([file('new.xlsx')])
-    expect(await currentRead).toBe(true)
-    earlier.resolve([])
-    expect(await previousRead).toBe(false)
-    expect(excel.exports.value).toEqual([file('new.xlsx')])
-  })
-
-  it('ignores a stale error while the latest directory read is pending', async () => {
-    const earlier = deferred<ExcelExportFile[]>()
-    const latest = deferred<ExcelExportFile[]>()
-    vi.mocked(invoke).mockReturnValueOnce(earlier.promise).mockReturnValueOnce(latest.promise)
-    const excel = useExcel()
-    excel.acceptSaved(configured)
-    excel.exports.value = [file('old.xlsx')]
-    const previousRead = excel.loadExports()
-    const currentRead = excel.loadExports()
-    earlier.reject('旧目录已关闭')
-    expect(await previousRead).toBe(false)
-    expect(excel.exportsError.value).toBe('')
-    expect(excel.exportsLoading.value).toBe(true)
-    latest.resolve([file('new.xlsx')])
-    expect(await currentRead).toBe(true)
-    expect(excel.exportsLoading.value).toBe(false)
-  })
-
-  it('returns empty list without IPC when output directory is not configured', async () => {
-    const excel = useExcel()
-    expect(await excel.loadExports()).toBe(false)
-    expect(excel.exports.value).toEqual([])
-    expect(invoke).not.toHaveBeenCalled()
-  })
-})
-
 describe('Excel settings state', () => {
   it('loads settings and does not write disabled defaults', async () => {
     const excel = useExcel()
@@ -209,14 +91,6 @@ describe('Excel settings state', () => {
     expect(await excel.load()).toBe(true)
     expect(excel.settings.value).toEqual(configured)
     expect(invoke).toHaveBeenCalledExactlyOnceWith('load_excel_settings')
-  })
-
-  it('saves selected outputDirectory directly via save_excel_output_directory', async () => {
-    vi.mocked(invoke).mockResolvedValueOnce({ ...DEFAULT_EXCEL_SETTINGS, outputDirectory: '/custom/excel' })
-    const excel = useExcel()
-    expect(await excel.saveOutputDirectory('/custom/excel')).toBe(true)
-    expect(invoke).toHaveBeenCalledWith('save_excel_output_directory', { outputDirectory: '/custom/excel' })
-    expect(excel.settings.value.outputDirectory).toBe('/custom/excel')
   })
 
   it('exposes a read failure without replacing current settings', async () => {

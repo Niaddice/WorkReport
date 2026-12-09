@@ -134,7 +134,9 @@ defineExpose({ validate, focusInvalid })
         <div class="settings-form-item is-full is-top">
           <div class="settings-form-label">
             <label for="excel-output-directory">输出目录</label>
-            <SettingHint text="生成的 Excel 报告和历史已导出列表都读取此目录，必须为有效本地目录。" />
+            <SettingHint
+              text="生成的 Excel 报告保存到此目录，可从总结的功能下拉菜单打开目录查看。必须为有效本地目录。"
+            />
           </div>
           <div class="settings-form-control">
             <div class="excel-path-control">

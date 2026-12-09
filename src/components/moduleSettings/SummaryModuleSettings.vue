@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import ModuleSettingsSection from './ModuleSettingsSection.vue'
+import ExcelModuleSettings from './ExcelModuleSettings.vue'
 import SettingHint from '../SettingHint.vue'
 import { useModuleSettingsContext } from '../../modules/settingsContext'
 import { SUMMARY_PRESETS, matchSummaryPreset } from '../../lib/summaryPresets'
@@ -9,6 +10,8 @@ const context = useModuleSettingsContext()
 const { draft, busy } = context
 const openGlobalSettings = context.openGlobalSettings
 const promptInput = ref<HTMLTextAreaElement>()
+const excelForm = ref<InstanceType<typeof ExcelModuleSettings>>()
+let excelInvalid = false
 
 /** 默认 AI 只用于展示，修改仍集中在全局设置的模型配置里。 */
 const defaultProvider = computed(() =>
@@ -18,12 +21,15 @@ const activePresetId = computed(() => matchSummaryPreset(draft.value.ai.summaryP
 const promptTooLong = computed(() => draft.value.ai.summaryPrompt.length > 2000)
 
 function validate(): boolean {
-  return !promptTooLong.value
+  excelInvalid = !(excelForm.value?.validate() ?? true)
+  return !promptTooLong.value && !excelInvalid
 }
 
 function focusInvalid() {
   if (promptTooLong.value) {
     promptInput.value?.focus()
+  } else if (excelInvalid) {
+    excelForm.value?.focusInvalid()
   }
 }
 
@@ -108,4 +114,5 @@ defineExpose({ validate, focusInvalid })
     </div>
     <p v-if="promptTooLong" class="settings-error" role="alert">框选总结提示词不能超过 2000 字。</p>
   </ModuleSettingsSection>
+  <ExcelModuleSettings ref="excelForm" class="summary-excel-settings" />
 </template>

@@ -95,19 +95,19 @@ function layoutLeafCount(layout: Layout): number {
   return layoutLeafCount(layout.first) + layoutLeafCount(layout.second)
 }
 
-/** 迁移旧预览模块时，优先保留原有日报的位置。 */
-function hasEditor(value: unknown, depth = 0): boolean {
+/** 迁移合并后的模块时，优先保留原有目标模块的位置。 */
+function hasModule(value: unknown, id: ModuleId, depth = 0): boolean {
   if (depth > MAX_LAYOUT_DEPTH || !value || typeof value !== 'object') return false
   const node = value as Record<string, unknown>
-  if (node.type === 'leaf') return node.id === 'editor'
-  return node.type === 'split' && (hasEditor(node.first, depth + 1) || hasEditor(node.second, depth + 1))
+  if (node.type === 'leaf') return node.id === id
+  return node.type === 'split' && (hasModule(node.first, id, depth + 1) || hasModule(node.second, id, depth + 1))
 }
 
 /**
  * 布局树归一化：递归校验新 schema 的布局树。
  *
  * - 只接受 type 为 leaf/split 的节点，叶子 id 必须已注册；
- * - 同一模块只保留第一次出现；旧独立预览合并到日报，总数不超过 MAX_MODULES；
+ * - 同一模块只保留第一次出现；旧独立预览合并到日报，Excel 合并到总结，总数不超过 MAX_MODULES；
  * - split 的 ratio 夹紧到安全区间，direction 非法时回退 row；
  * - 非法子树直接丢弃，只剩一个合法子节点时用该子节点替代 split。
  */
@@ -115,22 +115,25 @@ function normalizeLayoutNode(
   value: unknown,
   seen: Set<string>,
   depth: number,
-  keepEditor = hasEditor(value),
+  keepEditor = hasModule(value, 'editor'),
+  keepSummary = hasModule(value, 'summary'),
 ): LayoutNode | null {
   if (depth > MAX_LAYOUT_DEPTH || !value || typeof value !== 'object') return null
   const candidate = value as Record<string, unknown>
   if (candidate.type === 'leaf') {
-    if (!isModuleId(candidate.id) || seen.size >= MAX_MODULES) return null
-    const legacyPreview = candidate.id.startsWith('editor-')
+    if (candidate.id === 'excel' && keepSummary) return null
+    const candidateId = candidate.id === 'excel' ? 'summary' : candidate.id
+    if (!isModuleId(candidateId) || seen.size >= MAX_MODULES) return null
+    const legacyPreview = candidateId.startsWith('editor-')
     if (legacyPreview && keepEditor) return null
-    const id = legacyPreview ? 'editor' : candidate.id
+    const id = legacyPreview ? 'editor' : candidateId
     if (seen.has(id)) return null
     seen.add(id)
     return createLeaf(id)
   }
   if (candidate.type !== 'split') return null
-  const first = normalizeLayoutNode(candidate.first, seen, depth + 1, keepEditor)
-  const second = normalizeLayoutNode(candidate.second, seen, depth + 1, keepEditor)
+  const first = normalizeLayoutNode(candidate.first, seen, depth + 1, keepEditor, keepSummary)
+  const second = normalizeLayoutNode(candidate.second, seen, depth + 1, keepEditor, keepSummary)
   if (!first || !second) return first ?? second
   const direction: SplitDirection = candidate.direction === 'column' ? 'column' : 'row'
   const ratio = typeof candidate.ratio === 'number' ? clampSplitRatio(candidate.ratio) : DEFAULT_SPLIT_RATIO
@@ -148,8 +151,11 @@ function collectModuleIds(value: unknown): ModuleId[] {
   const seen = new Set<string>()
   if (!Array.isArray(value)) return ids
   const keepEditor = value.some((item) => (item && typeof item === 'object' ? item.id : item) === 'editor')
+  const keepSummary = value.some((item) => (item && typeof item === 'object' ? item.id : item) === 'summary')
   for (const item of value) {
-    const candidate = item && typeof item === 'object' ? (item as { id?: unknown }).id : item
+    const rawId = item && typeof item === 'object' ? (item as { id?: unknown }).id : item
+    if (rawId === 'excel' && keepSummary) continue
+    const candidate = rawId === 'excel' ? 'summary' : rawId
     if (!isModuleId(candidate)) continue
     const legacyPreview = candidate.startsWith('editor-')
     if (legacyPreview && keepEditor) continue

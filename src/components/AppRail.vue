@@ -4,7 +4,6 @@ import {
   PhArrowClockwise,
   PhCalendarDots,
   PhChartLine,
-  PhFileXls,
   PhGearSix,
   PhGitBranch,
   PhNotePencil,
@@ -131,7 +130,6 @@ const moduleButtons = [
   { id: 'calendar', label: '日历', icon: PhCalendarDots },
   { id: 'editor', label: '编辑', icon: PhNotePencil },
   { id: 'overview', label: '数据概览', icon: PhChartLine },
-  { id: 'excel', label: 'Excel报告', icon: PhFileXls },
   { id: 'summary', label: '总结', icon: PhSparkle },
   { id: 'git', label: 'Git', icon: PhGitBranch },
 ] as const

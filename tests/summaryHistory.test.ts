@@ -21,6 +21,7 @@ import ModulePanel from '../src/components/ModulePanel.vue'
 import SummaryModule from '../src/components/modules/SummaryModule.vue'
 import { MODULE_CONTEXT, type ModuleContext } from '../src/modules/context'
 import type { SummaryRecord } from '../src/lib/summary'
+import { useExcel } from '../src/lib/useExcel'
 
 const wrappers: { unmount(): void }[] = []
 afterEach(() => {
@@ -50,7 +51,7 @@ function createContext(overrides: Partial<ModuleContext> = {}): ModuleContext {
       summaryMode: ref<'ai' | 'direct' | ''>('direct'),
     } as unknown as ModuleContext['ai'],
     holidays: {} as ModuleContext['holidays'],
-    excel: {} as ModuleContext['excel'],
+    excel: useExcel(),
     summaryOutput: {
       loading: ref(false),
       exporting: ref(false),

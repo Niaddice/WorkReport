@@ -99,13 +99,22 @@ describe('Module settings label:form-item 12/24 and 24/24 grid layout', () => {
     expect(items.every((item) => item.find('.settings-form-label').exists())).toBe(true)
   })
 
-  it('renders Summary settings with 12/24 AI field and 24/24 prompt field', async () => {
+  it('keeps Summary fields and includes complete Excel sections in the same settings layout', async () => {
     const wrapper = mountModule(SummaryModuleSettings, createContext())
     await flushPromises()
-    const items = wrapper.findAll('.settings-form-grid > .settings-form-item')
-    expect(items).toHaveLength(2)
-    expect(items[0]!.classes('is-full')).toBe(false)
-    expect(items[1]!.classes('is-full')).toBe(true)
+    const aiItems = wrapper.findAll('[aria-labelledby="summary-default-ai-title"] .settings-form-item')
+    const promptItems = wrapper.findAll('[aria-labelledby="summary-prompt-title"] .settings-form-item')
+    expect(aiItems).toHaveLength(1)
+    expect(aiItems[0]!.classes('is-full')).toBe(false)
+    expect(promptItems).toHaveLength(1)
+    expect(promptItems[0]!.classes('is-full')).toBe(true)
+    expect(wrapper.find('[aria-labelledby="excel-output-title"]').exists()).toBe(true)
+    expect(wrapper.find('[aria-labelledby="excel-directory-title"]').exists()).toBe(true)
+    expect(wrapper.find('#excel-content-prompt').exists()).toBe(true)
+    expect(wrapper.find('#excel-output-prompt').exists()).toBe(true)
+    expect(wrapper.find('#excel-output-directory').exists()).toBe(true)
+    expect(wrapper.find('#excel-filename-template').exists()).toBe(true)
+    const items = wrapper.findAll('.settings-form-item')
     expect(items.every((item) => item.find('.settings-form-label').exists())).toBe(true)
   })
 

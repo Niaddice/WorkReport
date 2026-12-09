@@ -499,7 +499,7 @@ async function openDatabaseSettings() {
   if ((page.value as string) === 'settings') await settingsView.value?.navigate('database', 'history-limit')
 }
 async function openExcelSettings() {
-  await openModuleSettings('excel')
+  await openModuleSettings('summary', 'summary', 'excel-export')
 }
 async function openGitSettings() {
   await openModuleSettings('git')

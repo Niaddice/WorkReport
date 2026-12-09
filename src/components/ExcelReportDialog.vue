@@ -3,25 +3,20 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import dayjs from 'dayjs'
 import { isTauri } from '@tauri-apps/api/core'
 import { open } from '@tauri-apps/plugin-dialog'
-import { PhArrowClockwise, PhCircleNotch, PhFileXls, PhFolderOpen, PhMicrosoftExcelLogo } from '@phosphor-icons/vue'
-import ExcelPreviewDialog from '../ExcelPreviewDialog.vue'
-import ExcelExportPreviewDialog from '../ExcelExportPreviewDialog.vue'
-import { aiProviderReady } from '../../lib/ai'
+import { PhFileXls, PhFolderOpen, PhGearSix } from '@phosphor-icons/vue'
+import ExcelPreviewDialog from './ExcelPreviewDialog.vue'
+import { aiProviderReady } from '../lib/ai'
 import {
   RECOMMENDED_EXCEL_CONTENT_PROMPT,
   excelTemplateName,
   loadRecentExcelTemplates,
   rememberExcelTemplate,
-  reportDateRange,
-  reportOverlapsRange,
   validExcelDates,
-  type ExcelExportFile,
-} from '../../lib/useExcel'
-import { useModuleContext } from '../../modules/context'
-import { useRegisterPanelTools } from '../../modules/panelTools'
+} from '../lib/useExcel'
+import { useModuleContext } from '../modules/context'
+import { pushMessage } from '../lib/messages'
 
 const context = useModuleContext()
-const moduleToolsMode = computed(() => context.moduleToolsMode?.value ?? 'header')
 const { journal, ai, excel, actions, summarySelectionDates, disabled } = context
 const { selectedDate } = journal
 const { defaultProvider } = ai
@@ -36,21 +31,10 @@ const {
   preview,
   result,
   exportError,
-  exports,
-  exportsLoading,
-  exportsError,
-  exportPreview,
-  previewOpening,
-  previewOpenError,
-  loadExports,
-  openExport,
-  closeExportPreview,
 } = excel
 
 const actionError = ref('')
 const directoryOpening = ref(false)
-const pickingOutputDir = ref(false)
-const previewFilename = ref('')
 const generationOpen = ref(preparing.value || generatingContent.value || !!contentDraft.value)
 const generationDates = ref<string[]>([...summarySelectionDates.value])
 const generationStarting = ref(false)
@@ -166,50 +150,10 @@ watch(
   { immediate: true },
 )
 
-/** 生成与筛选均使用日历的实际选择，单日不再扩展为整周。 */
+/** 与总结使用同一日历选择，单日不扩展为整周。 */
 const dates = computed(() =>
   context.rangeDates.value.length ? [...new Set(context.rangeDates.value)].sort() : [selectedDate.value],
 )
-const scopeLabel = computed(() => rangeLabel(dates.value))
-const visibleExports = computed(() => {
-  const current = dates.value
-  return exports.value.filter((file) => reportOverlapsRange(file, current[0]!, current[current.length - 1]!))
-})
-const undatedExportsCount = computed(() => exports.value.filter((file) => !reportDateRange(file)).length)
-const localBlockedReason = computed(() => {
-  if (!settings.value.outputDirectory.trim()) return '使用前请先选定 Excel 报告输出目录。'
-  if (!validExcelDates(dates.value)) return '请选择有效的日期或日期范围。'
-  if (!defaultProvider.value) return '请先在设置中配置并选择默认 AI。'
-  if (!settings.value.enabled) return '请先在 Excel 设置中启用输出。'
-  if (!settings.value.templatePath) return '请先在 Excel 设置中选择模板。'
-  return ''
-})
-const blockedReason = localBlockedReason
-
-async function chooseOutputDirectory() {
-  if (pickingOutputDir.value || disabled.value) return
-  if (!isTauri()) {
-    actionError.value = '请在桌面应用中选择 Excel 输出目录。'
-    return
-  }
-  pickingOutputDir.value = true
-  actionError.value = ''
-  try {
-    const selected = await open({
-      title: '选择 Excel 报告输出目录',
-      directory: true,
-      multiple: false,
-      defaultPath: settings.value.outputDirectory.trim() || undefined,
-    })
-    if (typeof selected === 'string' && selected.trim()) {
-      await excel.saveOutputDirectory(selected.trim())
-    }
-  } catch (cause) {
-    actionError.value = `选定输出目录失败：${String(cause)}`
-  } finally {
-    pickingOutputDir.value = false
-  }
-}
 
 function rangeLabel(values: string[]) {
   if (!values.length) return '未选择日期'
@@ -219,27 +163,10 @@ function rangeLabel(values: string[]) {
   return `${first.format('YYYY 年 M 月 D 日')} – ${last.format(last.isSame(first, 'year') ? 'M 月 D 日' : 'YYYY 年 M 月 D 日')}`
 }
 
-function refreshExports() {
-  if (!settings.value.outputDirectory.trim()) {
-    exports.value = []
-    return
-  }
-  void loadExports()
-}
-
 onBeforeUnmount(() => clearInterval(progressTimer))
-watch(
-  [() => settings.value.enabled, generationDirectory, () => settings.value.filenameTemplate, dates],
-  () => refreshExports(),
-  {
-    immediate: true,
-  },
-)
 watch(result, (value) => {
-  if (value) {
-    generationOpen.value = false
-    refreshExports()
-  }
+  if (!value) return
+  generationOpen.value = false
 })
 
 const dialogBlockedReason = computed(() => {
@@ -409,37 +336,27 @@ async function openDirectory() {
   if (directoryOpening.value) return
   directoryOpening.value = true
   actionError.value = ''
+  exportError.value = ''
   try {
     await actions.openExcelOutputDirectory()
+    if (exportError.value) pushMessage({ tone: 'error', text: exportError.value })
   } catch (cause) {
     actionError.value = `打开输出目录失败：${String(cause)}`
+    pushMessage({ tone: 'error', text: actionError.value })
   } finally {
     directoryOpening.value = false
   }
 }
 
-function previewExport(file: ExcelExportFile) {
-  previewFilename.value = file.filename
-  void openExport(file.path)
-}
-
-function formatModified(value: number) {
-  return value ? dayjs(value).format('YYYY-MM-DD HH:mm') : ''
-}
-function formatSize(value: number) {
-  if (value >= 1024 * 1024) return `${(value / 1024 / 1024).toFixed(1)} MB`
-  if (value >= 1024) return `${Math.round(value / 1024)} KB`
-  return `${value} B`
-}
-
-useRegisterPanelTools(() => [
+const tools = computed(() => [
   {
     id: 'excel-generate',
-    label: '生成 Excel报告',
+    label: '生成 Excel 报告',
     icon: PhFileXls,
     loading: generationBusy.value,
     disabled: generationBusy.value || exporting.value || settingsLoading.value || disabled.value,
-    hasPopup: 'dialog',
+    hasPopup: 'dialog' as const,
+    separatorBefore: true,
     onClick: () => requestGeneration(),
   },
   {
@@ -451,141 +368,49 @@ useRegisterPanelTools(() => [
     onClick: () => void openDirectory(),
   },
   {
-    id: 'excel-refresh',
-    label: '刷新已导出报告',
-    icon: PhArrowClockwise,
-    loading: exportsLoading.value,
-    disabled: exportsLoading.value,
-    onClick: () => refreshExports(),
+    id: 'excel-settings',
+    label: 'Excel 设置',
+    icon: PhGearSix,
+    disabled: generationBusy.value || exporting.value,
+    hasPopup: 'dialog' as const,
+    onClick: () => configureExcel(),
   },
 ])
 </script>
 
 <template>
-  <div class="excel-module" :aria-busy="generationBusy || exporting || settingsLoading">
-    <div class="excel-module-main">
-      <p class="excel-module-range">
-        <strong>{{ scopeLabel }}</strong>
-        <span class="excel-module-range-days">{{ dates.length }} 天</span>
-      </p>
-      <p v-if="!settings.outputDirectory.trim()" class="excel-module-hint">
-        使用前请先选定输出目录
-        <button type="button" class="text-action" :disabled="pickingOutputDir" @click="chooseOutputDirectory">
-          <PhFolderOpen :size="14" aria-hidden="true" />{{ pickingOutputDir ? '正在选择…' : '选择输出目录…' }}
-        </button>
-      </p>
-      <p v-else-if="blockedReason" class="excel-module-hint">{{ blockedReason }}</p>
-      <p v-else-if="exportError || actionError || settingsError" class="excel-module-hint error-text" role="alert">
-        {{ exportError || actionError || settingsError }}
-      </p>
-      <hr class="excel-module-divider" />
-      <section class="excel-exports" aria-label="已导出的报告">
-        <div class="excel-exports-header">
-          <h3>已导出</h3>
-          <div v-if="moduleToolsMode !== 'header'" class="excel-module-actions" role="group" aria-label="Excel报告操作">
-            <button
-              type="button"
-              class="excel-generate-button"
-              :disabled="generationBusy || exporting || settingsLoading || disabled"
-              :title="blockedReason || '生成 Excel报告'"
-              aria-label="生成 Excel报告"
-              aria-haspopup="dialog"
-              :aria-expanded="generationOpen || !!preview"
-              aria-controls="excel-generation-dialog"
-              @click="requestGeneration"
-            >
-              <PhCircleNotch v-if="generationBusy" class="spin" :size="16" aria-hidden="true" />
-              <PhFileXls v-else :size="16" aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              class="excel-text-button"
-              :disabled="directoryOpening"
-              aria-label="打开输出目录"
-              title="打开输出目录"
-              @click="openDirectory"
-            >
-              <PhCircleNotch v-if="directoryOpening" class="spin" :size="16" aria-hidden="true" />
-              <PhFolderOpen v-else :size="16" aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              class="excel-text-button"
-              :disabled="exportsLoading"
-              aria-label="刷新已导出报告"
-              title="刷新已导出报告"
-              @click="refreshExports"
-            >
-              <PhArrowClockwise :size="16" aria-hidden="true" />
-            </button>
-          </div>
-        </div>
-        <div class="excel-exports-content">
-          <p v-if="!settings.outputDirectory.trim()" class="excel-exports-state">
-            选定输出目录后将在此显示历史导出报告
-          </p>
-          <p v-else-if="exportsLoading" class="excel-exports-state">正在读取已导出报告…</p>
-          <p v-else-if="exportsError" class="excel-exports-state error-text" role="alert">{{ exportsError }}</p>
-          <p v-else-if="!exports.length" class="excel-exports-state">暂无已导出的报告</p>
-          <p v-else-if="!visibleExports.length" class="excel-exports-state">当前选择日期没有对应的报告</p>
-          <ul v-else class="excel-export-list">
-            <li v-for="file in visibleExports" :key="file.path">
-              <button type="button" class="excel-export-item" :title="file.path" @click="previewExport(file)">
-                <PhMicrosoftExcelLogo :size="16" aria-hidden="true" />
-                <span class="excel-export-name">{{ file.filename }}</span>
-                <span class="excel-export-meta">{{ formatModified(file.modified) }} · {{ formatSize(file.size) }}</span>
-              </button>
-            </li>
-          </ul>
-          <p v-if="!exportsLoading && !exportsError && undatedExportsCount" class="excel-exports-state">
-            另有 {{ undatedExportsCount }} 份报告未标注日期，
-            <button type="button" class="text-action" :disabled="directoryOpening" @click="openDirectory">
-              在输出目录查看
-            </button>
-          </p>
-        </div>
-      </section>
-    </div>
-    <ExcelPreviewDialog
-      v-model:prompt="generationPrompt"
-      v-model:content-prompt="generationContentPrompt"
-      v-model:content="generationContent"
-      v-model:provider-id="generationProviderId"
-      :template-path="effectiveTemplatePath"
-      :configuring="generationEditing"
-      :reviewing-content="reviewingContent"
-      :generating-content="contentBusy"
-      :provider="selectedProvider?.name ?? defaultProvider?.name ?? ''"
-      :providers="providerOptions"
-      :template-name="generationTemplate"
-      :templates="templateOptions"
-      :output-directory="generationDirectory"
-      :blocked-reason="dialogBlockedReason"
-      :visible="generationOpen || !!preview"
-      :preview="preview"
-      :preparing="generationBusy"
-      :elapsed-seconds="elapsedSeconds"
-      :scope-label="rangeLabel(generationDates)"
-      :exporting="exporting"
-      :error="exportError || actionError"
-      @update:template-path="updateSessionTemplatePath"
-      @close="closeGeneration"
-      @confirm="actions.confirmExcel"
-      @generate="generateContent"
-      @fill="prepare"
-      @edit-content="editContent"
-      @regenerate="editGeneration"
-      @configure="configureExcel"
-      @configure-ai="configureAi"
-      @pick-template="pickTemplate"
-    />
-    <ExcelExportPreviewDialog
-      :visible="!!exportPreview || previewOpening || !!previewOpenError"
-      :filename="exportPreview?.filename ?? previewFilename"
-      :sheets="exportPreview?.sheets ?? []"
-      :loading="previewOpening"
-      :error="previewOpenError"
-      @close="closeExportPreview"
-    />
-  </div>
+  <slot :tools="tools" />
+  <ExcelPreviewDialog
+    v-model:prompt="generationPrompt"
+    v-model:content-prompt="generationContentPrompt"
+    v-model:content="generationContent"
+    v-model:provider-id="generationProviderId"
+    :template-path="effectiveTemplatePath"
+    :configuring="generationEditing"
+    :reviewing-content="reviewingContent"
+    :generating-content="contentBusy"
+    :provider="selectedProvider?.name ?? defaultProvider?.name ?? ''"
+    :providers="providerOptions"
+    :template-name="generationTemplate"
+    :templates="templateOptions"
+    :output-directory="generationDirectory"
+    :blocked-reason="dialogBlockedReason"
+    :visible="generationOpen || !!preview"
+    :preview="preview"
+    :preparing="generationBusy"
+    :elapsed-seconds="elapsedSeconds"
+    :scope-label="rangeLabel(generationDates)"
+    :exporting="exporting"
+    :error="exportError || actionError || settingsError"
+    @update:template-path="updateSessionTemplatePath"
+    @close="closeGeneration"
+    @confirm="actions.confirmExcel"
+    @generate="generateContent"
+    @fill="prepare"
+    @edit-content="editContent"
+    @regenerate="editGeneration"
+    @configure="configureExcel"
+    @configure-ai="configureAi"
+    @pick-template="pickTemplate"
+  />
 </template>

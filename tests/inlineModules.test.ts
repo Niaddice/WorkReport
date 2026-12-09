@@ -10,7 +10,6 @@ vi.mock('../src/lib/history', () => ({
 
 import HistoryModule from '../src/components/modules/HistoryModule.vue'
 import SummaryModule from '../src/components/modules/SummaryModule.vue'
-import ExcelModule from '../src/components/modules/ExcelModule.vue'
 import { MODULE_CONTEXT, type ModuleContext } from '../src/modules/context'
 import { useAi } from '../src/lib/ai'
 import { useExcel } from '../src/lib/useExcel'
@@ -70,8 +69,19 @@ function context(overrides: Record<string, unknown> = {}) {
 
 function mountWithContext(component: typeof HistoryModule, value: ModuleContext) {
   return mount(component, {
-    global: { provide: { [MODULE_CONTEXT as symbol]: value }, stubs: { teleport: component === ExcelModule } },
+    global: { provide: { [MODULE_CONTEXT as symbol]: value } },
   })
+}
+
+function mountExcelSummary(value: ModuleContext) {
+  return mount(SummaryModule, {
+    global: { provide: { [MODULE_CONTEXT as symbol]: value }, stubs: { teleport: true } },
+  })
+}
+
+async function openExcelGeneration(wrapper: Pick<DOMWrapper<Element>, 'get'>) {
+  await wrapper.get('.summary-export-icon').trigger('click')
+  await wrapper.get('[data-tool-id="excel-generate"]').trigger('click')
 }
 
 function configuredExcelContext() {
@@ -336,13 +346,13 @@ describe('inline modules', () => {
         }),
     )
     const opening = vi.spyOn(HTMLDialogElement.prototype, 'showModal')
-    const mounted = mount(ExcelModule, {
+    const mounted = mount(SummaryModule, {
       attachTo: document.body,
       global: { provide: { [MODULE_CONTEXT as symbol]: value } },
     })
     const wrapper = new DOMWrapper(document.body)
     try {
-      await wrapper.get('.excel-generate-button').trigger('click')
+      await openExcelGeneration(wrapper)
       expect(value.actions.generateExcelContent).not.toHaveBeenCalled()
       expect(value.actions.prepareExcel).not.toHaveBeenCalled()
       expect(wrapper.get('.excel-session-overview').text()).toContain('默认 AI')
@@ -361,8 +371,8 @@ describe('inline modules', () => {
       expect(wrapper.get('.excel-preview-dialog').attributes('open')).toBeDefined()
       expect(wrapper.find('.excel-preview-dialog [role="progressbar"]').exists()).toBe(true)
       expect(wrapper.get('.excel-preview-dialog').text()).toContain('AI 正在生成报告内容')
-      expect(wrapper.find('.excel-exports').exists()).toBe(true)
-      expect(wrapper.findAll('.excel-exports-header .excel-module-actions button')).toHaveLength(3)
+      expect(wrapper.find('.excel-exports').exists()).toBe(false)
+      expect(wrapper.find('.excel-module').exists()).toBe(false)
 
       value.excel.contentDraft.value = '项目成果：完成客户检索。'
       completeContent()
@@ -431,110 +441,34 @@ describe('inline modules', () => {
     }
   })
 
-  it('filters by the exact selected day and by inclusive overlap for a range', async () => {
-    const value = context()
-    value.excel.settings.value = {
-      ...value.excel.settings.value,
-      outputDirectory: '/reports',
-    }
-    vi.spyOn(value.excel, 'loadExports').mockResolvedValue(true)
-    const wrapper = mountWithContext(ExcelModule, value)
+  it('offers Excel generation, its directory and settings in the summary dropdown without an exported list', async () => {
+    const value = configuredExcelContext()
+    const wrapper = mountExcelSummary(value)
     await flushPromises()
-    const filenames = [
-      '周报_20261019-20261024_before.xlsx',
-      '周报_20261025-20261101_current.xlsx',
-      '报告_20261101-20261109_next.xlsx',
-      '报告_20261001-20261231_quarter.xlsx',
-    ]
-    value.excel.exports.value = filenames.map((filename) => ({
-      filename,
-      path: `/reports/${filename}`,
-      modified: 0,
-      size: 100,
-    }))
-    await nextTick()
-    const visible = () => wrapper.findAll('.excel-export-name').map((item) => item.text())
-    expect(visible()).toEqual([filenames[1], filenames[3]])
-
-    value.rangeDates.value = ['20261101', '20261031', '20261030']
-    await nextTick()
-    expect(visible()).toEqual([filenames[1], filenames[2], filenames[3]])
-
-    value.rangeDates.value = []
-    value.journal.selectedDate.value = '20261102'
-    await nextTick()
-    expect(visible()).toEqual([filenames[2], filenames[3]])
-
-    value.journal.selectedDate.value = '20270101'
-    await nextTick()
-    expect(visible()).toEqual([])
-    expect(wrapper.get('.excel-exports-state').text()).toContain('没有对应的报告')
+    expect(wrapper.find('.summary-export-icon').attributes('aria-label')).toBe('总结操作')
+    await wrapper.get('.summary-export-icon').trigger('click')
+    const items = wrapper.findAll('#summary-export-menu [role="menuitem"]')
+    expect(items.map((item) => item.text())).toEqual(['生成 Excel 报告', '打开输出目录', 'Excel 设置'])
+    expect(wrapper.find('.excel-module').exists()).toBe(false)
+    expect(wrapper.find('.excel-exports').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('刷新已导出报告')
+    await wrapper.get('[data-tool-id="excel-open-directory"]').trigger('click')
+    expect(value.actions.openExcelOutputDirectory).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('#summary-export-menu').exists()).toBe(false)
+    await wrapper.get('.summary-export-icon').trigger('click')
+    await wrapper.get('[data-tool-id="excel-settings"]').trigger('click')
+    expect(value.actions.openExcelSettings).toHaveBeenCalledTimes(1)
     wrapper.unmount()
   })
 
-  it('excludes undated legacy exports from the selected day without using their modification date', async () => {
-    const value = context()
-    value.journal.selectedDate.value = '20261208'
-    value.excel.settings.value = { ...value.excel.settings.value, outputDirectory: '/reports' }
-    vi.spyOn(value.excel, 'loadExports').mockResolvedValue(true)
-    const wrapper = mountWithContext(ExcelModule, value)
-    try {
-      await flushPromises()
-      value.excel.exports.value = [
-        {
-          filename: '外包人员工作周报-张三-20261114.xlsx',
-          path: '/reports/外包人员工作周报-张三-20261114.xlsx',
-          modified: Date.UTC(2026, 10, 14, 8, 34),
-          size: 11000,
-        },
-        {
-          filename: '当前项目成果.xlsx',
-          path: '/reports/当前项目成果.xlsx',
-          modified: Date.UTC(2026, 11, 9),
-          size: 100,
-          startDate: '20261208',
-          endDate: '20261208',
-        },
-        {
-          filename: '报告_20261114-20261114_old.xlsx',
-          path: '/reports/报告_20261114-20261114_old.xlsx',
-          modified: Date.UTC(2026, 11, 8),
-          size: 100,
-        },
-        {
-          filename: '未标注日期.xlsx',
-          path: '/reports/未标注日期.xlsx',
-          modified: Date.UTC(2026, 11, 8),
-          size: 100,
-        },
-      ]
-      await nextTick()
-      const visible = () => wrapper.findAll('.excel-export-name').map((item) => item.text())
-      expect(wrapper.get('.excel-module-range').text()).toContain('2026 年 12 月 8 日')
-      expect(visible()).toEqual(['当前项目成果.xlsx'])
-      const undatedNotice = wrapper.findAll('.excel-exports-state').find((item) => item.text().includes('未标注日期'))!
-      expect(undatedNotice.text()).toContain('2 份报告未标注日期')
-      await undatedNotice.get('button').trigger('click')
-      expect(value.actions.openExcelOutputDirectory).toHaveBeenCalledTimes(1)
-
-      value.journal.selectedDate.value = '20261114'
-      await nextTick()
-      expect(visible()).toEqual(['报告_20261114-20261114_old.xlsx'])
-
-      value.journal.selectedDate.value = '20261209'
-      await nextTick()
-      expect(visible()).toEqual([])
-      expect(wrapper.get('.excel-exports-state').text()).toContain('没有对应的报告')
-
-      value.journal.selectedDate.value = '20261208'
-      value.excel.exports.value = value.excel.exports.value.slice(0, 1)
-      await nextTick()
-      expect(visible()).toEqual([])
-      expect(wrapper.get('.excel-exports-state').text()).toContain('当前选择日期没有对应的报告')
-      expect(wrapper.get('.excel-exports-content').text()).toContain('1 份报告未标注日期')
-    } finally {
-      wrapper.unmount()
-    }
+  it('closes the generation window when an Excel report is saved', async () => {
+    const value = configuredExcelContext()
+    const wrapper = mountExcelSummary(value)
+    await openExcelGeneration(wrapper)
+    value.excel.result.value = { filename: '报告.xlsx', path: '/reports/报告.xlsx', cells: 3 }
+    await nextTick()
+    expect(wrapper.get('.excel-preview-dialog').attributes('open')).toBeUndefined()
+    wrapper.unmount()
   })
 
   it('generates the full selected range across weeks after confirmation', async () => {
@@ -551,8 +485,8 @@ describe('inline modules', () => {
       '20270104',
     ]
     value.rangeDates.value = dates
-    const wrapper = mountWithContext(ExcelModule, value)
-    await wrapper.get('.excel-generate-button').trigger('click')
+    const wrapper = mountExcelSummary(value)
+    await openExcelGeneration(wrapper)
     expect(value.actions.prepareExcel).not.toHaveBeenCalled()
     expect(wrapper.get('.excel-session-overview').text()).toContain('2026 年 12 月 27 日')
     await wrapper.get('.excel-start-generation').trigger('click')
@@ -566,14 +500,14 @@ describe('inline modules', () => {
 
   it('discards temporary edits when closing and restores saved settings on the next opening', async () => {
     const value = configuredExcelContext()
-    const wrapper = mountWithContext(ExcelModule, value)
-    await wrapper.get('.excel-generate-button').trigger('click')
+    const wrapper = mountExcelSummary(value)
+    await openExcelGeneration(wrapper)
     await wrapper.get('#excel-session-content-prompt').setValue('仅用于这一次')
     await wrapper.get('.excel-generation-actions md-text-button').trigger('click')
     expect(wrapper.get('.excel-preview-dialog').attributes('open')).toBeUndefined()
     expect(value.actions.prepareExcel).not.toHaveBeenCalled()
     expect(value.excel.settings.value.prompt).toBe('填充本周工作')
-    await wrapper.get('.excel-generate-button').trigger('click')
+    await openExcelGeneration(wrapper)
     expect(wrapper.get<HTMLTextAreaElement>('#excel-session-content-prompt').element.value).toBe(
       '按项目提炼本周工作成果',
     )
@@ -592,8 +526,8 @@ describe('inline modules', () => {
           complete = resolve
         }),
     )
-    const wrapper = mountWithContext(ExcelModule, value)
-    await wrapper.get('.excel-generate-button').trigger('click')
+    const wrapper = mountExcelSummary(value)
+    await openExcelGeneration(wrapper)
     const discardsBeforeCancel = vi.mocked(value.actions.discardExcelPreview).mock.calls.length
     await wrapper.get('.excel-start-generation').trigger('click')
     await wrapper.get('.excel-preview-dialog md-text-button').trigger('click')
@@ -608,8 +542,8 @@ describe('inline modules', () => {
   it('keeps a generation failure visible and retries with the original dates', async () => {
     const value = configuredExcelContext()
     vi.mocked(value.actions.generateExcelContent).mockRejectedValueOnce('AI 请求失败')
-    const wrapper = mountWithContext(ExcelModule, value)
-    await wrapper.get('.excel-generate-button').trigger('click')
+    const wrapper = mountExcelSummary(value)
+    await openExcelGeneration(wrapper)
     await wrapper.get('.excel-start-generation').trigger('click')
     await flushPromises()
     expect(wrapper.get('.excel-preview-dialog [role="alert"]').text()).toContain('AI 请求失败')
@@ -624,8 +558,8 @@ describe('inline modules', () => {
   it('keeps edited content after filling fails and retries filling without regenerating the report', async () => {
     const value = configuredExcelContext()
     vi.mocked(value.actions.prepareExcel).mockRejectedValueOnce('模板填充失败')
-    const wrapper = mountWithContext(ExcelModule, value)
-    await wrapper.get('.excel-generate-button').trigger('click')
+    const wrapper = mountExcelSummary(value)
+    await openExcelGeneration(wrapper)
     await wrapper.get('.excel-start-generation').trigger('click')
     await flushPromises()
     await wrapper.get('#excel-confirmed-content').setValue('用户确认：只输出已经验收的成果')
@@ -651,8 +585,8 @@ describe('inline modules', () => {
 
   it('closes an invalidated content session and starts again from content generation when reopened', async () => {
     const value = configuredExcelContext()
-    const wrapper = mountWithContext(ExcelModule, value)
-    await wrapper.get('.excel-generate-button').trigger('click')
+    const wrapper = mountExcelSummary(value)
+    await openExcelGeneration(wrapper)
     await wrapper.get('.excel-start-generation').trigger('click')
     await flushPromises()
     expect(wrapper.get<HTMLTextAreaElement>('#excel-confirmed-content').element.value).toBe('已生成的项目成果')
@@ -661,7 +595,7 @@ describe('inline modules', () => {
     await nextTick()
     expect(wrapper.get('.excel-preview-dialog').attributes('open')).toBeUndefined()
     expect(value.actions.prepareExcel).not.toHaveBeenCalled()
-    await wrapper.get('.excel-generate-button').trigger('click')
+    await openExcelGeneration(wrapper)
     expect(wrapper.find('#excel-confirmed-content').exists()).toBe(false)
     expect(wrapper.get<HTMLTextAreaElement>('#excel-session-content-prompt').element.value).toBe(
       '按项目提炼本周工作成果',
@@ -671,8 +605,8 @@ describe('inline modules', () => {
 
   it('preserves a user-edited draft when returning to regenerate content and the regeneration fails', async () => {
     const value = configuredExcelContext()
-    const wrapper = mountWithContext(ExcelModule, value)
-    await wrapper.get('.excel-generate-button').trigger('click')
+    const wrapper = mountExcelSummary(value)
+    await openExcelGeneration(wrapper)
     await wrapper.get('.excel-start-generation').trigger('click')
     await flushPromises()
     await wrapper.get('#excel-confirmed-content').setValue('用户已核对并补充的报告正文')
@@ -693,8 +627,8 @@ describe('inline modules', () => {
 
   it('guides to Excel settings when the module is not configured', async () => {
     const value = context()
-    const wrapper = mountWithContext(ExcelModule, value)
-    await wrapper.find('.excel-generate-button').trigger('click')
+    const wrapper = mountExcelSummary(value)
+    await openExcelGeneration(wrapper)
     expect(value.actions.prepareExcel).not.toHaveBeenCalled()
     expect(wrapper.get('.excel-preview-dialog').text()).toContain('请先')
     await wrapper.get('.excel-generation-editor .text-action').trigger('click')

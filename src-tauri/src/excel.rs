@@ -241,75 +241,6 @@ pub struct ExportResult {
     pub cells: usize,
 }
 
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ExportFile {
-    pub filename: String,
-    pub path: String,
-    pub modified: u64,
-    pub size: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub start_date: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub end_date: Option<String>,
-}
-
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ExportPreview {
-    pub filename: String,
-    pub path: String,
-    pub sheets: Vec<ExcelSheetPreview>,
-}
-
-/// 列出输出目录下已导出的 .xlsx，按修改时间从新到旧。
-pub fn list_exports(directory: &Path) -> Result<Vec<ExportFile>, String> {
-    let entries = match fs::read_dir(directory) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(_) => return Err("无法读取 Excel 输出目录".into()),
-    };
-    let mut files = Vec::new();
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let is_xlsx = path.is_file()
-            && path
-                .extension()
-                .and_then(|value| value.to_str())
-                .is_some_and(|value| value.eq_ignore_ascii_case("xlsx"));
-        if !is_xlsx {
-            continue;
-        }
-        let Ok(metadata) = entry.metadata() else { continue };
-        let filename = path
-            .file_name()
-            .and_then(|value| value.to_str())
-            .unwrap_or_default()
-            .to_string();
-        let modified = metadata
-            .modified()
-            .ok()
-            .and_then(|value| value.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|value| value.as_millis() as u64)
-            .unwrap_or(0);
-        files.push(ExportFile {
-            filename,
-            path: path.to_string_lossy().into_owned(),
-            modified,
-            size: metadata.len(),
-            start_date: None,
-            end_date: None,
-        });
-    }
-    files.sort_by(|left, right| {
-        right
-            .modified
-            .cmp(&left.modified)
-            .then_with(|| right.filename.cmp(&left.filename))
-    });
-    Ok(files)
-}
-
 /// 读取已导出的工作簿，生成只读预览。
 pub fn read_export(path: &Path) -> Result<Vec<ExcelSheetPreview>, String> {
     let bytes = fs::read(path).map_err(|_| "无法读取 Excel 文件".to_string())?;
@@ -1151,7 +1082,6 @@ mod tests {
         let path_str = first.path().to_string_lossy().into_owned();
         let directory = prepare_output_directory(&path_str).unwrap();
         assert_eq!(directory, fs::canonicalize(first.path()).unwrap());
-        assert!(list_exports(&directory).unwrap().is_empty());
 
         let file = first.path().join("not-a-dir");
         fs::write(&file, "existing file").unwrap();
@@ -1745,7 +1675,7 @@ mod tests {
         assert!(exported.filename.starts_with("总结_20261019-20261025_"));
         assert!(exported.filename.ends_with(".xlsx"));
         assert_eq!(Path::new(&exported.path).parent().unwrap(), fs::canonicalize(&output).unwrap());
-        assert_eq!(list_exports(&output).unwrap()[0].filename, exported.filename);
+        assert!(output.join(&exported.filename).is_file());
         assert!(!read_export(Path::new(&exported.path)).unwrap().is_empty());
         assert_eq!(fs::read(&exported.path).unwrap(), approved_bytes);
         let output_workbook = umya_spreadsheet::reader::xlsx::read(Path::new(&exported.path)).unwrap();

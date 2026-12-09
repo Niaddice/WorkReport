@@ -10,7 +10,7 @@ import {
 import CalendarModule from '../components/modules/CalendarModule.vue'
 import EditorModule from '../components/modules/EditorModule.vue'
 import EditorModuleSubtitle from '../components/modules/EditorModuleSubtitle.vue'
-import ExcelModule from '../components/modules/ExcelModule.vue'
+import ExcelReportDialog from '../components/ExcelReportDialog.vue'
 import HistoryModule from '../components/modules/HistoryModule.vue'
 import SummaryModule from '../components/modules/SummaryModule.vue'
 import OverviewModule from '../components/modules/OverviewModule.vue'
@@ -109,12 +109,12 @@ export const MODULE_REGISTRY: readonly ModuleDefinition[] = [
   {
     id: 'summary',
     title: '总结',
-    description: '支持不调用 AI 的直接总结归纳整理、AI 总结生成以及与选择日有交集的总结抽屉。',
+    description: '整理与生成总结，查看已保存总结，并将所选日报生成为 Excel 报告。',
     icon: PhSparkle,
     component: SummaryModule,
     settings: {
       title: '总结设置',
-      description: '管理框选总结提示词，并查看默认 AI 状态。',
+      description: '管理总结提示词、默认 AI，以及 Excel 报告的模板、提示词、输出目录和文件名。',
       component: SummaryModuleSettings,
     },
     help: [
@@ -123,6 +123,8 @@ export const MODULE_REGISTRY: readonly ModuleDefinition[] = [
       '也支持在单日选中时通过标题栏历史按钮查看包含该日期的总结历史，并替换为当前总结。',
       '点「总结」或标题栏功能菜单中的「AI 总结」可打开生成窗口，核对日期、临时修改提示词后生成并自动保存至数据库。',
       '还可以复制结果、导出为本地 Markdown / TXT 文件，或删除不再需要的已保存总结。',
+      '功能下拉菜单中的「生成 Excel 报告」先生成报告正文，核对或编辑后再填充模板并确认输出；「打开输出目录」可查看已保存文件。',
+      '标题栏齿轮的「总结设置」包含 Excel 输出、模板、两份提示词、输出目录与文件命名规则；下拉菜单的「Excel 设置」可直接定位到 Excel 输出设置。',
       '未配置默认 AI 时，仍可直接合并日报或使用「直接总结」；标题栏齿轮按钮可调整 AI 总结提示词。',
     ],
     defaultEnabled: false,
@@ -132,7 +134,8 @@ export const MODULE_REGISTRY: readonly ModuleDefinition[] = [
     title: 'Excel报告',
     description: '把所选日期范围的日报整理进 Excel 模板，预览确认后输出到指定目录。',
     icon: PhFileXls,
-    component: ExcelModule,
+    component: ExcelReportDialog,
+    hidden: true,
     settings: {
       title: 'Excel 设置',
       description: '配置输出目录、文件命名模板、内容生成与 Excel 填充提示词及默认 AI。',
@@ -141,10 +144,10 @@ export const MODULE_REGISTRY: readonly ModuleDefinition[] = [
     help: [
       '使用前需先选定 Excel 报告的输出目录，报告不会写入数据库。',
       '读取当前选中的单日或日历框选范围，支持跨周、跨月和跨年。',
-      '点「Xls」打开两步生成窗口：先整理日报正文，检查或编辑内容后，再确认填充 Excel 并预览输出。',
+      '从总结模块的功能下拉菜单选择「生成 Excel 报告」打开两步生成窗口：先整理日报正文，检查或编辑内容后，再确认填充 Excel 并预览输出。',
       '内容生成提示词负责整理日报，Excel 填充提示词负责单元格位置和样式；填表只使用你确认后的正文。',
-      '已导出列表自动显示输出目录中与日历选择有日期交集的报告，点击文件即可预览。',
-      '首次使用可在模块内或点击标题栏齿轮按钮选定输出目录，并在「Excel 设置」中启用输出与配置模板、提示词和默认 AI。',
+      '从总结模块的功能下拉菜单选择「打开输出目录」查看已导出文件。',
+      '首次使用在总结模块功能下拉菜单的「Excel 设置」中选定输出目录、启用输出并配置模板、提示词和默认 AI。',
     ],
     defaultEnabled: false,
   },

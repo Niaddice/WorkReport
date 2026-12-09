@@ -145,6 +145,24 @@ describe('normalizeUiPreferences', () => {
     expect(normalized.layout).toEqual(split('row', 0.5, leaf('calendar'), leaf('overview')))
   })
 
+  it('migrates the standalone Excel panel into summary in current and saved layouts', () => {
+    const layout = split('row', 0.4, leaf('calendar'), leaf('excel'))
+    const normalized = normalizeUiPreferences({ layout, savedLayouts: [{ name: '报告', layout }] })
+    const expected = split('row', 0.4, leaf('calendar'), leaf('summary'))
+    expect(normalized.layout).toEqual(expected)
+    expect(normalized.savedLayouts[0]!.layout).toEqual(expected)
+    expect(normalizeUiPreferences({ layout: leaf('excel') }).layout).toEqual(leaf('summary'))
+  })
+
+  it('preserves the existing summary position when removing the merged Excel panel', () => {
+    const layout = split('row', 0.4, leaf('excel'), split('column', 0.6, leaf('editor'), leaf('summary')))
+    expect(normalizeUiPreferences({ layout }).layout).toEqual(split('column', 0.6, leaf('editor'), leaf('summary')))
+    expect(normalizeUiPreferences({ order: ['excel', 'editor', 'summary'], axis: 'column' }).layout).toEqual(
+      split('column', 0.5, leaf('editor'), leaf('summary')),
+    )
+    expect(normalizeUiPreferences({ modules: [{ id: 'excel' }] }).layout).toEqual(leaf('summary'))
+  })
+
   it('merges legacy preview modules into the journal and preserves the original editor position', () => {
     const layout = split(
       'row',
@@ -269,7 +287,7 @@ describe('legacy layout migration', () => {
     const modules = ['calendar', 'editor', 'overview', 'git', 'summary', 'excel', 'calendar', 'editor'].map((id) => ({
       id,
     }))
-    expect(ids(normalizeUiPreferences({ columns: 1, modules }).layout)).toHaveLength(6)
+    expect(ids(normalizeUiPreferences({ columns: 1, modules }).layout)).toHaveLength(5)
   })
 
   it('removes the old embedded preview from saved layouts while preserving the editor', () => {

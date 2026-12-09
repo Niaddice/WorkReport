@@ -16,13 +16,14 @@ import { cloneGitSettings } from '../src/lib/useGit'
 import { cloneDatabaseSettings, DEFAULT_DATABASE_SETTINGS } from '../src/lib/database'
 import { emptyHolidayState } from '../src/lib/holidays'
 
-// 组件本身不直接调用 Tauri，这里统一 stub，避免桌面 API 在浏览器环境报错。
-vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(), isTauri: () => false }))
-vi.mock('@tauri-apps/plugin-dialog', () => ({ open: async () => null }))
+const { openDialog } = vi.hoisted(() => ({ openDialog: vi.fn() }))
+vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(), isTauri: () => true }))
+vi.mock('@tauri-apps/plugin-dialog', () => ({ open: openDialog }))
 
 const wrappers: { unmount(): void }[] = []
 afterEach(() => {
   wrappers.splice(0).forEach((wrapper) => wrapper.unmount())
+  openDialog.mockReset()
 })
 
 /** 完整的应用设置；模块组件只读取其中的字段，保持结构与真实保存一致。 */
@@ -158,6 +159,95 @@ describe('SummaryModuleSettings', () => {
 
     exposed(wrapper).focusInvalid()
     expect(document.activeElement).toBe(wrapper.get('#summary-prompt').element)
+  })
+
+  it('在总结设置中编辑全部 Excel 配置，内容与填充提示词分别写入草稿', async () => {
+    const { context, draft } = createContext()
+    const wrapper = mountSettings(SummaryModuleSettings, context)
+
+    expect(wrapper.find('#summary-prompt').exists()).toBe(true)
+    expect(wrapper.get('.excel-enable-switch').attributes('aria-checked')).toBe('false')
+    expect(wrapper.find('#excel-template').exists()).toBe(false)
+    await wrapper.get('.excel-enable-switch').trigger('click')
+    expect(draft.value.excel.enabled).toBe(true)
+
+    openDialog.mockResolvedValueOnce('/tmp/summary-report-template.xlsx')
+    const chooseTemplate = wrapper.findAll('button').find((item) => item.text() === '选择模板')!
+    await chooseTemplate.trigger('click')
+    await flushPromises()
+    expect(openDialog).toHaveBeenCalledWith(
+      expect.objectContaining({ filters: [{ name: 'Excel 工作簿', extensions: ['xlsx'] }] }),
+    )
+    expect(wrapper.get<HTMLInputElement>('#excel-template').element.value).toBe('/tmp/summary-report-template.xlsx')
+    await wrapper.get('#excel-output-directory').setValue('/tmp/summary-excel-reports')
+    await wrapper.get('#excel-filename-template').setValue('项目周报_{start_date}_{end_date}')
+    await wrapper.get('#summary-prompt').setValue('总结按项目组织')
+    await wrapper.get('#excel-content-prompt').setValue('提取已经验收的项目成果')
+    expect(draft.value.excel.prompt).toBe('')
+    await wrapper.get('#excel-output-prompt').setValue('将确认正文逐项填写在 B5 单元格')
+
+    expect(draft.value.ai.summaryPrompt).toBe('总结按项目组织')
+    expect(draft.value.excel).toEqual({
+      enabled: true,
+      templatePath: '/tmp/summary-report-template.xlsx',
+      outputDirectory: '/tmp/summary-excel-reports',
+      filenameTemplate: '项目周报_{start_date}_{end_date}',
+      contentPrompt: '提取已经验收的项目成果',
+      prompt: '将确认正文逐项填写在 B5 单元格',
+    })
+    expect(exposed(wrapper).validate()).toBe(true)
+    await wrapper.get('.excel-enable-switch').trigger('click')
+    expect(draft.value.excel.enabled).toBe(false)
+    expect(draft.value.excel.contentPrompt).toBe('提取已经验收的项目成果')
+    expect(draft.value.excel.prompt).toBe('将确认正文逐项填写在 B5 单元格')
+  })
+
+  it('总结与 Excel 同时无效时先聚焦总结，修正后继续校验并聚焦 Excel', async () => {
+    const { context, draft } = createContext({
+      excel: {
+        enabled: true,
+        templatePath: '',
+        contentPrompt: '生成正文',
+        prompt: '填入 B5',
+        outputDirectory: '/tmp/reports',
+        filenameTemplate: '{start_date}_to_{end_date}',
+      },
+    })
+    const wrapper = mountSettings(SummaryModuleSettings, context, true)
+    draft.value.ai.summaryPrompt = '字'.repeat(2001)
+    await nextTick()
+    expect(exposed(wrapper).validate()).toBe(false)
+    exposed(wrapper).focusInvalid()
+    expect(document.activeElement).toBe(wrapper.get('#summary-prompt').element)
+
+    await wrapper.get('#summary-prompt').setValue('已修正的总结规则')
+    expect(exposed(wrapper).validate()).toBe(false)
+    exposed(wrapper).focusInvalid()
+    expect(document.activeElement).toBe(wrapper.get('#excel-template').element)
+    expect(wrapper.text()).toContain('请选择一个 .xlsx 格式的 Excel 模板')
+  })
+
+  it.each([
+    { field: 'contentPrompt', value: '字'.repeat(6001), selector: '#excel-content-prompt' },
+    { field: 'prompt', value: '', selector: '#excel-output-prompt' },
+    { field: 'outputDirectory', value: '', selector: '#excel-output-directory' },
+    { field: 'filenameTemplate', value: '../报告', selector: '#excel-output-directory' },
+  ])('透传 Excel $field 校验失败与聚焦', async ({ field, value, selector }) => {
+    const { context } = createContext({
+      excel: {
+        enabled: true,
+        templatePath: '/tmp/template.xlsx',
+        contentPrompt: '生成项目成果',
+        prompt: '填入 B5',
+        outputDirectory: '/tmp/reports',
+        filenameTemplate: '{start_date}_to_{end_date}',
+        [field]: value,
+      },
+    })
+    const wrapper = mountSettings(SummaryModuleSettings, context, true)
+    expect(exposed(wrapper).validate()).toBe(false)
+    exposed(wrapper).focusInvalid()
+    expect(document.activeElement).toBe(wrapper.get(selector).element)
   })
 })
 

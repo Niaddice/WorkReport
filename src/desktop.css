@@ -414,19 +414,14 @@
 .app-shell .overview-metric-value {
   font-weight: 500;
 }
-.app-shell
-  :is(.overview-today-state, .overview-holiday, .excel-module-range-days, .excel-module-scope, .history-module-format) {
+.app-shell :is(.overview-today-state, .overview-holiday, .history-module-format) {
   padding: 2px 6px;
   border-radius: 4px;
-}
-.app-shell .excel-module-main {
-  gap: 8px;
-  padding: 10px 12px;
 }
 .app-shell .summary-dialog.is-inline {
   background: var(--desktop-tool);
 }
-.app-shell :is(.summary-module .ai-dialog-title, .excel-module-header h3) {
+.app-shell .summary-module .ai-dialog-title {
   font-size: var(--text-subtitle);
 }
 
