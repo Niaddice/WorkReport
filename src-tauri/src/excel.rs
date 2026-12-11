@@ -241,23 +241,6 @@ pub struct ExportResult {
     pub cells: usize,
 }
 
-/// 读取已导出的工作簿，生成只读预览。
-pub fn read_export(path: &Path) -> Result<Vec<ExcelSheetPreview>, String> {
-    let bytes = fs::read(path).map_err(|_| "无法读取 Excel 文件".to_string())?;
-    if bytes.len() as u64 > MAX_TEMPLATE_BYTES {
-        return Err("Excel 文件过大，无法预览".into());
-    }
-    preflight(&bytes)?;
-    let workbook = catch_unwind(AssertUnwindSafe(|| {
-        umya_spreadsheet::reader::xlsx::read_reader(Cursor::new(bytes), true)
-    }))
-    .map_err(|_| "Excel 文件结构无效".to_string())?
-    .map_err(|_| "无法解析 Excel 文件".to_string())?;
-    if workbook.sheet_collection().is_empty() {
-        return Err("Excel 文件没有工作表".into());
-    }
-    preview::extract_static(&workbook)
-}
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1676,7 +1659,6 @@ mod tests {
         assert!(exported.filename.ends_with(".xlsx"));
         assert_eq!(Path::new(&exported.path).parent().unwrap(), fs::canonicalize(&output).unwrap());
         assert!(output.join(&exported.filename).is_file());
-        assert!(!read_export(Path::new(&exported.path)).unwrap().is_empty());
         assert_eq!(fs::read(&exported.path).unwrap(), approved_bytes);
         let output_workbook = umya_spreadsheet::reader::xlsx::read(Path::new(&exported.path)).unwrap();
         assert_eq!(output_workbook.sheet_by_name("Sheet1").unwrap().cell("B2").unwrap().formatted_value(), filled_preview.text);

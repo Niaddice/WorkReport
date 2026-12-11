@@ -59,8 +59,21 @@ export const SETTING_SEARCH_ENTRIES: readonly SettingSearchEntry[] = [
     id: 'global-database',
     title: '数据存储',
     category: '全局设置 · 基础设置',
-    desc: '导出日报、总结与历史记录（ZIP）及 iCloud / WebDAV 云端备份',
-    keywords: ['数据存储', '导出', 'zip', '云端备份', 'icloud', 'webdav', '备份', '恢复'],
+    desc: '导出日报、总结与历史记录（ZIP）、导入旧工作空间历史数据及云端备份',
+    keywords: [
+      '数据存储',
+      '导出',
+      'zip',
+      '导入',
+      '历史数据',
+      '迁移',
+      '旧工作空间',
+      '云端备份',
+      'icloud',
+      'webdav',
+      '备份',
+      '恢复',
+    ],
     target: { type: 'global', section: 'database' },
   },
   {
@@ -206,6 +219,14 @@ export const SETTING_SEARCH_ENTRIES: readonly SettingSearchEntry[] = [
     desc: '设置总结历史存储空间上限（100 MB – 1 GB）及清理最久历史总结',
     keywords: ['历史记录', '总结历史', '存储上限', '清理', 'history', 'limit'],
     target: { type: 'global', section: 'database', targetId: 'history-limit' },
+  },
+  {
+    id: 'database-legacy-import',
+    title: '历史数据导入',
+    category: '全局设置 · 数据存储与备份',
+    desc: '选择旧版工作空间目录，导入历史日报、总结与版本记录到当前存储',
+    keywords: ['历史数据导入', '导入', '旧工作空间', '迁移', 'legacy', 'import', '设置'],
+    target: { type: 'global', section: 'database', targetId: 'import-legacy-button' },
   },
 ]
 

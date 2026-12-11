@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import dayjs from 'dayjs'
 import { isTauri } from '@tauri-apps/api/core'
-import { save as saveDialog } from '@tauri-apps/plugin-dialog'
+import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog'
 import {
   PhArrowCircleDown,
   PhDatabase,
@@ -14,6 +14,7 @@ import {
   PhMonitor,
   PhPlus,
   PhSparkle,
+  PhUploadSimple,
   PhCircleNotch,
   PhCheck,
   PhCopy,
@@ -24,6 +25,7 @@ import {
 import { isMacPlatform } from '../lib/shortcuts'
 import { aiApi, aiSettingsReady, type AiProvider, type DetectedCli, type TestProviderResult } from '../lib/ai'
 import { api } from '../lib/workspace'
+import { databaseApi, type LegacyImportOptions, type LegacyWorkspacePreview } from '../lib/database'
 import { useSettingsDraft, type AppSettings } from '../lib/settingsDraft'
 import { pushMessage } from '../lib/messages'
 import { createDialogMotion } from '../lib/dialogMotion'
@@ -301,7 +303,134 @@ async function confirmExportToZip() {
 
 onBeforeUnmount(() => {
   exportMotion.dispose()
+  legacyImportMotion.dispose()
 })
+
+const inspectingLegacy = ref(false)
+const importingLegacy = ref(false)
+const legacyImportDialog = ref<HTMLDialogElement>()
+const legacyImportMotion = createDialogMotion(() => legacyImportDialog.value)
+const legacyPreview = ref<LegacyWorkspacePreview | null>(null)
+const legacyImportError = ref('')
+const legacyImportOptions = ref<LegacyImportOptions>({
+  includeJournals: true,
+  includeSummaries: true,
+  includeHistory: true,
+  overwriteExisting: false,
+})
+
+const legacyTotalFound = computed(() => {
+  const preview = legacyPreview.value
+  if (!preview) return 0
+  return preview.journalsFound + preview.summariesFound + preview.historyFound
+})
+
+const canConfirmLegacyImport = computed(() => {
+  const preview = legacyPreview.value
+  if (!preview) return false
+  return (
+    (legacyImportOptions.value.includeJournals && preview.journalsFound > 0) ||
+    (legacyImportOptions.value.includeSummaries && preview.summariesFound > 0) ||
+    (legacyImportOptions.value.includeHistory && preview.historyFound > 0)
+  )
+})
+
+async function pickAndInspectLegacyDir(reopenIfCancelled = false) {
+  if (busy.value || inspectingLegacy.value || importingLegacy.value) return
+  if (!isTauri()) {
+    pushMessage({ tone: 'info', text: '请在桌面应用中导入旧工作空间数据。' })
+    return
+  }
+  const selected = await openDialog({
+    title: '选择旧工作空间目录',
+    directory: true,
+    multiple: false,
+  })
+  if (typeof selected !== 'string' || !selected.trim()) {
+    if (reopenIfCancelled && legacyPreview.value) {
+      legacyImportMotion.open()
+    }
+    return
+  }
+  inspectingLegacy.value = true
+  legacyImportError.value = ''
+  try {
+    const preview = await databaseApi.inspectLegacyWorkspace(selected)
+    legacyPreview.value = preview
+    legacyImportOptions.value = {
+      includeJournals: preview.journalsFound > 0,
+      includeSummaries: preview.summariesFound > 0,
+      includeHistory: preview.historyFound > 0,
+      overwriteExisting: false,
+    }
+    legacyImportMotion.open()
+  } catch (cause) {
+    pushMessage({ tone: 'error', text: `扫描旧工作空间失败：${String(cause)}` })
+    if (reopenIfCancelled && legacyPreview.value) {
+      legacyImportMotion.open()
+    }
+  } finally {
+    inspectingLegacy.value = false
+  }
+}
+
+async function openLegacyImportDialog() {
+  await pickAndInspectLegacyDir(false)
+}
+
+async function reselectLegacyDirectory() {
+  if (inspectingLegacy.value || importingLegacy.value) return
+  await legacyImportMotion.close()
+  await pickAndInspectLegacyDir(true)
+}
+
+async function closeLegacyImportDialog() {
+  if (importingLegacy.value) return
+  legacyImportError.value = ''
+  await legacyImportMotion.close()
+}
+
+async function confirmLegacyImport() {
+  const preview = legacyPreview.value
+  if (!preview || busy.value || importingLegacy.value || !canConfirmLegacyImport.value) return
+  importingLegacy.value = true
+  legacyImportError.value = ''
+  try {
+    const result = await databaseApi.importLegacyWorkspace(preview.sourcePath, { ...legacyImportOptions.value })
+    await legacyImportMotion.close()
+    legacyPreview.value = null
+    emit('restored')
+    await databaseForm.value?.refreshStorageStats()
+
+    const parts: string[] = []
+    if (legacyImportOptions.value.includeJournals) {
+      const detail: string[] = []
+      if (result.journalsOverwritten > 0) detail.push(`覆盖 ${result.journalsOverwritten} 篇`)
+      if (result.journalsSkipped > 0) detail.push(`跳过 ${result.journalsSkipped} 篇`)
+      const suffix = detail.length ? `（${detail.join('，')}）` : ''
+      parts.push(`日报新增 ${result.journalsImported} 篇${suffix}`)
+    }
+    if (legacyImportOptions.value.includeSummaries) {
+      parts.push(`总结新增 ${result.summariesImported} 份`)
+    }
+    if (legacyImportOptions.value.includeHistory) {
+      parts.push(`历史记录新增 ${result.historyImported} 条`)
+    }
+    const changed =
+      result.journalsImported + result.journalsOverwritten + result.summariesImported + result.historyImported
+    pushMessage({
+      tone: changed > 0 ? 'success' : 'info',
+      text:
+        changed > 0
+          ? `历史数据导入完成：${parts.join(' · ')}。`
+          : '所选旧工作空间中的数据均已存在（或已按规则跳过），未写入重复数据。',
+    })
+  } catch (cause) {
+    legacyImportError.value = `导入历史数据失败：${String(cause)}`
+  } finally {
+    importingLegacy.value = false
+  }
+}
 const activeGroup = computed(() =>
   navigation.find((group) => group.items.some((item) => item.id === activeSection.value))!,
 )
@@ -749,13 +878,34 @@ async function testConnection(provider: AiProvider) {
                   </div>
                   <div class="settings-form-control-inline">
                     <button
+                      id="export-data-button"
                       type="button"
                       class="settings-action-button"
-                      :disabled="busy || exportingAll"
+                      :disabled="busy || exportingAll || inspectingLegacy || importingLegacy"
                       @click="openExportDialog"
                     >
                       <PhDownloadSimple :size="15" aria-hidden="true" />
                       <span>{{ exportingAll ? '正在导出…' : '导出数据…' }}</span>
+                    </button>
+                  </div>
+                </div>
+                <div class="settings-form-item">
+                  <div class="settings-form-label">
+                    <span>历史数据导入</span>
+                    <SettingHint text="选择旧版工作空间目录，将其中的日报、总结与版本历史导入当前 SQLite 存储。" />
+                  </div>
+                  <div class="settings-form-control-inline">
+                    <button
+                      id="import-legacy-button"
+                      type="button"
+                      class="settings-action-button"
+                      :disabled="busy || exportingAll || inspectingLegacy || importingLegacy"
+                      @click="openLegacyImportDialog"
+                    >
+                      <PhUploadSimple :size="15" aria-hidden="true" />
+                      <span>{{
+                        inspectingLegacy ? '正在扫描…' : importingLegacy ? '正在导入…' : '导入历史数据…'
+                      }}</span>
                     </button>
                   </div>
                 </div>
@@ -1266,6 +1416,149 @@ async function testConnection(provider: AiProvider) {
           :disabled="exportingAll || !hasExportChoice"
           @click="confirmExportToZip"
           >{{ exportingAll ? '正在导出…' : '导出 ZIP' }}</md-filled-button
+        >
+      </div>
+    </dialog>
+    <dialog
+      ref="legacyImportDialog"
+      tabindex="-1"
+      role="dialog"
+      aria-modal="true"
+      class="confirmation-dialog legacy-import-dialog"
+      aria-labelledby="legacy-import-title"
+      aria-describedby="legacy-import-description"
+      @cancel.prevent="!importingLegacy && closeLegacyImportDialog()"
+    >
+      <div class="dialog-icon"><PhUploadSimple :size="26" weight="light" /></div>
+      <h2 id="legacy-import-title">历史数据导入</h2>
+      <p id="legacy-import-description">
+        {{
+          legacyTotalFound > 0
+            ? '已扫描所选旧工作空间目录，确认需要导入到当前存储的数据项：'
+            : '未在所选目录中检测到可导入的历史日报、总结或版本记录。'
+        }}
+      </p>
+      <div v-if="legacyPreview" class="legacy-import-body">
+        <div class="cloud-sync-meta legacy-import-path-card">
+          <div class="legacy-import-path-row">
+            <span>来源目录</span>
+            <strong :title="legacyPreview.sourcePath">{{ legacyPreview.sourcePath }}</strong>
+            <button
+              type="button"
+              class="text-action"
+              :disabled="importingLegacy || inspectingLegacy"
+              @click="reselectLegacyDirectory"
+            >
+              更换目录
+            </button>
+          </div>
+          <p v-if="legacyPreview.hasLegacySqlite" class="field-hint">已同步识别目录内的旧版 SQLite 数据。</p>
+        </div>
+
+        <div v-if="legacyTotalFound > 0" class="export-options-list">
+          <label class="export-option-row">
+            <span class="export-option-check">
+              <input
+                v-model="legacyImportOptions.includeJournals"
+                type="checkbox"
+                :disabled="importingLegacy || legacyPreview.journalsFound === 0"
+              />
+              <span>日报</span>
+            </span>
+            <span class="export-option-desc">
+              共 {{ legacyPreview.journalsFound }} 篇（新增 {{ legacyPreview.journalsNew }}
+              <template v-if="legacyPreview.journalsConflicting > 0">
+                · 冲突 {{ legacyPreview.journalsConflicting }}
+              </template>
+              <template v-if="legacyPreview.journalsIdentical > 0">
+                · 已存在 {{ legacyPreview.journalsIdentical }}
+              </template>
+              ）
+            </span>
+          </label>
+          <label class="export-option-row">
+            <span class="export-option-check">
+              <input
+                v-model="legacyImportOptions.includeSummaries"
+                type="checkbox"
+                :disabled="importingLegacy || legacyPreview.summariesFound === 0"
+              />
+              <span>总结</span>
+            </span>
+            <span class="export-option-desc">
+              共 {{ legacyPreview.summariesFound }} 份（新增 {{ legacyPreview.summariesNew }}
+              <template v-if="legacyPreview.summariesExisting > 0">
+                · 已存在 {{ legacyPreview.summariesExisting }}
+              </template>
+              ）
+            </span>
+          </label>
+          <label class="export-option-row">
+            <span class="export-option-check">
+              <input
+                v-model="legacyImportOptions.includeHistory"
+                type="checkbox"
+                :disabled="importingLegacy || legacyPreview.historyFound === 0"
+              />
+              <span>历史记录</span>
+            </span>
+            <span class="export-option-desc">
+              共 {{ legacyPreview.historyFound }} 条（新增 {{ legacyPreview.historyNew }}
+              <template v-if="legacyPreview.historyExisting > 0">
+                · 已存在 {{ legacyPreview.historyExisting }}
+              </template>
+              ）
+            </span>
+          </label>
+        </div>
+
+        <div
+          v-if="legacyImportOptions.includeJournals && legacyPreview.journalsConflicting > 0"
+          class="legacy-import-conflict"
+        >
+          <span class="legacy-import-conflict-title">
+            检测到 {{ legacyPreview.journalsConflicting }} 篇日期与现有日报存在内容差异：
+          </span>
+          <label class="legacy-import-radio">
+            <input
+              v-model="legacyImportOptions.overwriteExisting"
+              type="radio"
+              name="legacy-conflict-policy"
+              :value="false"
+              :disabled="importingLegacy"
+            />
+            <span>跳过已有日报（保留现有内容）</span>
+          </label>
+          <label class="legacy-import-radio">
+            <input
+              v-model="legacyImportOptions.overwriteExisting"
+              type="radio"
+              name="legacy-conflict-policy"
+              :value="true"
+              :disabled="importingLegacy"
+            />
+            <span>覆盖已有日报（覆盖前自动保存原内容到历史记录）</span>
+          </label>
+        </div>
+
+        <ul v-if="legacyPreview.warnings.length" class="legacy-import-warnings">
+          <li v-for="(warning, idx) in legacyPreview.warnings.slice(0, 3)" :key="idx">{{ warning }}</li>
+        </ul>
+      </div>
+      <p v-if="legacyImportError" class="error-text dialog-error" role="alert">{{ legacyImportError }}</p>
+      <div class="dialog-actions">
+        <md-text-button
+          class="dialog-button dialog-button-secondary"
+          data-window-close="default"
+          :disabled="importingLegacy"
+          @click="closeLegacyImportDialog"
+          >取消</md-text-button
+        >
+        <md-filled-button
+          class="dialog-button dialog-button-primary"
+          :disabled="importingLegacy || !canConfirmLegacyImport"
+          @click="confirmLegacyImport"
+          >{{ importingLegacy ? '正在导入…' : '开始导入' }}</md-filled-button
         >
       </div>
     </dialog>

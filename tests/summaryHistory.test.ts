@@ -410,19 +410,30 @@ describe('Summary module title bar history & storage warning', () => {
     expect(wrapper.get('.summary-drawer-bar .summary-drawer-count').text()).toBe('2')
     expect(wrapper.find('#summary-intersecting-drawer').exists()).toBe(false)
 
-    // 点击底部抽屉栏展开，与上方总结分栏展示（无遮罩），只显示与 20261122 有交集的 2 条总结
+    const initialListCalls = invoke.mock.calls.filter(([cmd]) => cmd === 'list_summaries').length
+    expect(initialListCalls).toBe(1)
+
+    // 点击底部抽屉栏展开，与上方总结分栏展示（无遮罩），复用已加载数据不重复请求 list_summaries
     await wrapper.get('.summary-drawer-bar').trigger('click')
     await flushPromises()
+    expect(invoke.mock.calls.filter(([cmd]) => cmd === 'list_summaries').length).toBe(1)
     expect(wrapper.find('.summary-drawer-backdrop').exists()).toBe(false)
     expect(wrapper.get('.summary-drawer-dock').classes()).toContain('is-open')
     const drawer = wrapper.get('#summary-intersecting-drawer')
-    expect(drawer.text()).toContain('周报总结')
-    expect(drawer.text()).toContain('11月22日直接总结正文')
+    expect(drawer.find('.summary-drawer-item-snippet').exists()).toBe(false)
+    expect(drawer.find('.summary-drawer-item-prompt').exists()).toBe(false)
+    expect(drawer.text()).toContain('11月16日 – 11月22日')
+    expect(drawer.text()).toContain('OpenAI')
+    expect(drawer.text()).toContain('11月22日')
+    expect(drawer.text()).toContain('直接总结')
+    expect(drawer.text()).not.toContain('周报总结')
+    expect(drawer.text()).not.toContain('11月22日直接总结正文')
     expect(drawer.text()).not.toContain('月初无关总结')
 
     // 点击第二条总结：上方内容切换展示，且抽屉保持展开不关闭
     const items = drawer.findAll('.summary-drawer-item-main')
     expect(items).toHaveLength(2)
+    expect(items[0]!.find('.summary-drawer-item-meta time').text()).not.toBe('')
     await items[1]!.trigger('click')
     await flushPromises()
     expect(wrapper.find('#summary-intersecting-drawer').exists()).toBe(true)
@@ -445,20 +456,212 @@ describe('Summary module title bar history & storage warning', () => {
     window.dispatchEvent(new PointerEvent('pointerup'))
     await flushPromises()
     const rangeDrawer = wrapper.get('#summary-intersecting-drawer')
-    expect(rangeDrawer.text()).toContain('月初无关总结')
-    expect(rangeDrawer.text()).toContain('周报总结')
+    expect(rangeDrawer.text()).toContain('11月1日 – 11月5日')
+    expect(rangeDrawer.text()).toContain('Claude')
+    expect(rangeDrawer.text()).toContain('11月16日 – 11月22日')
 
     // 删除其中一条总结，确认后调用后端删除并更新列表
     await rangeDrawer.findAll('.summary-drawer-delete-btn')[0]!.trigger('click')
     await rangeDrawer.get('.summary-drawer-delete-confirm').trigger('click')
     await flushPromises()
     expect(invoke).toHaveBeenCalledWith('delete_summary', { id: 'sum-unrelated' })
-    expect(wrapper.get('#summary-intersecting-drawer').text()).not.toContain('月初无关总结')
+    expect(wrapper.get('#summary-intersecting-drawer').text()).not.toContain('11月1日 – 11月5日')
     expect(wrapper.get('.summary-drawer-count').text()).toBe('1')
 
     // 按 Escape 收起抽屉
     await wrapper.get('#summary-intersecting-drawer').trigger('keydown', { key: 'Escape' })
     await flushPromises()
     expect(wrapper.find('#summary-intersecting-drawer').exists()).toBe(false)
+  })
+
+  it('animates SummaryIntersectingDrawer height and transform smoothly with WAAPI and supports rapid toggle', async () => {
+    const animateCalls: { el: Element; keyframes: Keyframe[] }[] = []
+    const resolveAnimations: (() => void)[] = []
+    const origAnimate = HTMLElement.prototype.animate
+    const origGetBoundingClientRect = HTMLElement.prototype.getBoundingClientRect
+
+    HTMLElement.prototype.getBoundingClientRect = function () {
+      if (this.classList.contains('summary-drawer-dock')) {
+        const height = this.classList.contains('is-open') ? 320 : 44
+        return {
+          width: 400,
+          height,
+          top: 0,
+          left: 0,
+          right: 400,
+          bottom: height,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        } as DOMRect
+      }
+      if (this.classList.contains('summary-drawer-bar')) {
+        return {
+          width: 400,
+          height: 44,
+          top: 0,
+          left: 0,
+          right: 400,
+          bottom: 44,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        } as DOMRect
+      }
+      return origGetBoundingClientRect.call(this)
+    }
+
+    HTMLElement.prototype.animate = function (keyframes: Keyframe[] | PropertyIndexedKeyframes | null) {
+      animateCalls.push({ el: this, keyframes: Array.isArray(keyframes) ? keyframes : [] })
+      let resolver!: () => void
+      const finished = new Promise<Animation>((resolve) => {
+        resolver = () => resolve({} as Animation)
+      })
+      resolveAnimations.push(resolver)
+      return {
+        finished,
+        cancel: vi.fn(),
+      } as unknown as Animation
+    }
+
+    try {
+      const SummaryIntersectingDrawer = (await import('../src/components/SummaryIntersectingDrawer.vue')).default
+      const open = ref(false)
+      const wrapper = mount(
+        {
+          components: { SummaryIntersectingDrawer },
+          setup: () => ({ open, records: [] as SummaryRecord[] }),
+          template: `
+            <SummaryIntersectingDrawer
+              :open="open"
+              :scope-dates="['20261122']"
+              :records="records"
+              :current-record-id="null"
+              :loading="false"
+            />
+          `,
+        },
+        {
+          attachTo: document.body,
+          global: { stubs: { Transition: false } },
+        },
+      )
+      wrappers.push(wrapper)
+      await flushPromises()
+
+      // 展开：dock 从 44px 平滑增长到 320px，抽屉主体同步上滑淡入
+      open.value = true
+      await flushPromises()
+      expect(animateCalls.length).toBe(2)
+      expect(animateCalls[0]!.keyframes).toEqual([{ height: '44px' }, { height: '320px' }])
+
+      const pendingOpen = resolveAnimations.splice(0)
+      pendingOpen.forEach((fn) => fn())
+      await flushPromises()
+
+      // 收起：保留 is-open 直到 WAAPI 收起动画完成，底部 bar 作为 underlay 垫底避免跳变
+      animateCalls.length = 0
+      open.value = false
+      await flushPromises()
+      expect(wrapper.get('.summary-drawer-dock').classes()).toContain('is-open')
+      expect(wrapper.find('.summary-drawer-bar.is-leaving-underlay').exists()).toBe(true)
+      expect(animateCalls[0]!.keyframes).toEqual([{ height: '320px' }, { height: '44px' }])
+
+      const pendingClose = resolveAnimations.splice(0)
+      pendingClose.forEach((fn) => fn())
+      await flushPromises()
+      expect(wrapper.get('.summary-drawer-dock').classes()).not.toContain('is-open')
+      expect(wrapper.find('#summary-intersecting-drawer').exists()).toBe(false)
+    } finally {
+      HTMLElement.prototype.animate = origAnimate
+      HTMLElement.prototype.getBoundingClientRect = origGetBoundingClientRect
+    }
+  })
+
+  it('allows dragging the top handle or header to resize drawer height, persists it, and resets on double click', async () => {
+    localStorage.removeItem('workreport:summary-drawer-height')
+    const origGetBoundingClientRect = HTMLElement.prototype.getBoundingClientRect
+    HTMLElement.prototype.getBoundingClientRect = function () {
+      if (this.classList.contains('summary-module-host')) {
+        return {
+          width: 400,
+          height: 600,
+          top: 0,
+          left: 0,
+          right: 400,
+          bottom: 600,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        } as DOMRect
+      }
+      if (this.classList.contains('summary-drawer-dock')) {
+        const inlineH = Number.parseFloat((this as HTMLElement).style.height)
+        const height = Number.isFinite(inlineH) ? inlineH : this.classList.contains('is-open') ? 260 : 44
+        return {
+          width: 400,
+          height,
+          top: 0,
+          left: 0,
+          right: 400,
+          bottom: height,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        } as DOMRect
+      }
+      return origGetBoundingClientRect.call(this)
+    }
+
+    try {
+      const SummaryIntersectingDrawer = (await import('../src/components/SummaryIntersectingDrawer.vue')).default
+      const wrapper = mount(
+        {
+          components: { SummaryIntersectingDrawer },
+          setup: () => ({ records: [] as SummaryRecord[] }),
+          template: `
+            <div class="summary-module-host">
+              <SummaryIntersectingDrawer
+                :open="true"
+                :scope-dates="['20261122']"
+                :records="records"
+                :current-record-id="null"
+                :loading="false"
+              />
+            </div>
+          `,
+        },
+        { attachTo: document.body },
+      )
+      wrappers.push(wrapper)
+      await flushPromises()
+
+      const handle = wrapper.get('.summary-drawer-resize-handle')
+      await handle.trigger('pointerdown', { button: 0, clientY: 340 })
+      window.dispatchEvent(new PointerEvent('pointermove', { clientY: 260 }))
+      await flushPromises()
+      expect(wrapper.get('.summary-drawer-dock').attributes('style')).toContain('height: 340px')
+      expect(wrapper.get('.summary-drawer-dock').classes()).toContain('has-custom-height')
+
+      // 超过上限时限制在 parentHeight - 110 (490px)
+      window.dispatchEvent(new PointerEvent('pointermove', { clientY: 0 }))
+      window.dispatchEvent(new PointerEvent('pointerup'))
+      await flushPromises()
+      expect(wrapper.get('.summary-drawer-dock').attributes('style')).toContain('height: 490px')
+      expect(localStorage.getItem('workreport:summary-drawer-height')).toBe('490')
+
+      // 键盘微调与双击恢复默认高度
+      await handle.trigger('keydown', { key: 'ArrowDown' })
+      await flushPromises()
+      expect(wrapper.get('.summary-drawer-dock').attributes('style')).toContain('height: 470px')
+
+      await handle.trigger('dblclick')
+      await flushPromises()
+      expect(wrapper.get('.summary-drawer-dock').classes()).not.toContain('has-custom-height')
+      expect(localStorage.getItem('workreport:summary-drawer-height')).toBeNull()
+    } finally {
+      localStorage.removeItem('workreport:summary-drawer-height')
+      HTMLElement.prototype.getBoundingClientRect = origGetBoundingClientRect
+    }
   })
 })

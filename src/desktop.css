@@ -360,24 +360,16 @@
   border: 0;
 }
 
-/* 目录、版本历史、概览与报告模块：列表代替嵌套卡片。 */
-.app-shell :is(.directory-module, .history-module) {
+/* 版本历史、概览与报告模块：列表代替嵌套卡片。 */
+.app-shell .history-module {
   gap: 6px;
   padding: 8px;
 }
-.app-shell :is(.directory-module-toolbar, .history-module-toolbar) {
+.app-shell .history-module-toolbar {
   min-height: 26px;
   padding-inline: 4px;
 }
-.app-shell :is(.directory-module-count, .history-module-date, .history-module-refresh) {
-  font-size: var(--text-body);
-}
-.app-shell .directory-module-tree {
-  gap: 0;
-}
-.app-shell :is(.directory-tree-node, .directory-item) {
-  min-height: 27px;
-  border-radius: 4px;
+.app-shell :is(.history-module-date, .history-module-refresh) {
   font-size: var(--text-body);
 }
 .app-shell .history-module-scroll {
@@ -863,7 +855,7 @@
   border-radius: 8px;
   box-shadow: none;
 }
-.app-shell :is(.provider-card, .git-repository-form, .workspace-location, .holiday-sync-status, .database-status) {
+.app-shell :is(.provider-card, .git-repository-form, .workspace-location, .holiday-sync-status) {
   border-radius: 6px;
   box-shadow: none;
 }

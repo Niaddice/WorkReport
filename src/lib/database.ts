@@ -152,6 +152,40 @@ export interface CloudRestoreResult {
   counts: DatabaseCounts
 }
 
+export interface LegacyWorkspacePreview {
+  sourcePath: string
+  journalsFound: number
+  journalsNew: number
+  journalsConflicting: number
+  journalsIdentical: number
+  summariesFound: number
+  summariesNew: number
+  summariesExisting: number
+  historyFound: number
+  historyNew: number
+  historyExisting: number
+  hasLegacySqlite: boolean
+  warnings: string[]
+}
+
+export interface LegacyImportOptions {
+  includeJournals: boolean
+  includeSummaries: boolean
+  includeHistory: boolean
+  overwriteExisting: boolean
+}
+
+export interface LegacyImportResult {
+  sourcePath: string
+  journalsImported: number
+  journalsOverwritten: number
+  journalsSkipped: number
+  summariesImported: number
+  summariesSkipped: number
+  historyImported: number
+  historySkipped: number
+}
+
 export const DEFAULT_DATABASE_SETTINGS: DatabaseSettings = {
   enabled: true,
   engine: 'sqlite',
@@ -347,4 +381,7 @@ export const databaseApi = {
     invoke<CloudBackupResult>('backup_to_cloud', settings ? { settings: cloneDatabaseSettings(settings) } : {}),
   restoreFromCloud: (settings?: DatabaseSettings) =>
     invoke<CloudRestoreResult>('restore_from_cloud', settings ? { settings: cloneDatabaseSettings(settings) } : {}),
+  inspectLegacyWorkspace: (path: string) => invoke<LegacyWorkspacePreview>('inspect_legacy_workspace', { path }),
+  importLegacyWorkspace: (path: string, options: LegacyImportOptions) =>
+    invoke<LegacyImportResult>('import_legacy_workspace', { path, options }),
 }

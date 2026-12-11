@@ -4,11 +4,13 @@ import {
   formatScopeDatesLabel,
   formatSummaryModeLabel,
   formatSummaryRange,
+  formatSummaryTimestamp,
   markdownSummaryText,
   organizeDirectSummary,
   plainTextSummary,
   summaryContentSnippet,
   summaryExportContent,
+  summaryIntersectsBounds,
   summaryIntersectsDates,
   type SummaryRecord,
 } from '../src/lib/summary'
@@ -127,13 +129,18 @@ describe('summary content', () => {
     expect(summaryIntersectsDates(record, ['20261115', '20261117'])).toBe(false)
     expect(summaryIntersectsDates(record, ['20261123'])).toBe(false)
     expect(summaryIntersectsDates(record, [])).toBe(false)
+    expect(summaryIntersectsBounds(record, '20261118', '20261122')).toBe(true)
+    expect(summaryIntersectsBounds(record, '20261123', '20261125')).toBe(false)
 
     expect(formatSummaryRange(record)).toBe('11月18日 – 11月22日')
+    expect(formatSummaryRange({ startDate: '20251229', endDate: '20260104' })).toBe('2025年12月29日 – 2026年1月4日')
+    expect(formatSummaryTimestamp(new Date(2026, 10, 23, 9, 5).getTime())).toBe('2026-11-23 09:05')
     expect(formatSummaryModeLabel(record)).toBe('OpenAI')
     expect(formatSummaryModeLabel({ mode: 'direct', providerName: '' })).toBe('合并总结')
     expect(formatSummaryModeLabel({ mode: 'direct', providerName: '直接总结' })).toBe('直接总结')
     expect(summaryContentSnippet(record.content)).toBe('本周总结')
     expect(formatScopeDatesLabel(['20261122'])).toBe('2026年11月22日')
     expect(formatScopeDatesLabel(['20261118', '20261122'])).toBe('2026年11月18日 – 11月22日')
+    expect(formatScopeDatesLabel(['20251229', '20260104'])).toBe('2025年12月29日 – 2026年1月4日')
   })
 })

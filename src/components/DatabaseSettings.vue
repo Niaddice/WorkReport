@@ -333,7 +333,7 @@ function validate(): boolean {
   return !err
 }
 
-defineExpose({ validate })
+defineExpose({ validate, refreshStorageStats })
 </script>
 
 <template>

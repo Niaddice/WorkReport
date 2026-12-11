@@ -207,4 +207,28 @@ describe('database command boundaries', () => {
       settings: cloneDatabaseSettings(draft),
     })
   })
+
+  it('invokes legacy workspace inspect and import commands cleanly', async () => {
+    invokeMock.mockResolvedValue({})
+    await databaseApi.inspectLegacyWorkspace('/Users/demo/old-workreport')
+    await databaseApi.importLegacyWorkspace('/Users/demo/old-workreport', {
+      includeJournals: true,
+      includeSummaries: true,
+      includeHistory: false,
+      overwriteExisting: true,
+    })
+
+    expect(invokeMock).toHaveBeenNthCalledWith(1, 'inspect_legacy_workspace', {
+      path: '/Users/demo/old-workreport',
+    })
+    expect(invokeMock).toHaveBeenNthCalledWith(2, 'import_legacy_workspace', {
+      path: '/Users/demo/old-workreport',
+      options: {
+        includeJournals: true,
+        includeSummaries: true,
+        includeHistory: false,
+        overwriteExisting: true,
+      },
+    })
+  })
 })

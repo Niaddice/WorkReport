@@ -12,6 +12,7 @@ mod git_install;
 mod github_auth;
 mod holidays;
 mod icloud_backup;
+mod legacy_import;
 mod network;
 mod report_export;
 mod settings;
@@ -320,6 +321,33 @@ async fn export_all_to_zip(
             include_summaries.unwrap_or(true),
             include_history.unwrap_or(true),
         )
+    })
+    .await
+}
+
+#[tauri::command]
+async fn inspect_legacy_workspace(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<legacy_import::LegacyWorkspacePreview, String> {
+    ensure_store_initialized(&app, &state)?;
+    run_store(state.0.clone(), move |store| {
+        store.inspect_legacy_workspace(std::path::Path::new(&path))
+    })
+    .await
+}
+
+#[tauri::command]
+async fn import_legacy_workspace(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    path: String,
+    options: legacy_import::LegacyImportOptions,
+) -> Result<legacy_import::LegacyImportResult, String> {
+    ensure_store_initialized(&app, &state)?;
+    run_store(state.0.clone(), move |store| {
+        store.import_legacy_workspace(std::path::Path::new(&path), options)
     })
     .await
 }
@@ -1803,6 +1831,8 @@ pub fn run() {
             cleanup_oldest_summary_history,
             export_text_file,
             export_all_to_zip,
+            inspect_legacy_workspace,
+            import_legacy_workspace,
             copy_content,
             read_clipboard_text,
             load_ai_settings,

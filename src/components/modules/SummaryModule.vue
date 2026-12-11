@@ -9,7 +9,7 @@ import SummaryHistoryDialog from '../SummaryHistoryDialog.vue'
 import SummaryIntersectingDrawer from '../SummaryIntersectingDrawer.vue'
 import { DEFAULT_SUMMARY_PROMPT, aiProviderReady } from '../../lib/ai'
 import { formatHistoryLimitBytes, formatStorageBytes } from '../../lib/database'
-import { summaryApi, summaryIntersectsDates, type SummaryRecord, type SummaryStorageStats } from '../../lib/summary'
+import { summaryApi, summaryIntersectsBounds, type SummaryRecord, type SummaryStorageStats } from '../../lib/summary'
 import type { FileFormat } from '../../lib/workspace'
 import { pushMessage } from '../../lib/messages'
 import { useModuleContext } from '../../modules/context'
@@ -47,13 +47,41 @@ const drawerOpen = ref(false)
 const deletingSavedId = ref<string | null>(null)
 const storageStats = ref<SummaryStorageStats | null>(null)
 const cleaningHistory = ref(false)
+const loadedScopeKey = ref<string | null>(null)
+const summaryQueryCache = new Map<string, SummaryRecord[]>()
+const MAX_SUMMARY_QUERY_CACHE = 24
 let savedQueryToken = 0
 let storageStatsToken = 0
+
+function invalidateSummaryCache() {
+  summaryQueryCache.clear()
+  loadedScopeKey.value = null
+}
+
+function cacheSummaryQuery(key: string, items: SummaryRecord[]) {
+  if (summaryQueryCache.has(key)) summaryQueryCache.delete(key)
+  summaryQueryCache.set(key, items)
+  if (summaryQueryCache.size > MAX_SUMMARY_QUERY_CACHE) {
+    const oldestKey = summaryQueryCache.keys().next().value
+    if (oldestKey !== undefined) summaryQueryCache.delete(oldestKey)
+  }
+}
 
 /** 有框选范围时总结整个范围，否则总结当前选中的一天。 */
 const scopeDates = computed(() =>
   context.rangeDates.value.length ? [...context.rangeDates.value].sort() : [selectedDate.value],
 )
+const scopeBounds = computed<{ minDate: string; maxDate: string } | null>(() => {
+  const dates = scopeDates.value
+  let minDate = ''
+  let maxDate = ''
+  for (const d of dates) {
+    if (!/^\d{8}$/.test(d)) continue
+    if (!minDate || d < minDate) minDate = d
+    if (!maxDate || d > maxDate) maxDate = d
+  }
+  return minDate ? { minDate, maxDate } : null
+})
 const isSingleDateSelection = computed(() => context.rangeDates.value.length === 0 && scopeDates.value.length === 1)
 const storageUsagePercent = computed(() => {
   const stats = storageStats.value
@@ -68,9 +96,11 @@ const aiConfigured = computed(() => !!defaultProvider.value)
 const providerName = computed(() => defaultProvider.value?.name ?? '')
 const outputError = computed(() => summaryOutput.exportError.value || summaryOutput.error.value)
 
-const intersectingSummaries = computed(() =>
-  savedSummaries.value.filter((item) => summaryIntersectsDates(item, scopeDates.value)),
-)
+const intersectingSummaries = computed(() => {
+  const bounds = scopeBounds.value
+  if (!bounds) return []
+  return savedSummaries.value.filter((item) => summaryIntersectsBounds(item, bounds.minDate, bounds.maxDate))
+})
 const activeSaved = computed(
   () => intersectingSummaries.value.find((item) => item.id === selectedSavedId.value) ?? null,
 )
@@ -194,32 +224,50 @@ const sessionBlockedReason = computed(() =>
       : '',
 )
 
-async function refreshSavedSummaries(preferId?: string | null, autoSelectFirst = true) {
-  if (!isTauri() || !scopeDates.value.length) {
+function applySavedSummaries(items: SummaryRecord[], preferId?: string | null, autoSelectFirst = true) {
+  savedSummaries.value = items
+  if (preferId && items.some((item) => item.id === preferId)) {
+    selectedSavedId.value = preferId
+  } else if (selectedSavedId.value && items.some((item) => item.id === selectedSavedId.value)) {
+    // keep current selection
+  } else if (autoSelectFirst) {
+    selectedSavedId.value = items[0]?.id ?? null
+  } else if (selectedSavedId.value && !items.some((item) => item.id === selectedSavedId.value)) {
+    selectedSavedId.value = null
+  }
+}
+
+async function refreshSavedSummaries(preferId?: string | null, autoSelectFirst = true, force = false) {
+  const bounds = scopeBounds.value
+  if (!isTauri() || !bounds) {
     savedSummaries.value = []
     selectedSavedId.value = null
+    loadedScopeKey.value = null
+    return
+  }
+  const currentScopeKey = scopeKey.value
+  const boundsKey = `${bounds.minDate}:${bounds.maxDate}`
+  if (!force && summaryQueryCache.has(boundsKey)) {
+    const cached = summaryQueryCache.get(boundsKey)!
+    cacheSummaryQuery(boundsKey, cached)
+    applySavedSummaries(cached, preferId, autoSelectFirst)
+    loadedScopeKey.value = currentScopeKey
     return
   }
   const token = ++savedQueryToken
-  const dates = [...scopeDates.value].sort()
-  const minDate = dates[0]!
-  const maxDate = dates[dates.length - 1]!
   loadingSaved.value = true
   try {
-    const items = (await summaryApi.list(minDate, maxDate)).filter((item) => summaryIntersectsDates(item, dates))
+    const raw = await summaryApi.list(bounds.minDate, bounds.maxDate)
     if (token !== savedQueryToken) return
-    savedSummaries.value = items
-    if (preferId && items.some((item) => item.id === preferId)) {
-      selectedSavedId.value = preferId
-    } else if (selectedSavedId.value && items.some((item) => item.id === selectedSavedId.value)) {
-      // keep current selection
-    } else if (autoSelectFirst) {
-      selectedSavedId.value = items[0]?.id ?? null
-    } else if (selectedSavedId.value && !items.some((item) => item.id === selectedSavedId.value)) {
-      selectedSavedId.value = null
-    }
+    const items = raw.filter((item) => summaryIntersectsBounds(item, bounds.minDate, bounds.maxDate))
+    cacheSummaryQuery(boundsKey, items)
+    applySavedSummaries(items, preferId, autoSelectFirst)
+    loadedScopeKey.value = currentScopeKey
   } catch {
-    if (token === savedQueryToken) savedSummaries.value = []
+    if (token === savedQueryToken) {
+      savedSummaries.value = []
+      loadedScopeKey.value = null
+    }
   } finally {
     if (token === savedQueryToken) loadingSaved.value = false
   }
@@ -243,6 +291,10 @@ async function openHistoryDialog() {
   if (!isSingleDateSelection.value || disabled.value) return
   drawerOpen.value = false
   historyOpen.value = true
+  if (loadedScopeKey.value === scopeKey.value && !loadingSaved.value) {
+    await refreshStorageStats()
+    return
+  }
   await Promise.all([refreshSavedSummaries(undefined, false), refreshStorageStats()])
 }
 
@@ -254,7 +306,9 @@ function closeHistoryDialog() {
 function openDrawer() {
   if (disabled.value) return
   drawerOpen.value = true
-  void refreshSavedSummaries(undefined, false)
+  if (loadedScopeKey.value !== scopeKey.value && !loadingSaved.value) {
+    void refreshSavedSummaries(undefined, false)
+  }
 }
 
 function closeDrawer() {
@@ -276,9 +330,10 @@ async function deleteSavedSummary(record: SummaryRecord) {
   deletingSavedId.value = record.id
   try {
     await summaryApi.delete(record.id)
+    invalidateSummaryCache()
     const wasSelected = selectedSavedId.value === record.id
     if (wasSelected) selectedSavedId.value = null
-    await Promise.all([refreshSavedSummaries(undefined, false), refreshStorageStats()])
+    await Promise.all([refreshSavedSummaries(undefined, false, true), refreshStorageStats()])
     if (wasSelected && !summaryResult.value) {
       actions.directSummary()
     }
@@ -327,7 +382,8 @@ async function persistSummaryRecord(params: {
   savingSaved.value = true
   try {
     const saved = await summaryApi.save(record)
-    await refreshSavedSummaries(saved.id)
+    invalidateSummaryCache()
+    await refreshSavedSummaries(saved.id, true, true)
     await refreshStorageStats()
     return saved
   } catch (cause) {
@@ -374,8 +430,9 @@ async function replaceWithHistoryRecord(chosen: SummaryRecord) {
       ...chosen,
       updatedAt: now,
     })
+    invalidateSummaryCache()
     historyOpen.value = false
-    await refreshSavedSummaries(promoted.id)
+    await refreshSavedSummaries(promoted.id, true, true)
     await refreshStorageStats()
     pushMessage({ tone: 'success', text: '已替换为所选历史总结，原总结已保留在历史中。' })
   } catch (cause) {
@@ -391,7 +448,8 @@ async function cleanupOldestSummaryHistory() {
   try {
     const result = await summaryApi.cleanupOldest()
     storageStats.value = result.stats
-    await refreshSavedSummaries()
+    invalidateSummaryCache()
+    await refreshSavedSummaries(undefined, true, true)
     if (result.deletedCount > 0) {
       pushMessage({
         tone: 'success',
@@ -604,6 +662,13 @@ watch(
 )
 watch(isSingleDateSelection, (single) => {
   if (!single && historyOpen.value) historyOpen.value = false
+})
+watch(disabled, (nowDisabled, prevDisabled) => {
+  if (prevDisabled && !nowDisabled) {
+    invalidateSummaryCache()
+    void refreshSavedSummaries(undefined, true, true)
+    void refreshStorageStats()
+  }
 })
 
 onMounted(() => {

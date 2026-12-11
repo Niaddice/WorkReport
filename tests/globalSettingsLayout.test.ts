@@ -18,13 +18,14 @@ import type { AppSettings } from '../src/lib/settingsDraft'
 import { cloneProxySettings } from '../src/lib/proxy'
 import type { AppUpdater } from '../src/lib/useUpdater'
 
-const { invoke, saveDialog } = vi.hoisted(() => ({
+const { invoke, saveDialog, openDialog } = vi.hoisted(() => ({
   invoke: vi.fn(),
   saveDialog: vi.fn(),
+  openDialog: vi.fn(),
 }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke, isTauri: () => true }))
 vi.mock('@tauri-apps/plugin-dialog', () => ({
-  open: async () => null,
+  open: openDialog,
   save: saveDialog,
 }))
 
@@ -92,11 +93,40 @@ function createUpdaterStub(): AppUpdater {
 beforeEach(() => {
   invoke.mockReset()
   saveDialog.mockReset()
+  openDialog.mockReset()
   saveDialog.mockResolvedValue('/tmp/workreport-export.zip')
+  openDialog.mockResolvedValue('/Users/demo/old-workreport')
   invoke.mockImplementation(async (command: string) => {
     if (command === 'load_proxy_settings') return cloneProxySettings()
     if (command === 'export_all_to_zip')
       return { journals: 2, summaries: 1, history: 5, path: '/tmp/workreport-export.zip' }
+    if (command === 'inspect_legacy_workspace')
+      return {
+        sourcePath: '/Users/demo/old-workreport',
+        journalsFound: 10,
+        journalsNew: 8,
+        journalsConflicting: 2,
+        journalsIdentical: 0,
+        summariesFound: 3,
+        summariesNew: 2,
+        summariesExisting: 1,
+        historyFound: 15,
+        historyNew: 15,
+        historyExisting: 0,
+        hasLegacySqlite: false,
+        warnings: [],
+      }
+    if (command === 'import_legacy_workspace')
+      return {
+        sourcePath: '/Users/demo/old-workreport',
+        journalsImported: 8,
+        journalsOverwritten: 2,
+        journalsSkipped: 0,
+        summariesImported: 2,
+        summariesSkipped: 1,
+        historyImported: 15,
+        historySkipped: 0,
+      }
     if (command === 'get_sqlite_icloud_status')
       return {
         supportedPlatform: true,
@@ -157,7 +187,7 @@ describe('Global settings label:form-item 12/24 and 24/24 grid layout', () => {
 
     const databasePanel = wrapper.get('#settings-panel-database')
     const dbItems = databasePanel.findAll('.settings-form-item')
-    expect(dbItems).toHaveLength(4)
+    expect(dbItems).toHaveLength(5)
     expect(dbItems.every((item) => !item.classes('is-full'))).toBe(true)
     expect(databasePanel.text()).not.toContain('JSON 全量备份')
     expect(databasePanel.text()).not.toContain('模块独立配置')
@@ -165,6 +195,7 @@ describe('Global settings label:form-item 12/24 and 24/24 grid layout', () => {
     expect(databasePanel.text()).not.toContain('连接检测')
     expect(databasePanel.text()).not.toContain('SQLite 路径')
     expect(databasePanel.text()).toContain('导出数据')
+    expect(databasePanel.text()).toContain('历史数据导入')
     expect(databasePanel.text()).toContain('云端备份')
     expect(databasePanel.text()).toContain('备份方式')
     expect(databasePanel.text()).toContain('历史存储上限')
@@ -229,6 +260,57 @@ describe('Global settings label:form-item 12/24 and 24/24 grid layout', () => {
       includeSummaries: true,
       includeHistory: false,
     })
+  })
+
+  it('scans a legacy workspace directory and imports selected data with conflict policy', async () => {
+    const wrapper = mount(SettingsView, {
+      props: {
+        bundle: createBundle(),
+        loading: false,
+        saving: false,
+        databaseBusy: false,
+        error: '',
+        save: async () => true,
+        updater: createUpdaterStub(),
+      },
+      attachTo: document.body,
+    })
+    wrappers.push(wrapper)
+    await flushPromises()
+
+    await wrapper.get('#import-legacy-button').trigger('click')
+    await flushPromises()
+
+    expect(openDialog).toHaveBeenCalledWith({
+      title: '选择旧工作空间目录',
+      directory: true,
+      multiple: false,
+    })
+    expect(invoke).toHaveBeenCalledWith('inspect_legacy_workspace', {
+      path: '/Users/demo/old-workreport',
+    })
+
+    const importDialog = wrapper.get('.legacy-import-dialog')
+    expect(importDialog.text()).toContain('/Users/demo/old-workreport')
+    expect(importDialog.text()).toContain('冲突 2')
+
+    const overwriteRadio = importDialog.findAll('input[type="radio"]')[1]!
+    await overwriteRadio.setValue(true)
+
+    const confirmBtn = importDialog.findAll('md-filled-button').find((btn) => btn.text().includes('开始导入'))!
+    await confirmBtn.trigger('click')
+    await flushPromises()
+
+    expect(invoke).toHaveBeenCalledWith('import_legacy_workspace', {
+      path: '/Users/demo/old-workreport',
+      options: {
+        includeJournals: true,
+        includeSummaries: true,
+        includeHistory: true,
+        overwriteExisting: true,
+      },
+    })
+    expect(wrapper.emitted('restored')).toHaveLength(1)
   })
 
   it('adjusts history limit from 100 MB to 1 GB by 100 MB steps and triggers oldest summary cleanup at >= 80%', async () => {

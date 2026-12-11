@@ -5,13 +5,15 @@ use crate::database::{
 };
 use crate::icloud_backup::{self, ICloudBackupResult, ICloudRestoreResult};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, HashSet},
     fs,
     io::Write,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Mutex,
+    },
 };
 use tempfile::NamedTempFile;
 use zip::{write::SimpleFileOptions, CompressionMethod, ZipWriter};
@@ -130,6 +132,7 @@ pub struct AppStore {
     database_pool: Option<Database>,
     database_error: Option<String>,
     last_auto_icloud_backup_ms: AtomicU64,
+    summary_index_cache: Mutex<Option<Vec<database::SummaryIndexEntry>>>,
 }
 
 fn valid_date(date: &str) -> Result<NaiveDate, String> {
@@ -137,10 +140,6 @@ fn valid_date(date: &str) -> Result<NaiveDate, String> {
         return Err("日报日期必须为 yyyymmdd 格式".into());
     }
     NaiveDate::parse_from_str(date, "%Y%m%d").map_err(|_| "日报日期无效".into())
-}
-
-pub fn revision(content: &str) -> String {
-    format!("{:x}", Sha256::digest(content.as_bytes()))
 }
 
 fn word_count(content: &str) -> usize {
@@ -332,11 +331,8 @@ impl AppStore {
             database_pool,
             database_error,
             last_auto_icloud_backup_ms: AtomicU64::new(0),
+            summary_index_cache: Mutex::new(None),
         })
-    }
-
-    pub fn config_dir(&self) -> &Path {
-        &self.config_dir
     }
 
     pub fn install_dir(&self) -> &Path {
@@ -613,25 +609,65 @@ impl AppStore {
         database::run_blocking(|| database.read_history(date, id))
     }
 
+    fn invalidate_summary_index(&self) {
+        if let Ok(mut guard) = self.summary_index_cache.lock() {
+            *guard = None;
+        }
+    }
+
     pub fn list_summaries(
         &self,
         start_date: Option<&str>,
         end_date: Option<&str>,
     ) -> Result<Vec<SummaryRecord>, String> {
         let database = self.connected_database()?;
-        database::run_blocking(|| database.list_summaries(start_date, end_date))
+        if let (Some(start), Some(end)) = (start_date, end_date) {
+            database::validate_date(start)?;
+            database::validate_date(end)?;
+            let (min_d, max_d) = if start <= end { (start, end) } else { (end, start) };
+            let matching_ids: Vec<String> = {
+                let mut guard = self
+                    .summary_index_cache
+                    .lock()
+                    .map_err(|_| "总结索引缓存忙，请重试".to_string())?;
+                if guard.is_none() {
+                    let entries = database::run_blocking(|| database.list_summary_index())?;
+                    *guard = Some(entries);
+                }
+                guard
+                    .as_ref()
+                    .map(|entries| {
+                        entries
+                            .iter()
+                            .filter(|entry| {
+                                entry.start_date.as_str() <= max_d && entry.end_date.as_str() >= min_d
+                            })
+                            .map(|entry| entry.id.clone())
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            };
+            if matching_ids.is_empty() {
+                return Ok(Vec::new());
+            }
+            return database::run_blocking(|| database.read_summaries_by_ids(&matching_ids));
+        }
+        database::run_blocking(|| database.list_summaries(None, None))
     }
 
     pub fn save_summary(&self, record: &SummaryRecord) -> Result<SummaryRecord, String> {
         let database = self.connected_database()?;
         let saved = database::run_blocking(|| database.save_summary(record))?;
+        self.invalidate_summary_index();
         self.maybe_auto_icloud_backup();
         Ok(saved)
     }
 
     pub fn delete_summary(&self, id: &str) -> Result<(), String> {
         let database = self.connected_database()?;
-        database::run_blocking(|| database.delete_summary(id))
+        database::run_blocking(|| database.delete_summary(id))?;
+        self.invalidate_summary_index();
+        Ok(())
     }
 
     pub fn summary_storage_stats(
@@ -661,6 +697,7 @@ impl AppStore {
             );
         let result = database::run_blocking(|| database.cleanup_oldest_summaries(effective_limit))?;
         if result.deleted_count > 0 {
+            self.invalidate_summary_index();
             self.maybe_auto_icloud_backup();
         }
         Ok(result)
@@ -855,6 +892,7 @@ impl AppStore {
         self.database_settings = settings;
         self.database_pool = database;
         self.database_error = None;
+        self.invalidate_summary_index();
         if let Some(db) = &self.database_pool {
             let limit = self.database_settings.history_limit_bytes;
             let _ = database::run_blocking(|| async move {
@@ -992,6 +1030,58 @@ impl AppStore {
             history: history.len(),
             path: target.to_string_lossy().into_owned(),
         })
+    }
+
+    pub fn inspect_legacy_workspace(
+        &self,
+        source_dir: &Path,
+    ) -> Result<crate::legacy_import::LegacyWorkspacePreview, String> {
+        let database = self.connected_database()?;
+        let active_sqlite = database::resolve_sqlite_file(
+            &self.install_dir,
+            &self.database_settings.sqlite_path,
+        )
+        .ok();
+        database::run_blocking(|| async {
+            let scanned =
+                crate::legacy_import::scan_workspace(source_dir, active_sqlite.as_deref()).await?;
+            database.inspect_legacy_conflicts(&scanned).await
+        })
+    }
+
+    pub fn import_legacy_workspace(
+        &self,
+        source_dir: &Path,
+        options: crate::legacy_import::LegacyImportOptions,
+    ) -> Result<crate::legacy_import::LegacyImportResult, String> {
+        if !options.include_journals && !options.include_summaries && !options.include_history {
+            return Err("请至少选择一项要导入的数据（日报、总结或历史记录）".into());
+        }
+        let database = self.connected_database()?;
+        let active_sqlite = database::resolve_sqlite_file(
+            &self.install_dir,
+            &self.database_settings.sqlite_path,
+        )
+        .ok();
+        let history_limit_bytes = self.database_settings.history_limit_bytes;
+        let result = database::run_blocking(|| async {
+            let scanned =
+                crate::legacy_import::scan_workspace(source_dir, active_sqlite.as_deref()).await?;
+            database
+                .import_legacy_data(&scanned, &options, history_limit_bytes)
+                .await
+        })?;
+        if result.summaries_imported > 0 {
+            self.invalidate_summary_index();
+        }
+        if result.journals_imported > 0
+            || result.journals_overwritten > 0
+            || result.summaries_imported > 0
+            || result.history_imported > 0
+        {
+            self.maybe_auto_icloud_backup();
+        }
+        Ok(result)
     }
 
     pub fn database_counts(&self) -> Result<DatabaseCounts, String> {
@@ -1587,5 +1677,147 @@ mod tests {
             serde_json::from_slice(&fs::read(store.settings_path()).unwrap()).unwrap();
         assert!(raw_json.get("appearance").is_none());
         assert!(raw_json.get("editor").is_none());
+    }
+
+    #[test]
+    fn inspect_and_import_legacy_workspace_supports_skip_overwrite_and_idempotency() {
+        let (_cfg, _install, store) = test_store();
+        store
+            .create_with_content("20261009", Format::Md, "现有日报内容")
+            .unwrap();
+
+        let legacy_dir = tempfile::tempdir().unwrap();
+        let legacy_root = legacy_dir.path();
+        fs::create_dir_all(legacy_root.join("2026")).unwrap();
+        fs::create_dir_all(legacy_root.join("summary")).unwrap();
+        fs::create_dir_all(legacy_root.join(".history/20261008")).unwrap();
+
+        fs::write(legacy_root.join("2026/20261008.txt"), "旧工作空间 1008").unwrap();
+        fs::write(legacy_root.join("2026/20261009.md"), "旧工作空间 1009").unwrap();
+        fs::write(
+            legacy_root.join("summary/总结_20261008-20261009_20261010_090000.md"),
+            "## 周总结\n- 完成导入设计",
+        )
+        .unwrap();
+        fs::write(
+            legacy_root.join(".history/20261008/1793002527102-50ccba3a.txt"),
+            "历史快照 1008",
+        )
+        .unwrap();
+
+        let preview = store.inspect_legacy_workspace(legacy_root).unwrap();
+        assert_eq!(preview.journals_found, 2);
+        assert_eq!(preview.journals_new, 1);
+        assert_eq!(preview.journals_conflicting, 1);
+        assert_eq!(preview.journals_identical, 0);
+        assert_eq!(preview.summaries_found, 1);
+        assert_eq!(preview.summaries_new, 1);
+        assert_eq!(preview.history_found, 1);
+        assert_eq!(preview.history_new, 1);
+
+        // 1. Import skipping existing conflicting journal
+        let first_import = store
+            .import_legacy_workspace(
+                legacy_root,
+                crate::legacy_import::LegacyImportOptions {
+                    include_journals: true,
+                    include_summaries: true,
+                    include_history: true,
+                    overwrite_existing: false,
+                },
+            )
+            .unwrap();
+        assert_eq!(first_import.journals_imported, 1);
+        assert_eq!(first_import.journals_overwritten, 0);
+        assert_eq!(first_import.journals_skipped, 1);
+        assert_eq!(first_import.summaries_imported, 1);
+        assert_eq!(first_import.history_imported, 1);
+        assert_eq!(store.read("20261008", Format::Txt).unwrap().content, "旧工作空间 1008");
+        assert_eq!(store.read("20261009", Format::Md).unwrap().content, "现有日报内容");
+
+        // 2. Re-inspect: 20261008 is now identical, 20261009 still conflicting, summary & history existing
+        let second_preview = store.inspect_legacy_workspace(legacy_root).unwrap();
+        assert_eq!(second_preview.journals_new, 0);
+        assert_eq!(second_preview.journals_identical, 1);
+        assert_eq!(second_preview.journals_conflicting, 1);
+        assert_eq!(second_preview.summaries_new, 0);
+        assert_eq!(second_preview.summaries_existing, 1);
+        assert_eq!(second_preview.history_new, 0);
+        assert_eq!(second_preview.history_existing, 1);
+
+        // 3. Import with overwrite_existing: true -> overwrites 20261009 while snapshotting previous content
+        let overwrite_import = store
+            .import_legacy_workspace(
+                legacy_root,
+                crate::legacy_import::LegacyImportOptions {
+                    include_journals: true,
+                    include_summaries: true,
+                    include_history: true,
+                    overwrite_existing: true,
+                },
+            )
+            .unwrap();
+        assert_eq!(overwrite_import.journals_imported, 0);
+        assert_eq!(overwrite_import.journals_overwritten, 1);
+        assert_eq!(overwrite_import.journals_skipped, 1);
+        assert_eq!(overwrite_import.summaries_imported, 0);
+        assert_eq!(overwrite_import.summaries_skipped, 1);
+        assert_eq!(overwrite_import.history_imported, 0);
+        assert_eq!(overwrite_import.history_skipped, 1);
+        assert_eq!(store.read("20261009", Format::Md).unwrap().content, "旧工作空间 1009");
+
+        let history_1009 = store.list_history(Some("20261009")).unwrap();
+        assert!(history_1009.len() >= 2);
+        let has_prev_snapshot = history_1009.iter().any(|v| {
+            store.read_history("20261009", &v.id).unwrap_or_default() == "现有日报内容"
+        });
+        assert!(has_prev_snapshot);
+    }
+
+    #[test]
+    fn summary_index_cache_tracks_saves_deletes_and_cleanup() {
+        let (_cfg, _install, store) = test_store();
+
+        assert!(store.list_summaries(Some("20261101"), Some("20261130")).unwrap().is_empty());
+
+        let s1 = SummaryRecord {
+            id: "s-1".into(),
+            start_date: "20261101".into(),
+            end_date: "20261105".into(),
+            dates: vec!["20261101".into(), "20261105".into()],
+            mode: "ai".into(),
+            prompt: "".into(),
+            provider_name: "OpenAI".into(),
+            content: "第一段总结".into(),
+            created_at: 1000,
+            updated_at: 1000,
+        };
+        let s2 = SummaryRecord {
+            id: "s-2".into(),
+            start_date: "20261103".into(),
+            end_date: "20261110".into(),
+            dates: vec!["20261103".into(), "20261110".into()],
+            mode: "direct".into(),
+            prompt: "".into(),
+            provider_name: "直接总结".into(),
+            content: "第二段总结".into(),
+            created_at: 2000,
+            updated_at: 2000,
+        };
+
+        store.save_summary(&s1).unwrap();
+        store.save_summary(&s2).unwrap();
+
+        let hit = store.list_summaries(Some("20261104"), Some("20261104")).unwrap();
+        assert_eq!(hit.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), vec!["s-2", "s-1"]);
+        assert!(store.list_summaries(Some("20261120"), Some("20261125")).unwrap().is_empty());
+
+        store.delete_summary("s-2").unwrap();
+        let after_delete = store.list_summaries(Some("20261104"), Some("20261104")).unwrap();
+        assert_eq!(after_delete.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), vec!["s-1"]);
+
+        let cleaned = store.cleanup_oldest_summaries(None).unwrap();
+        assert_eq!(cleaned.deleted_count, 1);
+        assert!(store.list_summaries(Some("20261101"), Some("20261110")).unwrap().is_empty());
     }
 }

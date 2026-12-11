@@ -522,6 +522,13 @@ pub struct SummaryRecord {
     pub updated_at: u64,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SummaryIndexEntry {
+    pub id: String,
+    pub start_date: String,
+    pub end_date: String,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct SummaryStorageStats {
@@ -585,7 +592,7 @@ pub fn now_millis() -> u64 {
         .unwrap_or(0)
 }
 
-fn validate_date(date: &str) -> Result<(), String> {
+pub fn validate_date(date: &str) -> Result<(), String> {
     if date.len() != 8
         || !date.bytes().all(|byte| byte.is_ascii_digit())
         || NaiveDate::parse_from_str(date, "%Y%m%d").is_err()
@@ -766,6 +773,18 @@ impl Database {
 
         sqlx::query(
             "CREATE INDEX IF NOT EXISTS idx_workreport_summary_range ON workreport_summary (start_date, end_date)",
+        )
+        .execute(pool)
+        .await
+        .map_err(database_error)?;
+        sqlx::query(
+            "CREATE INDEX IF NOT EXISTS idx_workreport_summary_end_start ON workreport_summary (end_date, start_date)",
+        )
+        .execute(pool)
+        .await
+        .map_err(database_error)?;
+        sqlx::query(
+            "CREATE INDEX IF NOT EXISTS idx_workreport_summary_updated ON workreport_summary (updated_at DESC, created_at DESC, id ASC)",
         )
         .execute(pool)
         .await
@@ -958,6 +977,60 @@ impl Database {
             })
             .await
         }
+    }
+
+    pub async fn list_summary_index(&self) -> Result<Vec<SummaryIndexEntry>, String> {
+        bounded(async {
+            let rows: Vec<(String, String, String)> = sqlx::query_as(
+                "SELECT id, start_date, end_date FROM workreport_summary ORDER BY updated_at DESC, created_at DESC, id ASC",
+            )
+            .fetch_all(&self.pool)
+            .await
+            .map_err(database_error)?;
+            Ok(rows
+                .into_iter()
+                .map(|(id, start_date, end_date)| SummaryIndexEntry {
+                    id,
+                    start_date,
+                    end_date,
+                })
+                .collect())
+        })
+        .await
+    }
+
+    pub async fn read_summaries_by_ids(&self, ids: &[String]) -> Result<Vec<SummaryRecord>, String> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        bounded(async {
+            let mut by_id = std::collections::HashMap::with_capacity(ids.len());
+            for chunk in ids.chunks(200) {
+                let placeholders = std::iter::repeat_n("?", chunk.len())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let sql = format!(
+                    "SELECT id, start_date, end_date, dates_json, mode, prompt, provider_name, content, created_at, updated_at FROM workreport_summary WHERE id IN ({placeholders})"
+                );
+                let mut query = sqlx::query_as::<_, (String, String, String, String, String, String, String, String, i64, i64)>(&sql);
+                for id in chunk {
+                    query = query.bind(id);
+                }
+                let rows = query.fetch_all(&self.pool).await.map_err(database_error)?;
+                for row in rows {
+                    let record = decode_summary_row(row)?;
+                    by_id.insert(record.id.clone(), record);
+                }
+            }
+            let mut ordered = Vec::with_capacity(by_id.len());
+            for id in ids {
+                if let Some(record) = by_id.remove(id) {
+                    ordered.push(record);
+                }
+            }
+            Ok(ordered)
+        })
+        .await
     }
 
     pub async fn save_summary(&self, record: &SummaryRecord) -> Result<SummaryRecord, String> {
@@ -1523,6 +1596,335 @@ impl Database {
             summaries: copied_summaries,
             history: copied_history,
         })
+    }
+
+    pub async fn inspect_legacy_conflicts(
+        &self,
+        scanned: &crate::legacy_import::ScannedWorkspace,
+    ) -> Result<crate::legacy_import::LegacyWorkspacePreview, String> {
+        bounded(async {
+            let journal_rows: Vec<(String, String, String)> = sqlx::query_as(
+                "SELECT journal_date, format, revision FROM workreport_journal",
+            )
+            .fetch_all(&self.pool)
+            .await
+            .map_err(database_error)?;
+            let existing_journals: std::collections::HashMap<String, (String, String)> =
+                journal_rows
+                    .into_iter()
+                    .map(|(date, fmt, rev)| (date, (fmt, rev)))
+                    .collect();
+
+            let mut journals_new = 0usize;
+            let mut journals_conflicting = 0usize;
+            let mut journals_identical = 0usize;
+            for record in &scanned.journals {
+                match existing_journals.get(&record.date) {
+                    None => journals_new += 1,
+                    Some((fmt, rev))
+                        if fmt == record.format.extension() && rev == &record.revision =>
+                    {
+                        journals_identical += 1;
+                    }
+                    Some(_) => journals_conflicting += 1,
+                }
+            }
+
+            let summary_rows: Vec<(String, String, String, String)> = sqlx::query_as(
+                "SELECT id, start_date, end_date, content FROM workreport_summary",
+            )
+            .fetch_all(&self.pool)
+            .await
+            .map_err(database_error)?;
+            let mut existing_summary_ids: HashSet<String> = HashSet::new();
+            let mut existing_summary_keys: HashSet<(String, String, String)> = HashSet::new();
+            for (id, start_date, end_date, content) in summary_rows {
+                existing_summary_ids.insert(id);
+                existing_summary_keys.insert(crate::legacy_import::summary_dedup_key(
+                    &start_date,
+                    &end_date,
+                    &content,
+                ));
+            }
+            let mut summaries_new = 0usize;
+            let mut summaries_existing = 0usize;
+            for summary in &scanned.summaries {
+                let key = crate::legacy_import::summary_dedup_key(
+                    &summary.start_date,
+                    &summary.end_date,
+                    &summary.content,
+                );
+                if existing_summary_ids.contains(&summary.id) || existing_summary_keys.contains(&key)
+                {
+                    summaries_existing += 1;
+                } else {
+                    summaries_new += 1;
+                }
+            }
+
+            let history_rows: Vec<(String, String)> =
+                sqlx::query_as("SELECT journal_date, id FROM workreport_history")
+                    .fetch_all(&self.pool)
+                    .await
+                    .map_err(database_error)?;
+            let existing_history: HashSet<(String, String)> = history_rows.into_iter().collect();
+            let mut history_new = 0usize;
+            let mut history_existing = 0usize;
+            for item in &scanned.history {
+                if existing_history.contains(&(item.date.clone(), item.id.clone())) {
+                    history_existing += 1;
+                } else {
+                    history_new += 1;
+                }
+            }
+
+            Ok(crate::legacy_import::LegacyWorkspacePreview {
+                source_path: scanned.source_path.clone(),
+                journals_found: scanned.journals.len(),
+                journals_new,
+                journals_conflicting,
+                journals_identical,
+                summaries_found: scanned.summaries.len(),
+                summaries_new,
+                summaries_existing,
+                history_found: scanned.history.len(),
+                history_new,
+                history_existing,
+                has_legacy_sqlite: scanned.has_legacy_sqlite,
+                warnings: scanned.warnings.clone(),
+            })
+        })
+        .await
+    }
+
+    pub async fn import_legacy_data(
+        &self,
+        scanned: &crate::legacy_import::ScannedWorkspace,
+        options: &crate::legacy_import::LegacyImportOptions,
+        history_limit_bytes: u64,
+    ) -> Result<crate::legacy_import::LegacyImportResult, String> {
+        for record in &scanned.journals {
+            validate_record(record)?;
+        }
+        let result = bounded(async {
+            let mut tx = self.pool.begin().await.map_err(database_error)?;
+            let mut journals_imported = 0usize;
+            let mut journals_overwritten = 0usize;
+            let mut journals_skipped = 0usize;
+            let mut summaries_imported = 0usize;
+            let mut summaries_skipped = 0usize;
+            let mut history_imported = 0usize;
+            let mut history_skipped = 0usize;
+
+            if options.include_journals {
+                let rows: Vec<(String, String, String, String, i64)> = sqlx::query_as(
+                    "SELECT journal_date, format, content, revision, updated_at FROM workreport_journal",
+                )
+                .fetch_all(&mut *tx)
+                .await
+                .map_err(database_error)?;
+                let mut existing = std::collections::HashMap::new();
+                for row in rows {
+                    let decoded = decode_journal_row(row)?;
+                    existing.insert(decoded.date.clone(), decoded);
+                }
+
+                for record in &scanned.journals {
+                    let updated_at = i64::try_from(if record.updated_at > 0 {
+                        record.updated_at
+                    } else {
+                        now_millis()
+                    })
+                    .unwrap_or(0);
+                    match existing.get(&record.date) {
+                        Some(current) => {
+                            if current.format == record.format
+                                && current.content == record.content
+                                && current.revision == record.revision
+                            {
+                                journals_skipped += 1;
+                                continue;
+                            }
+                            if !options.overwrite_existing {
+                                journals_skipped += 1;
+                                continue;
+                            }
+                            if !current.content.trim().is_empty()
+                                && current.content.len() <= MAX_HISTORY_CONTENT_BYTES
+                            {
+                                let snap_ts = now_millis();
+                                let snap_hash = short_hash(&current.content);
+                                let snap_id = format!(
+                                    "{snap_ts:013}-{snap_hash}.{}",
+                                    current.format.extension()
+                                );
+                                sqlx::query(
+                                    "INSERT OR IGNORE INTO workreport_history (id, journal_date, saved_at, format, content_hash, bytes, content) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                                )
+                                .bind(&snap_id)
+                                .bind(&current.date)
+                                .bind(i64::try_from(snap_ts).unwrap_or(i64::MAX))
+                                .bind(current.format.extension())
+                                .bind(&snap_hash)
+                                .bind(i64::try_from(current.content.len()).unwrap_or(0))
+                                .bind(&current.content)
+                                .execute(&mut *tx)
+                                .await
+                                .map_err(database_error)?;
+                            }
+                            sqlx::query(
+                                "UPDATE workreport_journal SET format = ?, content = ?, revision = ?, updated_at = ? WHERE journal_date = ?",
+                            )
+                            .bind(record.format.extension())
+                            .bind(&record.content)
+                            .bind(&record.revision)
+                            .bind(updated_at)
+                            .bind(&record.date)
+                            .execute(&mut *tx)
+                            .await
+                            .map_err(database_error)?;
+                            journals_overwritten += 1;
+                        }
+                        None => {
+                            sqlx::query(
+                                "INSERT INTO workreport_journal (journal_date, format, content, revision, updated_at) VALUES (?, ?, ?, ?, ?)",
+                            )
+                            .bind(&record.date)
+                            .bind(record.format.extension())
+                            .bind(&record.content)
+                            .bind(&record.revision)
+                            .bind(updated_at)
+                            .execute(&mut *tx)
+                            .await
+                            .map_err(database_error)?;
+                            journals_imported += 1;
+                        }
+                    }
+                }
+            }
+
+            if options.include_summaries {
+                let rows: Vec<(String, String, String, String)> = sqlx::query_as(
+                    "SELECT id, start_date, end_date, content FROM workreport_summary",
+                )
+                .fetch_all(&mut *tx)
+                .await
+                .map_err(database_error)?;
+                let mut existing_ids: HashSet<String> = HashSet::new();
+                let mut existing_keys: HashSet<(String, String, String)> = HashSet::new();
+                for (id, start_date, end_date, content) in rows {
+                    existing_ids.insert(id);
+                    existing_keys.insert(crate::legacy_import::summary_dedup_key(
+                        &start_date,
+                        &end_date,
+                        &content,
+                    ));
+                }
+
+                for summary in &scanned.summaries {
+                    if summary.content.trim().is_empty()
+                        || summary.id.trim().is_empty()
+                        || summary.id.len() > 36
+                        || validate_date(&summary.start_date).is_err()
+                        || validate_date(&summary.end_date).is_err()
+                        || summary.start_date > summary.end_date
+                    {
+                        summaries_skipped += 1;
+                        continue;
+                    }
+                    let key = crate::legacy_import::summary_dedup_key(
+                        &summary.start_date,
+                        &summary.end_date,
+                        &summary.content,
+                    );
+                    if existing_ids.contains(&summary.id) || existing_keys.contains(&key) {
+                        summaries_skipped += 1;
+                        continue;
+                    }
+                    let dates_json = serde_json::to_string(&summary.dates)
+                        .map_err(|_| "总结日期列表无法序列化".to_string())?;
+                    let created_at = i64::try_from(summary.created_at).unwrap_or(0);
+                    let updated_at = i64::try_from(summary.updated_at).unwrap_or(created_at);
+                    sqlx::query(
+                        "INSERT INTO workreport_summary (id, start_date, end_date, dates_json, mode, prompt, provider_name, content, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    )
+                    .bind(&summary.id)
+                    .bind(&summary.start_date)
+                    .bind(&summary.end_date)
+                    .bind(&dates_json)
+                    .bind(&summary.mode)
+                    .bind(&summary.prompt)
+                    .bind(&summary.provider_name)
+                    .bind(&summary.content)
+                    .bind(created_at)
+                    .bind(updated_at)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(database_error)?;
+                    existing_ids.insert(summary.id.clone());
+                    existing_keys.insert(key);
+                    summaries_imported += 1;
+                }
+            }
+
+            if options.include_history {
+                let rows: Vec<(String, String)> =
+                    sqlx::query_as("SELECT journal_date, id FROM workreport_history")
+                        .fetch_all(&mut *tx)
+                        .await
+                        .map_err(database_error)?;
+                let mut existing_history: HashSet<(String, String)> = rows.into_iter().collect();
+
+                for item in &scanned.history {
+                    if item.content.trim().is_empty()
+                        || item.content.len() > MAX_HISTORY_CONTENT_BYTES
+                        || validate_date(&item.date).is_err()
+                        || item.id.trim().is_empty()
+                    {
+                        history_skipped += 1;
+                        continue;
+                    }
+                    let key = (item.date.clone(), item.id.clone());
+                    if existing_history.contains(&key) {
+                        history_skipped += 1;
+                        continue;
+                    }
+                    sqlx::query(
+                        "INSERT INTO workreport_history (id, journal_date, saved_at, format, content_hash, bytes, content) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    )
+                    .bind(&item.id)
+                    .bind(&item.date)
+                    .bind(i64::try_from(item.saved_at).unwrap_or(i64::MAX))
+                    .bind(item.format.extension())
+                    .bind(&item.content_hash)
+                    .bind(i64::try_from(item.bytes).unwrap_or(0))
+                    .bind(&item.content)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(database_error)?;
+                    existing_history.insert(key);
+                    history_imported += 1;
+                }
+            }
+
+            tx.commit().await.map_err(database_error)?;
+            Ok(crate::legacy_import::LegacyImportResult {
+                source_path: scanned.source_path.clone(),
+                journals_imported,
+                journals_overwritten,
+                journals_skipped,
+                summaries_imported,
+                summaries_skipped,
+                history_imported,
+                history_skipped,
+            })
+        })
+        .await?;
+
+        if result.history_imported > 0 || result.journals_overwritten > 0 {
+            self.enforce_history_limit(history_limit_bytes).await;
+        }
+        Ok(result)
     }
 
     pub async fn close(&self) {

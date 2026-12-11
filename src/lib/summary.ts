@@ -475,24 +475,57 @@ export function summaryExportContent(content: string, format: 'md' | 'txt', mode
   return format === 'txt' && mode !== 'direct' ? markdownSummaryText(content) : content
 }
 
-/** 判断一条已保存总结的日期范围是否与所选日期（单日或框选范围）存在交集。 */
-export function summaryIntersectsDates(record: SummaryRecord, dates: readonly string[]): boolean {
-  const valid = dates.filter((d) => /^\d{8}$/.test(d)).sort()
-  if (!valid.length) return false
-  const minDate = valid[0]!
-  const maxDate = valid[valid.length - 1]!
+const VALID_YYYYMMDD = /^\d{8}$/
+
+function formatCnMonthDay(date: string): string {
+  if (VALID_YYYYMMDD.test(date)) {
+    return `${Number(date.slice(4, 6))}月${Number(date.slice(6, 8))}日`
+  }
+  return dayjs(date).format('M月D日')
+}
+
+function formatCnFullDate(date: string): string {
+  if (VALID_YYYYMMDD.test(date)) {
+    return `${date.slice(0, 4)}年${Number(date.slice(4, 6))}月${Number(date.slice(6, 8))}日`
+  }
+  return dayjs(date).format('YYYY年M月D日')
+}
+
+/** 按预计算好的起止边界判断总结是否与其有交集，避免重复校验与排序。 */
+export function summaryIntersectsBounds(
+  record: Pick<SummaryRecord, 'startDate' | 'endDate' | 'dates'>,
+  minDate: string,
+  maxDate: string,
+): boolean {
+  if (!minDate || !maxDate) return false
   const start = record.startDate?.trim()
   const end = record.endDate?.trim()
   if (start && end) return start <= maxDate && end >= minDate
-  return record.dates.some((d) => d >= minDate && d <= maxDate)
+  for (const d of record.dates) {
+    if (d >= minDate && d <= maxDate) return true
+  }
+  return false
+}
+
+/** 判断一条已保存总结的日期范围是否与所选日期（单日或框选范围）存在交集。 */
+export function summaryIntersectsDates(record: SummaryRecord, dates: readonly string[]): boolean {
+  let minDate = ''
+  let maxDate = ''
+  for (const d of dates) {
+    if (!VALID_YYYYMMDD.test(d)) continue
+    if (!minDate || d < minDate) minDate = d
+    if (!maxDate || d > maxDate) maxDate = d
+  }
+  if (!minDate) return false
+  return summaryIntersectsBounds(record, minDate, maxDate)
 }
 
 export function formatSummaryRange(record: Pick<SummaryRecord, 'startDate' | 'endDate'>): string {
   if (!record.startDate) return ''
-  if (record.startDate === record.endDate || !record.endDate) return dayjs(record.startDate).format('M月D日')
+  if (record.startDate === record.endDate || !record.endDate) return formatCnMonthDay(record.startDate)
   const sameYear = record.startDate.slice(0, 4) === record.endDate.slice(0, 4)
-  if (sameYear) return `${dayjs(record.startDate).format('M月D日')} – ${dayjs(record.endDate).format('M月D日')}`
-  return `${dayjs(record.startDate).format('YYYY年M月D日')} – ${dayjs(record.endDate).format('YYYY年M月D日')}`
+  if (sameYear) return `${formatCnMonthDay(record.startDate)} – ${formatCnMonthDay(record.endDate)}`
+  return `${formatCnFullDate(record.startDate)} – ${formatCnFullDate(record.endDate)}`
 }
 
 export function formatSummaryModeLabel(record: Pick<SummaryRecord, 'mode' | 'providerName'>): string {
@@ -502,7 +535,13 @@ export function formatSummaryModeLabel(record: Pick<SummaryRecord, 'mode' | 'pro
 
 export function formatSummaryTimestamp(ms: number): string {
   if (!ms || !Number.isFinite(ms)) return ''
-  return dayjs(ms).format('YYYY-MM-DD HH:mm')
+  const d = new Date(ms)
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  const hh = String(d.getHours()).padStart(2, '0')
+  const mm = String(d.getMinutes()).padStart(2, '0')
+  return `${y}-${m}-${day} ${hh}:${mm}`
 }
 
 export function summaryContentSnippet(content: string): string {
@@ -514,11 +553,15 @@ export function summaryContentSnippet(content: string): string {
 }
 
 export function formatScopeDatesLabel(dates: readonly string[]): string {
-  const sorted = [...new Set(dates)].filter((d) => /^\d{8}$/.test(d)).sort()
-  if (!sorted.length) return '未选择日期'
-  const first = dayjs(sorted[0])
-  if (sorted.length === 1) return first.format('YYYY年M月D日')
-  const last = dayjs(sorted[sorted.length - 1])
-  const sameYear = sorted[0]!.slice(0, 4) === sorted[sorted.length - 1]!.slice(0, 4)
-  return `${first.format('YYYY年M月D日')} – ${last.format(sameYear ? 'M月D日' : 'YYYY年M月D日')}`
+  let minDate = ''
+  let maxDate = ''
+  for (const d of dates) {
+    if (!VALID_YYYYMMDD.test(d)) continue
+    if (!minDate || d < minDate) minDate = d
+    if (!maxDate || d > maxDate) maxDate = d
+  }
+  if (!minDate) return '未选择日期'
+  if (minDate === maxDate) return formatCnFullDate(minDate)
+  const sameYear = minDate.slice(0, 4) === maxDate.slice(0, 4)
+  return `${formatCnFullDate(minDate)} – ${sameYear ? formatCnMonthDay(maxDate) : formatCnFullDate(maxDate)}`
 }
