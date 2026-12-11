@@ -9,21 +9,6 @@ use tempfile::NamedTempFile;
 /// 应用级设置文件保存在应用配置目录中。
 pub const FILE_NAME: &str = "workreport.json";
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(default, rename_all = "camelCase")]
-pub struct EditorSettings {
-    pub default_template_id: String,
-    pub custom_template: String,
-    pub auto_apply_template: bool,
-}
-
-pub fn validate_editor_settings(settings: &EditorSettings) -> Result<(), String> {
-    if settings.custom_template.len() > 10_000 {
-        return Err("自定义日报模板不能超过 10,000 个字符".into());
-    }
-    Ok(())
-}
-
 #[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StoredSettings {
@@ -37,8 +22,6 @@ pub struct StoredSettings {
     pub database: crate::database::Settings,
     #[serde(default)]
     pub git: crate::git::Settings,
-    #[serde(default)]
-    pub editor: EditorSettings,
     /// 主界面模块布局；只影响界面，不参与业务校验。
     /// 统一保存设置时前端可能不带 ui 字段，因此这里用 Option 区分“未提交”与“已清空”。
     #[serde(default)]
@@ -139,6 +122,33 @@ mod tests {
     }
 
     #[test]
+    fn ignores_removed_journal_skeleton_settings_and_drops_them_on_save() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join(FILE_NAME);
+        let mut legacy = serde_json::to_value(StoredSettings::default()).unwrap();
+        legacy["editor"] = serde_json::json!({
+            "defaultTemplateId": "custom",
+            "customTemplate": "旧模板".repeat(10_001),
+            "autoApplyTemplate": true
+        });
+        legacy["appearance"]["scale"] = serde_json::json!(110);
+        legacy["ai"]["generationPreference"] = serde_json::json!("保留润色提示词");
+        legacy["database"]["defaultFormat"] = serde_json::json!("txt");
+        fs::write(&path, serde_json::to_vec(&legacy).unwrap()).unwrap();
+
+        let stored = load(&path).unwrap().unwrap();
+        assert_eq!(stored.appearance.scale, 110);
+        assert_eq!(stored.ai.generation_preference, "保留润色提示词");
+        save(&path, &stored).unwrap();
+
+        let saved: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        assert!(saved.get("editor").is_none());
+        assert_eq!(saved["appearance"]["scale"], 110);
+        assert_eq!(saved["ai"]["generationPreference"], "保留润色提示词");
+        assert!(saved["database"].get("defaultFormat").is_none());
+    }
+
+    #[test]
     fn failed_atomic_replace_preserves_destination_and_removes_temporary_file() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join(FILE_NAME);
@@ -182,11 +192,6 @@ mod tests {
                 prompt: "填写本周工作进展".into(),
                 content_prompt: "先按项目整理成果".into(),
             },
-            editor: EditorSettings {
-                default_template_id: "standard".into(),
-                custom_template: "自定义模版内容".into(),
-                auto_apply_template: true,
-            },
         };
         save(&path, &settings).unwrap();
         let restored = load(&path).unwrap().expect("settings file");
@@ -200,9 +205,6 @@ mod tests {
         assert_eq!(restored.excel.output_directory, "/exports/excel");
         assert_eq!(restored.excel.prompt, "填写本周工作进展");
         assert_eq!(restored.excel.content_prompt, "先按项目整理成果");
-        assert_eq!(restored.editor.default_template_id, "standard");
-        assert_eq!(restored.editor.custom_template, "自定义模版内容");
-        assert!(restored.editor.auto_apply_template);
         assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
     }
 
@@ -222,7 +224,6 @@ mod tests {
                     prompt: "保留输出提示词".into(),
                     ..crate::excel::Settings::default()
                 },
-                editor: EditorSettings::default(),
             },
         )
         .unwrap();
@@ -247,7 +248,6 @@ mod tests {
         assert!(restored.excel.template_path.is_empty());
         assert!(restored.excel.output_directory.is_empty());
         assert_eq!(restored.git, crate::git::Settings::default());
-        assert_eq!(restored.editor, EditorSettings::default());
         // 旧文件没有 ui 段：读取后是 None，由界面层回退默认布局。
         assert!(restored.ui.is_none());
     }
@@ -271,7 +271,6 @@ mod tests {
                 appearance: crate::appearance::Settings { scale: 90, ..Default::default() },
                 ai: crate::ai::Settings::default(),
                 excel: crate::excel::Settings::default(),
-                editor: EditorSettings::default(),
             },
         )
         .unwrap();

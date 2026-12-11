@@ -1555,14 +1555,6 @@ md-filled-tonal-button svg[slot='icon'] {
   place-items: center;
   box-shadow: 0 1px 4px rgba(23, 42, 70, 0.1);
 }
-.format-toggle {
-  width: auto;
-  min-width: 26px;
-  padding: 0 6px;
-  font-size: var(--text-caption);
-  font-weight: 600;
-  letter-spacing: 0.02em;
-}
 .editor-tool-button:hover:not(:disabled) {
   background: var(--skin-surface);
   color: var(--skin-text-body);

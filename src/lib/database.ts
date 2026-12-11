@@ -1,5 +1,4 @@
 import { invoke } from '@tauri-apps/api/core'
-import type { FileFormat } from './workspace'
 
 export type DatabaseEngine = 'sqlite'
 export type CloudBackupProvider = 'icloud' | 'webdav' | 'dropbox' | 'github'
@@ -58,8 +57,6 @@ export interface DatabaseSettings {
   enabled: boolean
   engine: DatabaseEngine
   sqlitePath: string
-  /** 新建日报的默认格式，仅影响之后创建的日报。 */
-  defaultFormat: FileFormat
   /** 历史版本最大占用空间；超出后从最旧的一天开始清理。 */
   historyLimitBytes: number
   /** 是否开启云端自动备份。 */
@@ -159,7 +156,6 @@ export const DEFAULT_DATABASE_SETTINGS: DatabaseSettings = {
   enabled: true,
   engine: 'sqlite',
   sqlitePath: '',
-  defaultFormat: 'txt',
   historyLimitBytes: DEFAULT_HISTORY_LIMIT_BYTES,
   cloudBackupEnabled: false,
   cloudBackupProvider: 'icloud',
@@ -187,7 +183,6 @@ export function cloneDatabaseSettings(settings: DatabaseSettings): DatabaseSetti
     enabled: true,
     engine: 'sqlite',
     sqlitePath: '',
-    defaultFormat: settings.defaultFormat === 'md' ? 'md' : 'txt',
     historyLimitBytes: clampHistoryLimit(settings.historyLimitBytes),
     cloudBackupEnabled: Boolean(settings.cloudBackupEnabled ?? legacy.icloudBackupEnabled),
     cloudBackupProvider: normalizeProvider(settings.cloudBackupProvider),

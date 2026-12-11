@@ -1,11 +1,9 @@
 <script setup lang="ts">
-import { computed, inject, onBeforeUnmount, ref, useId, watch } from 'vue'
+import { computed, inject, onBeforeUnmount, ref, watch } from 'vue'
 import dayjs from 'dayjs'
-import { marked } from 'marked'
-import DOMPurify from 'dompurify'
 import { isTauri } from '@tauri-apps/api/core'
 import { save } from '@tauri-apps/plugin-dialog'
-import { PhCircleNotch, PhColumns, PhDownloadSimple, PhFileText } from '@phosphor-icons/vue'
+import { PhCircleNotch, PhDownloadSimple, PhFileText } from '@phosphor-icons/vue'
 import { api, type Document } from '../lib/workspace'
 import { pushMessage } from '../lib/messages'
 import { useSplitPreviewScroll } from '../lib/useSplitPreviewScroll'
@@ -17,28 +15,21 @@ const props = defineProps<{
   documents: Document[]
   loading: boolean
   error: string
-  preview: boolean
   scrollSourceKey?: string
 }>()
-const emit = defineEmits<{ 'update:preview': [value: boolean] }>()
 const moduleContext = inject(MODULE_CONTEXT, null)
 const moduleToolsMode = computed(() => moduleContext?.moduleToolsMode?.value ?? 'header')
 type RangeRun = { start: string; end: string }
 const sortedDocuments = computed(() => [...props.documents].sort((left, right) => right.date.localeCompare(left.date)))
 const viewport = ref<HTMLElement>()
 const previewViewport = ref<HTMLElement>()
-const previewId = useId()
 const scrollSync = useSplitPreviewScroll({
   editor: viewport,
   preview: previewViewport,
-  enabled: () => props.preview,
+  enabled: () => false,
   sourceKey: () => props.scrollSourceKey ?? [...props.dates].sort().join(','),
 })
 const resizeObserver = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(scrollSync.refresh)
-function setViewport(pane: string, element: unknown) {
-  const target = pane === 'editor' ? viewport : previewViewport
-  target.value = element instanceof HTMLElement ? element : undefined
-}
 watch(
   [viewport, previewViewport],
   (elements) => {
@@ -97,13 +88,6 @@ const rangeTooltip = computed(() => {
 function dateLabel(date: string) {
   return dayjs(date).format('YYYY 年 M 月 D 日 dddd')
 }
-function render(content: string) {
-  return DOMPurify.sanitize(marked.parse(content, { async: false }) as string, {
-    FORBID_TAGS: ['img', 'style', 'input', 'a'],
-    FORBID_ATTR: ['style'],
-  })
-}
-
 async function exportRange() {
   if (!sortedDocuments.value.length) return
   if (!isTauri()) {
@@ -116,14 +100,11 @@ async function exportRange() {
   try {
     const targetPath = await save({
       title: '导出所选日期日报',
-      defaultPath: start === end ? `${start}.md` : `日报_${start}_${end}.md`,
-      filters: [
-        { name: 'Markdown 文件', extensions: ['md'] },
-        { name: '纯文本文件', extensions: ['txt'] },
-      ],
+      defaultPath: start === end ? `${start}.txt` : `日报_${start}_${end}.txt`,
+      filters: [{ name: '纯文本文件', extensions: ['txt'] }],
     })
     if (!targetPath) return
-    const text = ordered.map((doc) => `# ${dateLabel(doc.date)}\n\n${doc.content.trim()}`).join('\n\n---\n\n')
+    const text = ordered.map((doc) => `${dateLabel(doc.date)}\n\n${doc.content.trim()}`).join('\n\n---\n\n')
     await api.exportFile(targetPath, text)
     pushMessage({ tone: 'success', text: `已导出 ${ordered.length} 篇日报到本地文件。` })
   } catch (cause) {
@@ -132,14 +113,6 @@ async function exportRange() {
 }
 
 useRegisterPanelTools(() => [
-  {
-    id: 'range-split-preview',
-    label: props.preview ? '收起日报预览' : '左右分栏预览',
-    icon: PhColumns,
-    active: props.preview,
-    disabled: props.loading || !sortedDocuments.value.length,
-    onClick: () => emit('update:preview', !props.preview),
-  },
   {
     id: 'range-export',
     label: '导出所选日报…',
@@ -151,7 +124,6 @@ useRegisterPanelTools(() => [
 </script>
 
 <template>
-  <!-- eslint-disable vue/no-v-html -- Markdown 预览先经 DOMPurify 清洗再渲染 -->
   <aside class="editor-panel range-overview" aria-label="框选日报合并预览" :aria-busy="loading">
     <header class="editor-heading range-heading">
       <h2 :title="rangeTooltip">{{ rangeLabel }}</h2>
@@ -166,32 +138,15 @@ useRegisterPanelTools(() => [
         >
           <PhDownloadSimple :size="15" aria-hidden="true" />
         </button>
-        <button
-          type="button"
-          class="editor-tool-button journal-split-toggle"
-          :aria-label="preview ? '收起日报预览' : '左右分栏预览'"
-          :title="preview ? '收起日报预览' : '左右分栏预览'"
-          :aria-pressed="preview"
-          :aria-expanded="preview"
-          :aria-controls="preview ? previewId : undefined"
-          :disabled="loading || !sortedDocuments.length"
-          @click="emit('update:preview', !preview)"
-        >
-          <PhColumns :size="15" aria-hidden="true" />
-        </button>
       </div>
     </header>
     <div class="editor-content">
-      <div class="range-panes" :class="{ 'is-split-preview': preview }">
+      <div class="range-panes">
         <div
-          v-for="pane in preview ? ['editor', 'preview'] : ['editor']"
-          :id="pane === 'preview' ? previewId : undefined"
-          :key="pane"
-          :ref="(element) => setViewport(pane, element)"
+          ref="viewport"
           class="range-overview-body"
-          :class="{ 'range-preview-pane': pane === 'preview' }"
           role="region"
-          :aria-label="pane === 'editor' ? '框选日报原文' : '框选日报预览'"
+          aria-label="框选日报原文"
           tabindex="0"
           @scroll.passive="scrollSync.onScroll"
         >
@@ -202,14 +157,9 @@ useRegisterPanelTools(() => [
             <article v-for="document in sortedDocuments" :key="document.date" class="range-entry">
               <header v-if="sortedDocuments.length > 1">
                 <h3>{{ dateLabel(document.date) }}</h3>
-                <span>{{ document.filename }}</span>
+                <span>{{ document.date }}.txt</span>
               </header>
-              <div
-                v-if="pane === 'preview' && document.format === 'md'"
-                class="journal-prose"
-                v-html="render(document.content)"
-              ></div>
-              <pre v-else class="range-text">{{ document.content }}</pre>
+              <pre class="range-text">{{ document.content }}</pre>
             </article>
           </div>
         </div>

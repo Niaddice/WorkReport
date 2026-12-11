@@ -1,13 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, nextTick, ref, type EffectScope } from 'vue'
 import { DEFAULT_DATABASE_SETTINGS, cloneDatabaseSettings } from '../src/lib/database'
-import {
-  cloneAppSettings,
-  cloneEditorSettings,
-  DEFAULT_EDITOR_SETTINGS,
-  useSettingsDraft,
-  type AppSettings,
-} from '../src/lib/settingsDraft'
+import { cloneAppSettings, useSettingsDraft, type AppSettings } from '../src/lib/settingsDraft'
 import { cloneGitSettings } from '../src/lib/useGit'
 import { cloneExcelSettings, DEFAULT_EXCEL_SETTINGS } from '../src/lib/useExcel'
 
@@ -44,7 +38,6 @@ function initialSettings(): AppSettings {
       summaryPrompt: '',
     },
     excel: cloneExcelSettings(DEFAULT_EXCEL_SETTINGS),
-    editor: cloneEditorSettings(DEFAULT_EDITOR_SETTINGS),
   }
 }
 
@@ -67,6 +60,31 @@ function createDraft(persist = vi.fn<(settings: AppSettings) => Promise<boolean>
 }
 
 describe('manual settings draft', () => {
+  it('drops legacy daily skeleton configuration from drafts and saved settings while retaining other preferences', async () => {
+    const original = initialSettings()
+    const source = ref({
+      ...original,
+      editor: {
+        defaultTemplateId: 'custom',
+        customTemplate: '旧骨架正文 {date}',
+        autoApplyTemplate: true,
+      },
+    })
+    const persist = vi.fn<(settings: AppSettings) => Promise<boolean>>().mockResolvedValue(true)
+    const scope = effectScope()
+    scopes.push(scope)
+    const state = scope.run(() => useSettingsDraft(() => source.value, persist))!
+
+    expect(state.draft.value).not.toHaveProperty('editor')
+    state.draft.value.ai.generationPreference = '保留原有事项'
+    expect(await state.save()).toBe(true)
+    expect(persist).toHaveBeenCalledExactlyOnceWith({
+      ...original,
+      ai: { ...original.ai, generationPreference: '保留原有事项' },
+    })
+    expect(source.value.editor.customTemplate).toBe('旧骨架正文 {date}')
+  })
+
   it('keeps scale, AI selection and every section local until an explicit save', async () => {
     const state = createDraft()
     const original = initialSettings()

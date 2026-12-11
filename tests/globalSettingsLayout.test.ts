@@ -14,7 +14,7 @@ import { ref } from 'vue'
 import SettingsView from '../src/components/SettingsView.vue'
 import { cloneDatabaseSettings, DEFAULT_DATABASE_SETTINGS } from '../src/lib/database'
 import { cloneGitSettings } from '../src/lib/useGit'
-import { cloneEditorSettings, DEFAULT_EDITOR_SETTINGS, type AppSettings } from '../src/lib/settingsDraft'
+import type { AppSettings } from '../src/lib/settingsDraft'
 import { cloneProxySettings } from '../src/lib/proxy'
 import type { AppUpdater } from '../src/lib/useUpdater'
 
@@ -58,7 +58,6 @@ function createBundle(): AppSettings {
       outputDirectory: '',
       filenameTemplate: '{start_date}_to_{end_date}',
     },
-    editor: cloneEditorSettings(DEFAULT_EDITOR_SETTINGS),
   }
 }
 

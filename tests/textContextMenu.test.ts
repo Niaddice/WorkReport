@@ -5,7 +5,6 @@ import TextContextMenu from '../src/components/TextContextMenu.vue'
 import { installContextMenuGuard, registerContextEditor, type ContextEditor } from '../src/lib/contextMenus'
 import { textMenuSession, type TextClipboard } from '../src/lib/textContextMenu'
 import JournalEditor from '../src/components/JournalEditor.vue'
-import RichMarkdownEditor from '../src/components/RichMarkdownEditor.vue'
 
 const cleanup: (() => void)[] = []
 afterEach(() => {
@@ -156,7 +155,7 @@ describe('contextual text actions', () => {
 })
 
 describe('text context menu integration', () => {
-  async function richJournal(content = '原有文本') {
+  async function textJournal(content = '原有文本') {
     const wrapper = mount(JournalEditor, {
       attachTo: document.body,
       props: {
@@ -177,47 +176,27 @@ describe('text context menu integration', () => {
     })
     cleanup.push(() => wrapper.unmount())
     await flushPromises()
-    const editor = wrapper.getComponent(RichMarkdownEditor).vm
-    editor.focus()
-    editor.selectAll()
-    await flushPromises()
-    return { wrapper, editor, element: editor.getEditableElement()! }
+    const element = wrapper.get<HTMLTextAreaElement>('textarea.markdown-editor').element
+    element.focus()
+    element.setSelectionRange(0, element.value.length)
+    return { wrapper, element }
   }
 
-  it('pastes and cuts through the rich editor state and routes history to the journal', async () => {
-    const { wrapper, editor, element } = await richJournal()
+  it('pastes literal Markdown text into a legacy journal without creating formatted nodes', async () => {
+    const { wrapper, element } = await textJournal()
     const io = clipboard()
-    io.read.mockResolvedValueOnce('## 可视化标题')
+    io.read.mockResolvedValueOnce('## 仅作为纯文本')
     await textMenuSession(element, io)!
       .items.find((item) => item.id === 'paste')!
       .run()
     await flushPromises()
-    expect(element.querySelector('h2')?.textContent).toBe('可视化标题')
-    expect(editor.getMarkdown().trimEnd()).toBe('## 可视化标题')
-    expect(wrapper.emitted('edit')).toEqual([[editor.getMarkdown(), true]])
-
-    await textMenuSession(element, io)!
-      .items.find((item) => item.id === 'undo')!
-      .run()
-    await textMenuSession(element, io)!
-      .items.find((item) => item.id === 'redo')!
-      .run()
-    expect(wrapper.emitted('undo')).toHaveLength(1)
-    expect(wrapper.emitted('redo')).toHaveLength(1)
-    editor.selectAll()
-    await flushPromises()
-    const selectedMarkdown = editor.getSelectedMarkdown()
-    await textMenuSession(element, io)!
-      .items.find((item) => item.id === 'cut')!
-      .run()
-    await flushPromises()
-    expect(io.write).toHaveBeenCalledWith(selectedMarkdown)
-    expect(editor.getMarkdown()).toBe('')
-    expect(wrapper.emitted('edit')?.at(-1)).toEqual(['', true])
+    expect(wrapper.emitted('edit')?.at(-1)).toEqual(['## 仅作为纯文本', true])
+    expect(wrapper.find('[contenteditable]').exists()).toBe(false)
+    expect(wrapper.find('h2').exists()).toBe(false)
   })
 
-  it('discards delayed rich paste after a document transaction even when visible text is unchanged', async () => {
-    const { editor, element } = await richJournal()
+  it('discards delayed paste after switching journal dates even if visible text is unchanged', async () => {
+    const { wrapper, element } = await textJournal()
     const io = clipboard()
     let resolve!: (value: string) => void
     io.read.mockReturnValueOnce(
@@ -228,10 +207,13 @@ describe('text context menu integration', () => {
     const pending = textMenuSession(element, io)!
       .items.find((item) => item.id === 'paste')!
       .run()
-    editor.apply('bold')
-    resolve('旧剪贴板')
+    await wrapper.setProps({
+      date: '20261030',
+      document: { date: '20261030', filename: '20261030.txt', format: 'txt', content: '原有文本', revision: 'v2' },
+    })
+    resolve('迟到的正文')
     await expect(pending).rejects.toThrow('内容或光标位置已变化')
-    expect(editor.getMarkdown()).toBe('**原有文本**')
+    expect(wrapper.emitted('edit')).toBeUndefined()
   })
 
   it('renders the edit whitelist in a teleported dialog and lets Git handlers own their menu', async () => {

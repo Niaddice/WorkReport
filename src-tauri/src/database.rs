@@ -73,8 +73,6 @@ pub struct Settings {
     pub enabled: bool,
     pub engine: Engine,
     pub sqlite_path: String,
-    /// 新建日报时使用的默认格式；已有日报的格式不受影响。
-    pub default_format: Format,
     /// 历史版本占用的最大字节数，超出后从最旧的一天开始清理。
     pub history_limit_bytes: u64,
     /// 是否开启云端自动备份。
@@ -112,7 +110,6 @@ impl Default for Settings {
             enabled: true,
             engine: Engine::Sqlite,
             sqlite_path: String::new(),
-            default_format: Format::Txt,
             history_limit_bytes: DEFAULT_HISTORY_LIMIT_BYTES,
             cloud_backup_enabled: false,
             cloud_backup_provider: CloudProvider::Icloud,
@@ -137,7 +134,6 @@ impl fmt::Debug for Settings {
             .field("enabled", &self.enabled)
             .field("engine", &self.engine)
             .field("sqlite_path", &self.sqlite_path)
-            .field("default_format", &self.default_format)
             .field("history_limit_bytes", &self.history_limit_bytes)
             .field("cloud_backup_enabled", &self.cloud_backup_enabled)
             .field("cloud_backup_provider", &self.cloud_backup_provider)
@@ -1598,7 +1594,6 @@ mod tests {
         assert!(restored.enabled);
         assert_eq!(restored.engine, Engine::Sqlite);
         assert_eq!(restored.sqlite_path, "");
-        assert_eq!(restored.default_format, Format::Txt);
 
         let legacy_remote: Settings = serde_json::from_str(
             r#"{"engine":"postgres","host":"10.0.0.1","port":5432,"password":"ignored"}"#,
@@ -1608,9 +1603,10 @@ mod tests {
     }
 
     #[test]
-    fn keeps_an_explicit_markdown_default() {
-        let restored: Settings = serde_json::from_str(r#"{"defaultFormat":"md"}"#).unwrap();
-        assert_eq!(restored.default_format, Format::Md);
+    fn ignores_removed_markdown_default_settings() {
+        let restored: Settings = serde_json::from_str(r#"{"defaultFormat":"md","historyLimitBytes":104857600}"#).unwrap();
+        assert_eq!(restored.history_limit_bytes, DEFAULT_HISTORY_LIMIT_BYTES);
+        assert!(serde_json::to_value(restored).unwrap().get("defaultFormat").is_none());
     }
 
     #[test]

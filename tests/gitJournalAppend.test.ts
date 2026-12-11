@@ -9,15 +9,14 @@ vi.mock('../src/lib/workspace', () => ({
     read: vi.fn(),
     create: vi.fn(),
     save: vi.fn(),
-    switchFormat: vi.fn(),
     appendGitReports: vi.fn(),
   },
 }))
 
 const original: Document = {
   date: '20261028',
-  filename: '20261028.md',
-  format: 'md',
+  filename: '20261028.txt',
+  format: 'txt',
   content: '已有工作记录',
   revision: 'v1',
 }

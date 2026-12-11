@@ -34,13 +34,7 @@ import type { SkinId } from './lib/skins'
 import { useAppearance } from './lib/useAppearance'
 import { validExcelDates, useExcel } from './lib/useExcel'
 import { useSummaryOutput } from './lib/useSummaryOutput'
-import {
-  settingsApi,
-  cloneEditorSettings,
-  DEFAULT_EDITOR_SETTINGS,
-  type AppSettings,
-  type EditorSettings,
-} from './lib/settingsDraft'
+import { settingsApi, type AppSettings } from './lib/settingsDraft'
 import type { GlobalSettingsSection } from './lib/settingsSections'
 import type { SettingSearchTarget } from './lib/settingsSearch'
 import { databaseApi, cloneDatabaseSettings, DEFAULT_DATABASE_SETTINGS } from './lib/database'
@@ -56,17 +50,7 @@ import UpdateDialog from './components/UpdateDialog.vue'
 const nativeApp = isTauri()
 const updater = useUpdater({ beforeInstall: prepareForUpdate })
 const journal: ReturnType<typeof useJournal> = useJournal()
-const {
-  ready: journalReady,
-  entries,
-  selectedDate,
-  document: activeDocument,
-  isNewDraft,
-  dirty,
-  busy,
-  saving,
-  error,
-} = journal
+const { ready: journalReady, entries, selectedDate, document: activeDocument, dirty, busy, saving, error } = journal
 const ai = useAi()
 const appearance = useAppearance()
 const excel = useExcel()
@@ -126,15 +110,6 @@ const settingsDatabaseError = ref('')
 const databaseActivity = ref(false)
 const storageRefreshing = ref(false)
 const databaseBusy = computed(() => databaseActivity.value || storageRefreshing.value)
-const editorSettings = ref(cloneEditorSettings(DEFAULT_EDITOR_SETTINGS))
-const editorLoading = ref(false)
-
-// 新建日报沿用「编辑设置」里选定的默认格式；已有日报不受影响。
-watch(
-  () => databaseSettings.value.defaultFormat,
-  (format) => journal.setDefaultFormat(format),
-  { immediate: true },
-)
 
 const appSettings = computed<AppSettings>(() => ({
   appearance: {
@@ -148,7 +123,6 @@ const appSettings = computed<AppSettings>(() => ({
   excel: excelSettings.value,
   database: databaseSettings.value,
   git: git.settings.value,
-  editor: editorSettings.value,
 }))
 const storageLabel = computed(() => 'SQLite 本地数据库')
 const statusStorageText = computed(
@@ -165,8 +139,7 @@ const settingsLoading = computed(
     appearanceLoading.value ||
     excel.loading.value ||
     databaseLoading.value ||
-    git.loading.value ||
-    editorLoading.value,
+    git.loading.value,
 )
 const settingsDialogBusy = computed(
   () =>
@@ -188,8 +161,7 @@ const pendingSettingsExit = ref<SettingsExit | null>(null)
 const settingsLeaveBusy = ref(false)
 const settingsLeaveError = ref('')
 const confirmDialog = ref<InstanceType<typeof ConfirmDialog>>()
-const modalKind = ref<'reload' | 'format' | 'restore'>('format')
-const targetFormat = ref<FileFormat>('md')
+const modalKind = ref<'reload' | 'restore'>('reload')
 const layoutError = ref('')
 const moduleLayout = useModuleLayout({
   onError: (message) => {
@@ -504,24 +476,6 @@ async function openExcelSettings() {
 async function openGitSettings() {
   await openModuleSettings('git')
 }
-async function openEditorSettings() {
-  await openModuleSettings('editor')
-}
-async function loadEditorSettings(): Promise<boolean> {
-  editorLoading.value = true
-  try {
-    const stored = nativeApp
-      ? await invoke<EditorSettings>('load_editor_settings')
-      : cloneEditorSettings(DEFAULT_EDITOR_SETTINGS)
-    editorSettings.value = cloneEditorSettings(stored)
-    journal.setEditorSettings(editorSettings.value)
-    return true
-  } catch {
-    return false
-  } finally {
-    editorLoading.value = false
-  }
-}
 async function loadDatabaseSettings(): Promise<boolean> {
   databaseLoading.value = true
   settingsDatabaseError.value = ''
@@ -547,7 +501,6 @@ async function loadAllSettings(reload: boolean): Promise<boolean> {
     reload ? excel.reload() : excel.load(),
     loadDatabaseSettings(),
     git.load(),
-    loadEditorSettings(),
   ])
   if (revision !== settingsLoadRevision) return false
   settingsReading.value = false
@@ -593,8 +546,6 @@ async function saveAppSettings(value: AppSettings): Promise<boolean> {
     excel.acceptSaved(stored.excel)
     git.acceptSaved(stored.git)
     databaseSettings.value = cloneDatabaseSettings(stored.database)
-    editorSettings.value = cloneEditorSettings(stored.editor)
-    journal.setEditorSettings(editorSettings.value)
     await refreshAppInfo()
     if (storageChanged) {
       clearRange()
@@ -660,15 +611,6 @@ async function selectDate(date: string) {
   excelGenerationRevision++
   await journal.select(date)
 }
-async function requestFormat(format: FileFormat) {
-  if (isNewDraft.value) {
-    if (await journal.switchFormat(format)) editorHandle.value?.focus()
-    return
-  }
-  targetFormat.value = format
-  modalKind.value = 'format'
-  showConfirmation()
-}
 function requestReload() {
   modalKind.value = 'reload'
   showConfirmation()
@@ -678,12 +620,7 @@ function requestRestore() {
   showConfirmation()
 }
 async function confirmModal() {
-  if (modalKind.value === 'format') {
-    if (await journal.switchFormat(targetFormat.value)) {
-      await confirmDialog.value?.close()
-      editorHandle.value?.focus()
-    }
-  } else if (modalKind.value === 'restore') {
+  if (modalKind.value === 'restore') {
     const original = backups.value[documentKey.value]
     if (original !== undefined) {
       journal.edit(original)
@@ -1043,7 +980,6 @@ const moduleActions: ModuleActions = {
   confirmExcel: confirmExcelPreview,
   discardExcelPreview,
   openExcelOutputDirectory,
-  requestFormat,
   requestReload,
   requestRestore,
   openAiSettings: () => {
@@ -1061,9 +997,6 @@ const moduleActions: ModuleActions = {
   openGitSettings: () => {
     void openGitSettings()
   },
-  openEditorSettings: () => {
-    void openEditorSettings()
-  },
   openShortcuts: () => {
     shortcutsOpened.value = true
   },
@@ -1078,7 +1011,6 @@ provide(MODULE_CONTEXT, {
   holidays,
   excel,
   summaryOutput,
-  editorSettings,
   moduleToolsMode,
   git,
   summarySelectionDates,
@@ -1322,7 +1254,7 @@ onBeforeUnmount(() => {
         <span class="app-statusbar-path" :title="statusStorageText">{{ statusStorageText }}</span>
         <span>{{ entries.length }} 篇日报</span>
         <span class="app-statusbar-document" :title="selectedDate">{{ activeDocument?.filename || selectedDate }}</span>
-        <span v-if="activeDocument">{{ activeDocument.format === 'txt' ? '纯文本' : 'Markdown' }}</span>
+        <span v-if="activeDocument">纯文本</span>
       </footer>
       <SettingsDialog
         :visible="page === 'settings'"
@@ -1382,9 +1314,6 @@ onBeforeUnmount(() => {
       <ConfirmDialog
         ref="confirmDialog"
         :kind="modalKind"
-        :target-format="targetFormat"
-        :filename="activeDocument?.filename"
-        :date="selectedDate"
         storage-mode="database"
         :error="error"
         :busy="busy"

@@ -66,7 +66,6 @@ function fakeContext() {
       selectDate: vi.fn(async () => {}),
       loadRange: vi.fn(async () => {}),
       requestSummary: noop,
-      requestFormat: noop,
       requestReload: noop,
       requestRestore: noop,
       openHolidaySettings: noop,

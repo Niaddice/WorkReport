@@ -1,12 +1,13 @@
 import { computed, ref } from 'vue'
-import { api, type Document, type Entry, type FileFormat, type GitAppendResult, type GitReportEntry } from './workspace'
+import { api, type Document, type Entry, type GitAppendResult, type GitReportEntry } from './workspace'
 import { dateKey } from './calendar'
-import { DEFAULT_DATABASE_SETTINGS } from './database'
-import { cloneEditorSettings, DEFAULT_EDITOR_SETTINGS, type EditorSettings } from './settingsDraft'
-import { getJournalTemplateContent } from './journalTemplates'
 
-function emptyDocument(date: string, format: FileFormat): Document {
-  return { date, filename: `${date}.${format}`, format, content: '', revision: '' }
+function asText<T extends Entry>(value: T): T {
+  return { ...value, format: 'txt', filename: `${value.date}.txt` }
+}
+
+function emptyDocument(date: string): Document {
+  return { date, filename: `${date}.txt`, format: 'txt', content: '', revision: '' }
 }
 
 export function useJournal(options: { beforeFlush?: () => Promise<boolean> } = {}) {
@@ -35,18 +36,6 @@ export function useJournal(options: { beforeFlush?: () => Promise<boolean> } = {
   let previewRevision = 0
   const pendingPreviews = new Map<string, object>()
   const previewVersions = new Map<string, number>()
-  let defaultFormat: FileFormat = DEFAULT_DATABASE_SETTINGS.defaultFormat
-  let editorSettings: EditorSettings = cloneEditorSettings(DEFAULT_EDITOR_SETTINGS)
-  let initialDraftContent = ''
-
-  function setEditorSettings(settings: EditorSettings) {
-    editorSettings = cloneEditorSettings(settings)
-  }
-
-  function setDefaultFormat(format: FileFormat) {
-    defaultFormat = format === 'md' ? 'md' : 'txt'
-  }
-
   function reportError(cause: unknown) {
     error.value = String(cause)
   }
@@ -60,7 +49,7 @@ export function useJournal(options: { beforeFlush?: () => Promise<boolean> } = {
 
   async function refreshIndex() {
     clearPreviews()
-    entries.value = await api.list()
+    entries.value = (await api.list()).map(asText)
   }
 
   function invalidatePreview(date: string) {
@@ -71,7 +60,7 @@ export function useJournal(options: { beforeFlush?: () => Promise<boolean> } = {
 
   function upsertEntry(value: Document) {
     const next = entries.value.filter((entry) => entry.date !== value.date)
-    next.push({ date: value.date, filename: value.filename, format: value.format })
+    next.push({ date: value.date, filename: `${value.date}.txt`, format: 'txt' })
     next.sort((left, right) => left.date.localeCompare(right.date))
     entries.value = next
   }
@@ -99,30 +88,17 @@ export function useJournal(options: { beforeFlush?: () => Promise<boolean> } = {
   function applyDocument(value: Document | null, preserveHistory = false) {
     isNewDraft.value = false
     pendingHistory = false
-    initialDraftContent = ''
-    document.value = value
+    document.value = value ? asText(value) : null
     draft.value = value?.content ?? ''
     savedAt.value = null
     if (!preserveHistory) resetHistory()
   }
 
-  function applyDraft(date: string, format: FileFormat = defaultFormat) {
+  function applyDraft(date: string) {
     isNewDraft.value = true
     pendingHistory = false
-    document.value = emptyDocument(date, format)
-    if (editorSettings.autoApplyTemplate && editorSettings.defaultTemplateId !== 'none') {
-      const template = getJournalTemplateContent(
-        editorSettings.defaultTemplateId,
-        format,
-        editorSettings.customTemplate,
-        date,
-      )
-      draft.value = template
-      initialDraftContent = template
-    } else {
-      draft.value = ''
-      initialDraftContent = ''
-    }
+    document.value = emptyDocument(date)
+    draft.value = ''
     savedAt.value = null
     resetHistory()
   }
@@ -167,9 +143,9 @@ export function useJournal(options: { beforeFlush?: () => Promise<boolean> } = {
       .filter((entry) => entry.date < date)
       .sort((left, right) => right.date.localeCompare(left.date))
     for (const entry of candidates) {
-      const value = await api.read(entry.date, entry.format)
+      const value = asText(await api.read(entry.date, 'txt'))
       if (!current()) return null
-      if (value.content.trim()) return value
+      if (value.content.trim()) return asText(value)
     }
     return null
   }
@@ -181,14 +157,14 @@ export function useJournal(options: { beforeFlush?: () => Promise<boolean> } = {
         success && (dirty.value || (!automatic && pendingHistory)) ? flushJournal(automatic) : success,
       )
     if (!document.value) return true
-    if (isNewDraft.value && (!draft.value.trim() || draft.value === initialDraftContent)) return true
+    if (isNewDraft.value && !draft.value.trim()) return true
     const task = (async () => {
       saving.value = true
       let lastSaved: Document | null = null
       try {
         if (isNewDraft.value && document.value) {
           const created = await api.create(document.value.date, document.value.format, draft.value)
-          document.value = created
+          document.value = asText(created)
           isNewDraft.value = false
           savedAt.value = new Date()
           lastSaved = created
@@ -199,7 +175,7 @@ export function useJournal(options: { beforeFlush?: () => Promise<boolean> } = {
           const saved = await (automatic
             ? api.save(date, snapshot, revision, format, true)
             : api.save(date, snapshot, revision, format))
-          document.value = saved
+          document.value = asText(saved)
           pendingHistory = automatic
           savedAt.value = new Date()
           lastSaved = saved
@@ -252,7 +228,6 @@ export function useJournal(options: { beforeFlush?: () => Promise<boolean> } = {
 
   function edit(content: string, forceHistory = false) {
     if (appendingGit.value || !document.value || content === draft.value) return
-    initialDraftContent = ''
     const now = Date.now()
     if (forceHistory || now - lastHistoryAt > 800) {
       pushUndo(draft.value)
@@ -292,7 +267,7 @@ export function useJournal(options: { beforeFlush?: () => Promise<boolean> } = {
     try {
       if (!(await flush())) return false
       const entry = entries.value.find((entry) => entry.date === date)
-      if (entry) applyDocument(await api.read(date, entry.format))
+      if (entry) applyDocument(await api.read(date, 'txt'))
       else applyDraft(date)
       selectedDate.value = date
       error.value = ''
@@ -315,7 +290,7 @@ export function useJournal(options: { beforeFlush?: () => Promise<boolean> } = {
       await refreshIndex()
       ready.value = true
       const entry = entries.value.find((entry) => entry.date === selectedDate.value)
-      if (entry) applyDocument(await api.read(selectedDate.value, entry.format))
+      if (entry) applyDocument(await api.read(selectedDate.value, 'txt'))
       else applyDraft(selectedDate.value)
       error.value = ''
       return true
@@ -333,14 +308,13 @@ export function useJournal(options: { beforeFlush?: () => Promise<boolean> } = {
     if (busy.value || saving.value) return
     busy.value = true
     try {
-      const format = isNewDraft.value && document.value ? document.value.format : defaultFormat
       await refreshIndex()
       ready.value = true
       const entry =
         entries.value.find((entry) => entry.date === selectedDate.value && entry.format === document.value?.format) ??
         entries.value.find((entry) => entry.date === selectedDate.value)
       if (entry) {
-        const value = await api.read(selectedDate.value, entry.format)
+        const value = asText(await api.read(selectedDate.value, 'txt'))
         const unchanged =
           preserveUnchangedHistory &&
           !isNewDraft.value &&
@@ -354,9 +328,9 @@ export function useJournal(options: { beforeFlush?: () => Promise<boolean> } = {
           preserveUnchangedHistory &&
           isNewDraft.value &&
           document.value?.date === selectedDate.value &&
-          document.value.format === format &&
+          document.value.format === 'txt' &&
           draft.value === ''
-        if (!unchangedDraft) applyDraft(selectedDate.value, format)
+        if (!unchangedDraft) applyDraft(selectedDate.value)
       }
       error.value = ''
     } catch (cause) {
@@ -383,7 +357,8 @@ export function useJournal(options: { beforeFlush?: () => Promise<boolean> } = {
     appendingGit.value = true
     try {
       if (!(await flush()) || !current()) return null
-      const result = await api.appendGitReports(requested)
+      const incoming = await api.appendGitReports(requested)
+      const result = { ...incoming, documents: incoming.documents.map(asText) }
       if (!current()) return null
 
       const acceptDocument = (value: Document) => {
@@ -400,14 +375,14 @@ export function useJournal(options: { beforeFlush?: () => Promise<boolean> } = {
       }
       let refreshError = ''
       try {
-        const nextEntries = await api.list()
+        const nextEntries = (await api.list()).map(asText)
         if (!current()) return null
         clearPreviews()
         entries.value = nextEntries
         if (result.skippedDates.includes(date)) {
           const entry = nextEntries.find((entry) => entry.date === date)
           if (entry) {
-            const value = await api.read(date, entry.format)
+            const value = asText(await api.read(date, 'txt'))
             if (!current()) return null
             acceptDocument(value)
           }
@@ -447,34 +422,6 @@ export function useJournal(options: { beforeFlush?: () => Promise<boolean> } = {
     }
   }
 
-  async function switchFormat(format: FileFormat) {
-    if (busy.value || !document.value) return false
-    busy.value = true
-    try {
-      if (!(await flush())) return false
-      if (isNewDraft.value && document.value) {
-        document.value = {
-          ...document.value,
-          format,
-          filename: `${document.value.date}.${format}`,
-        }
-        error.value = ''
-        return true
-      }
-      const current = document.value!
-      const switched = await api.switchFormat(current.date, current.format, format, current.revision)
-      applyDocument(switched, true)
-      upsertEntry(switched)
-      error.value = ''
-      return true
-    } catch (cause) {
-      reportError(cause)
-      return false
-    } finally {
-      busy.value = false
-    }
-  }
-
   function dispose() {
     clearTimeout(timer)
   }
@@ -500,10 +447,7 @@ export function useJournal(options: { beforeFlush?: () => Promise<boolean> } = {
     redo,
     flush,
     select,
-    setDefaultFormat,
-    setEditorSettings,
     init,
-    switchFormat,
     reload,
     refresh,
     appendGitReports,

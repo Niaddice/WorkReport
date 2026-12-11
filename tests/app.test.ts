@@ -32,7 +32,6 @@ import App from '../src/App.vue'
 import AppRail from '../src/components/AppRail.vue'
 import CalendarPane from '../src/components/CalendarPane.vue'
 import JournalEditor from '../src/components/JournalEditor.vue'
-import RichMarkdownEditor from '../src/components/RichMarkdownEditor.vue'
 import ConfirmDialog from '../src/components/ConfirmDialog.vue'
 import { installHolidayData } from '../src/lib/chinaHolidays'
 import { emptyHolidayState } from '../src/lib/holidays'
@@ -95,7 +94,7 @@ describe('journal history routing', () => {
         case 'load_summary_settings':
           return { outputDirectory: 'summary' }
         case 'load_database_settings':
-          return { ...DEFAULT_DATABASE_SETTINGS, defaultFormat: 'md' }
+          return { ...DEFAULT_DATABASE_SETTINGS }
         case 'load_ui_preferences':
           return {
             skin: 'default',
@@ -111,8 +110,8 @@ describe('journal history routing', () => {
         case 'save_entry':
           return {
             date: args!.date,
-            filename: `${args!.date}.md`,
-            format: 'md',
+            filename: `${args!.date}.txt`,
+            format: 'txt',
             content: args!.content,
             revision: 'saved',
           }
@@ -123,13 +122,9 @@ describe('journal history routing', () => {
     const wrapper = mount(App, { attachTo: document.body })
     await flushPromises()
     expect(wrapper.find('dialog.summary-dialog.is-inline[open]').exists()).toBe(true)
-    const richEditor = wrapper.getComponent(RichMarkdownEditor)
-    richEditor.vm.focus()
-    richEditor.vm.getEditableElement()!.focus()
-    richEditor.vm.selectAll()
-    richEditor.vm.replaceSelection('本次编辑')
-    await flushPromises()
-    const input = wrapper.get<HTMLElement>('.markdown-editor')
+    const input = wrapper.get<HTMLTextAreaElement>('textarea.markdown-editor')
+    input.element.focus()
+    await input.setValue('本次编辑')
     return { wrapper, input }
   }
 
@@ -138,12 +133,12 @@ describe('journal history routing', () => {
     const { wrapper, input } = await mountHistoryApp()
     try {
       await input.trigger('keydown', { key: 'z', ctrlKey: true })
-      expect(input.text()).toBe('')
+      expect(input.element.value).toBe('')
       await input.trigger('keydown', { key: 'z', ctrlKey: true, shiftKey: true })
-      expect(input.text()).toBe('本次编辑')
+      expect(input.element.value).toBe('本次编辑')
       await input.trigger('keydown', { key: 'z', ctrlKey: true })
       await input.trigger('keydown', { key: 'y', ctrlKey: true })
-      expect(input.text()).toBe('本次编辑')
+      expect(input.element.value).toBe('本次编辑')
     } finally {
       wrapper.unmount()
       platform.mockRestore()
@@ -171,21 +166,20 @@ describe('journal history routing', () => {
         return invoke(command, args)
       })
       await new Promise((resolve) => requestAnimationFrame(resolve))
-      const rich = wrapper.getComponent(RichMarkdownEditor)
-      rich.vm.getEditableElement()!.focus()
-      rich.vm.selectAll()
-      const selection = rich.vm.getSelection()
+      input.element.focus()
+      input.element.setSelectionRange(1, 3)
+      const selection = { start: input.element.selectionStart, end: input.element.selectionEnd }
       window.dispatchEvent(new Event('focus'))
       await flushPromises()
-      expect(input.attributes('contenteditable')).toBe('false')
+      expect(input.element.disabled).toBe(true)
       input.element.blur()
       deferReads = false
       finishReads.forEach((finish) => finish())
       await flushPromises()
       await new Promise((resolve) => requestAnimationFrame(resolve))
-      expect(input.attributes('contenteditable')).toBe('true')
+      expect(input.element.disabled).toBe(false)
       expect(document.activeElement === input.element).toBe(true)
-      expect(rich.vm.getSelection()).toEqual(selection)
+      expect({ start: input.element.selectionStart, end: input.element.selectionEnd }).toEqual(selection)
     } finally {
       wrapper.unmount()
     }
@@ -199,10 +193,10 @@ describe('journal history routing', () => {
       expect(historyAction).toBeTypeOf('function')
       historyAction({ payload: 'undo' })
       await flushPromises()
-      expect(input.text()).toBe('')
+      expect(input.element.value).toBe('')
       historyAction({ payload: 'redo' })
       await flushPromises()
-      expect(input.text()).toBe('本次编辑')
+      expect(input.element.value).toBe('本次编辑')
     } finally {
       wrapper.unmount()
       platform.mockRestore()
@@ -214,20 +208,18 @@ describe('journal history routing', () => {
     const { wrapper, input } = await mountHistoryApp()
     try {
       expect(nativeRuntime.listeners.get('history-action')).toBeTypeOf('function')
-      const editor = wrapper.getComponent(RichMarkdownEditor)
-      editor.vm.selectAll()
-      editor.vm.replaceSelection('第二次编辑')
+      wrapper.getComponent(JournalEditor).vm.$emit('edit', '第二次编辑', true)
       await flushPromises()
-      expect(input.text()).toBe('第二次编辑')
+      expect(input.element.value).toBe('第二次编辑')
 
       await input.trigger('keydown', { key: 'z', metaKey: true })
-      expect(input.text()).toBe('本次编辑')
+      expect(input.element.value).toBe('本次编辑')
       await input.trigger('keydown', { key: 'z', metaKey: true, shiftKey: true })
-      expect(input.text()).toBe('第二次编辑')
+      expect(input.element.value).toBe('第二次编辑')
 
       nativeRuntime.listeners.get('history-action')!({ payload: 'undo' })
       await flushPromises()
-      expect(input.text()).toBe('本次编辑')
+      expect(input.element.value).toBe('本次编辑')
     } finally {
       wrapper.unmount()
       platform.mockRestore()
@@ -245,7 +237,7 @@ describe('journal history routing', () => {
       field.dispatchEvent(event)
       await flushPromises()
       expect(event.defaultPrevented).toBe(false)
-      expect(input.text()).toBe('本次编辑')
+      expect(input.element.value).toBe('本次编辑')
     } finally {
       field.remove()
       wrapper.unmount()
@@ -267,7 +259,7 @@ describe('journal history routing', () => {
       if (kind === 'handled') event.preventDefault()
       input.element.dispatchEvent(event)
       await flushPromises()
-      expect(input.text()).toBe('本次编辑')
+      expect(input.element.value).toBe('本次编辑')
     } finally {
       wrapper.unmount()
       platform.mockRestore()
@@ -281,13 +273,13 @@ describe('journal history routing', () => {
       const dialog = wrapper.get<HTMLDialogElement>('.layout-dialog')
       dialog.element.showModal()
       await input.trigger('keydown', { key: 'z', ctrlKey: true })
-      expect(input.text()).toBe('本次编辑')
+      expect(input.element.value).toBe('本次编辑')
       nativeRuntime.listeners.get('history-action')!({ payload: 'undo' })
       await flushPromises()
-      expect(input.text()).toBe('本次编辑')
+      expect(input.element.value).toBe('本次编辑')
       dialog.element.close()
       await input.trigger('keydown', { key: 'z', ctrlKey: true })
-      expect(input.text()).toBe('')
+      expect(input.element.value).toBe('')
     } finally {
       wrapper.unmount()
       platform.mockRestore()
@@ -600,7 +592,7 @@ describe('journal editor actions', () => {
     wrapper.unmount()
   })
 
-  it('shows format, preview and copy icon buttons in the editor corner once there is content', () => {
+  it('shows the copy action without Markdown format or preview controls', () => {
     const wrapper = mountEditor('今天完成了接口联调')
 
     expect(wrapper.find('.editor-body .copy-icon').exists()).toBe(true)
@@ -608,20 +600,21 @@ describe('journal editor actions', () => {
 
     const tools = wrapper.find('.editor-body-tools')
     expect(tools.exists()).toBe(true)
-    expect(tools.find('.format-toggle').text()).toBe('MD')
-    expect(tools.find('.journal-split-toggle').exists()).toBe(true)
+    expect(tools.find('.format-toggle').exists()).toBe(false)
+    expect(tools.find('.journal-split-toggle').exists()).toBe(false)
     expect(tools.find('.copy-icon').exists()).toBe(true)
+    expect(tools.find('.journal-template-trigger').exists()).toBe(false)
     expect(wrapper.find('.editor-toolbar-actions').exists()).toBe(false)
     expect(wrapper.find('.ai-toggle').exists()).toBe(false)
 
     wrapper.unmount()
   })
 
-  it('hides split preview toggle in plain-text mode while keeping format and copy buttons', () => {
+  it('keeps plain-text content without format or split preview buttons', () => {
     const wrapper = mountEditor('纯文本内容', 'txt')
 
     expect(wrapper.find('.journal-split-toggle').exists()).toBe(false)
-    expect(wrapper.find('.format-toggle').text()).toBe('TXT')
+    expect(wrapper.find('.format-toggle').exists()).toBe(false)
     expect(wrapper.find('.copy-icon').exists()).toBe(true)
 
     wrapper.unmount()
@@ -632,10 +625,7 @@ describe('confirm dialog', () => {
   it('opens a native modal and closes through the exposed handle', async () => {
     const wrapper = mount(ConfirmDialog, {
       props: {
-        kind: 'format',
-        targetFormat: 'txt',
-        filename: '20261023.md',
-        date: '20261023',
+        kind: 'reload',
         storageMode: 'files',
         error: '',
         busy: false,
@@ -649,7 +639,7 @@ describe('confirm dialog', () => {
     ;(wrapper.vm as unknown as { open: () => void }).open()
     await flushPromises()
     expect(dialog.attributes('open')).toBeDefined()
-    expect(dialog.text()).toContain('20261023.txt')
+    expect(dialog.text()).toContain('重新载入数据库内容')
 
     await (wrapper.vm as unknown as { close: () => Promise<boolean> }).close()
     expect(dialog.attributes('open')).toBeUndefined()

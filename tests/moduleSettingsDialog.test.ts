@@ -13,7 +13,7 @@ vi.mock('@tauri-apps/plugin-dialog', () => ({ open: pickDirectory }))
 
 import App from '../src/App.vue'
 import { DEFAULT_DATABASE_SETTINGS } from '../src/lib/database'
-import { cloneEditorSettings, DEFAULT_EDITOR_SETTINGS, type AppSettings } from '../src/lib/settingsDraft'
+import type { AppSettings } from '../src/lib/settingsDraft'
 import { MAXIMIZE_DURATION, RESTORE_DURATION, windowRectTransform } from '../src/lib/windowMotion'
 
 const leaf = (id: string) => ({ type: 'leaf', id })
@@ -64,8 +64,6 @@ function commandResult(command: string): unknown {
       return { executable: 'git', repositories: [], includeMerges: false, commitPrompt: '' }
     case 'load_database_settings':
       return { ...DEFAULT_DATABASE_SETTINGS }
-    case 'load_editor_settings':
-      return cloneEditorSettings(DEFAULT_EDITOR_SETTINGS)
     case 'load_ui_preferences':
       return initialLayout
     default:
@@ -342,9 +340,8 @@ describe('module settings entry in module title bars', () => {
       await openModuleSettings(wrapper, 'editor')
       const dialog = wrapper.get('.module-settings-dialog')
       expect(dialog.text()).toContain('编辑设置')
-      expect(dialog.text()).toContain('新日报默认格式')
+      expect(dialog.find('input[name="default-entry-format"]').exists()).toBe(false)
 
-      await dialog.get('input[name="default-entry-format"][value="md"]').setValue(true)
       await dialog.get('#polish-prompt').setValue('突出进展')
       const save = dialog.get('.module-settings-save')
       expect(save.attributes('disabled')).toBeUndefined()
@@ -354,7 +351,6 @@ describe('module settings entry in module title bars', () => {
 
       expect(saveCalls()).toHaveLength(1)
       expect(savedSettings()).toMatchObject({
-        database: { defaultFormat: 'md' },
         ai: { generationPreference: '突出进展' },
       })
       expect(wrapper.get('.module-settings-dialog').isVisible()).toBe(false)
@@ -598,25 +594,26 @@ describe('module settings entry in module title bars', () => {
 
       expect(dialog.get('.module-settings-sidebar-title').text()).toBe('编辑设置')
       const editorNavItems = dialog.findAll('.module-settings-nav-item')
-      expect(editorNavItems.length).toBe(3)
-      expect(editorNavItems[0]!.text()).toContain('默认格式')
-      expect(editorNavItems[1]!.text()).toContain('每日骨架')
-      expect(editorNavItems[2]!.text()).toContain('日报润色')
+      expect(editorNavItems.length).toBe(1)
+      expect(editorNavItems[0]!.text()).toContain('日报润色')
+      expect(dialog.find('#editor-format-title').exists()).toBe(false)
+      expect(dialog.text()).not.toContain('每日预设骨架')
+      expect(dialog.find('#editor-skeleton-title').exists()).toBe(false)
       expect(editorNavItems[0]!.classes()).toContain('is-active')
 
-      // 点击“每日骨架”导航项，仅滚动右侧内容容器，不滚动弹窗外壳
+      // 点击“日报润色”导航项，仅滚动右侧内容容器，不滚动弹窗外壳
       const bodyEl = dialog.get<HTMLElement>('.module-settings-body').element
       const bodyScrollToSpy = vi.spyOn(bodyEl, 'scrollTo')
-      await editorNavItems[1]!.trigger('click')
+      await editorNavItems[0]!.trigger('click')
       await flushPromises()
-      expect(editorNavItems[1]!.classes()).toContain('is-active')
+      expect(editorNavItems[0]!.classes()).toContain('is-active')
       expect(bodyScrollToSpy).toHaveBeenCalled()
       expect((dialog.element as HTMLElement).scrollTop).toBe(0)
 
       // 修改润色提示词，对应的选项项显示未保存标记
       await dialog.get('#polish-prompt').setValue('测试润色提示词修改')
       await flushPromises()
-      expect(editorNavItems[2]!.find('.module-settings-dirty-dot').exists()).toBe(true)
+      expect(editorNavItems[0]!.find('.module-settings-dirty-dot').exists()).toBe(true)
 
       // 保存设置
       await dialog.get('.module-settings-save').trigger('click')

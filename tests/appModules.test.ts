@@ -24,13 +24,12 @@ vi.mock('@tauri-apps/plugin-dialog', () => ({ open: pickDirectory, save: saveDia
 import App from '../src/App.vue'
 import SettingsDialog from '../src/components/SettingsDialog.vue'
 import AiSummaryDialog from '../src/components/AiSummaryDialog.vue'
-import RichMarkdownEditor from '../src/components/RichMarkdownEditor.vue'
 import JournalEditor from '../src/components/JournalEditor.vue'
 import AppSelect from '../src/components/AppSelect.vue'
 import CliModelPicker from '../src/components/CliModelPicker.vue'
 import { flattenLayout } from '../src/modules/layout'
 import { DEFAULT_DATABASE_SETTINGS } from '../src/lib/database'
-import { cloneEditorSettings, DEFAULT_EDITOR_SETTINGS, type AppSettings } from '../src/lib/settingsDraft'
+import type { AppSettings } from '../src/lib/settingsDraft'
 import type { Document } from '../src/lib/workspace'
 
 const leaf = (id: string) => ({ type: 'leaf', id })
@@ -80,8 +79,6 @@ function commandResult(command: string): unknown {
       }
     case 'load_database_settings':
       return { ...DEFAULT_DATABASE_SETTINGS }
-    case 'load_editor_settings':
-      return cloneEditorSettings(DEFAULT_EDITOR_SETTINGS)
     case 'load_ui_preferences':
       return initialLayout
     default:
@@ -276,19 +273,18 @@ describe('additional local AI integrations', () => {
   })
 })
 
-async function replaceRichMarkdown(wrapper: VueWrapper, markdown: string) {
-  const editor = wrapper.getComponent(RichMarkdownEditor)
-  editor.vm.focus()
-  editor.vm.getEditableElement()!.focus()
-  editor.vm.selectAll()
-  editor.vm.replaceSelection(markdown)
+async function replaceJournalText(wrapper: VueWrapper, content: string) {
+  const input = wrapper.get<HTMLTextAreaElement>('.markdown-editor')
+  input.element.focus()
+  await input.setValue(content)
   await flushPromises()
 }
 
 describe('previous journal integration', () => {
   it.each(['md', 'txt'] as const)(
-    'confirms, autosaves and undoes previous content in a new %s journal',
-    async (format) => {
+    'confirms, autosaves and undoes previous content in TXT despite a legacy %s default',
+    async (legacyFormat) => {
+      const format = 'txt'
       const date = dayjs().format('YYYYMMDD')
       const previous: Document = {
         date: dayjs().subtract(3, 'day').format('YYYYMMDD'),
@@ -299,7 +295,7 @@ describe('previous journal integration', () => {
       }
       let saved: Document | null = null
       invoke.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
-        if (command === 'load_database_settings') return { ...DEFAULT_DATABASE_SETTINGS, defaultFormat: format }
+        if (command === 'load_database_settings') return { ...DEFAULT_DATABASE_SETTINGS, defaultFormat: legacyFormat }
         if (command === 'list_entries') return saved ? [previous, saved] : [previous]
         if (command === 'read_entry') return previous
         if (command === 'create_entry' || command === 'save_entry') {
@@ -1058,8 +1054,8 @@ describe('modular home integration', () => {
         window.dispatchEvent(new Event('pointerup'))
         await day.trigger('click')
         await flushPromises()
-        expect(invoke).toHaveBeenCalledWith('read_entry', { date: targetDocument.date, format: 'md' })
-        expect(wrapper.get('.markdown-editor').attributes('contenteditable')).toBe('false')
+        expect(invoke).toHaveBeenCalledWith('read_entry', { date: targetDocument.date, format: 'txt' })
+        expect(wrapper.get<HTMLTextAreaElement>('.markdown-editor').element.disabled).toBe(true)
         expect(activeIds()).toEqual(['calendar'])
 
         if (lastClicked === 'overview') {
@@ -1072,8 +1068,8 @@ describe('modular home integration', () => {
 
         completeRead(targetDocument)
         await flushPromises()
-        const editor = wrapper.get<HTMLElement>('.markdown-editor').element
-        expect(editor.textContent).toBe(targetDocument.content)
+        const editor = wrapper.get<HTMLTextAreaElement>('.markdown-editor').element
+        expect(editor.value).toBe(targetDocument.content)
         expect(document.activeElement).not.toBe(editor)
         expect(activeIds()).toEqual([lastClicked])
 
@@ -1112,162 +1108,38 @@ describe('modular home integration', () => {
     }
   })
 
-  it('toggles a split preview inside the journal without adding modules or changing the layout', async () => {
+  it('opens a legacy Markdown journal as literal TXT and saves edits without a format or preview control', async () => {
     const date = dayjs().format('YYYYMMDD')
-    const document = { date, filename: `${date}.md`, format: 'md', content: '# 初始标题', revision: '1' }
-    invoke.mockImplementation(async (command: string) => {
-      if (command === 'list_entries') return [document]
-      if (command === 'read_entry') return document
-      return commandResult(command)
-    })
-    const wrapper = await openDemoWorkspace()
-    try {
-      const journal = wrapper.get('[data-module-id="editor"]')
-      expect(wrapper.find('.app-rail [aria-label="日报预览"]').exists()).toBe(false)
-      expect(journal.get('.markdown-editor').isVisible()).toBe(true)
-      expect(journal.get('.markdown-preview').isVisible()).toBe(false)
-      const toggle = journal.get('.editor-body-tools .journal-split-toggle')
-      await toggle.trigger('click')
-      expect(journal.get('.editor-body').classes()).toContain('is-split-preview')
-      expect(journal.get('.markdown-editor').isVisible()).toBe(true)
-      expect(journal.get('.markdown-preview').isVisible()).toBe(true)
-      await replaceRichMarkdown(wrapper, '# 未保存标题\n\n**实时草稿**')
-      expect(journal.get('.markdown-editor h1').text()).toBe('未保存标题')
-      expect(journal.get('.markdown-editor strong').text()).toBe('实时草稿')
-      expect(journal.get('.markdown-preview strong').text()).toBe('实时草稿')
-      expect(invoke.mock.calls.some(([command]) => command === 'save_entry')).toBe(false)
-      for (let index = 0; index < 5; index++) await toggle.trigger('click')
-      expect(journal.get('.markdown-editor').isVisible()).toBe(true)
-      expect(journal.get('.markdown-preview').isVisible()).toBe(false)
-      expect(wrapper.findAll('.module-panel')).toHaveLength(2)
-      expect(invoke.mock.calls.some(([command]) => command === 'save_ui_preferences')).toBe(false)
-      await journal.get('.module-maximize-button').trigger('click')
-      await toggle.trigger('click')
-      expect(journal.classes()).toContain('is-maximized')
-      expect(journal.get('.markdown-preview').isVisible()).toBe(true)
-      expect(wrapper.findAll('.module-panel')).toHaveLength(2)
-    } finally {
-      wrapper.unmount()
-    }
-  })
-
-  it('renders editable Markdown tables and saves their edits before switching dates', async () => {
-    const current = dayjs()
-    const other = current.startOf('month').date(current.date() === 5 ? 6 : 5)
-    const date = current.format('YYYYMMDD')
-    const original = '## 工作记录\n\n| 项目 | 内容 |\n| --- | --- |\n| 日报 | 原始内容 |'
-    const documents = new Map<string, Document>([
-      [date, { date, filename: `${date}.md`, format: 'md', content: original, revision: '1' }],
-      [
-        other.format('YYYYMMDD'),
-        {
-          date: other.format('YYYYMMDD'),
-          filename: `${other.format('YYYYMMDD')}.md`,
-          format: 'md',
-          content: '# 另一天',
-          revision: '1',
-        },
-      ],
-    ])
+    const legacy = { date, filename: `${date}.md`, format: 'md', content: '# 原始标题\n\n**保留原文**', revision: '1' }
     invoke.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
-      if (command === 'list_entries') return [...documents.values()]
-      if (command === 'read_entry') return documents.get(String(args!.date))
-      if (command === 'save_entry') {
-        const saved = { ...documents.get(String(args!.date))!, content: String(args!.content), revision: '2' }
-        documents.set(saved.date, saved)
-        return saved
-      }
+      if (command === 'list_entries') return [legacy]
+      if (command === 'read_entry') return legacy
+      if (command === 'save_entry') return { ...legacy, content: args!.content, revision: '2' }
       return commandResult(command)
     })
     const wrapper = await openDemoWorkspace()
     try {
       const journal = wrapper.get('[data-module-id="editor"]')
-      expect(journal.get('.markdown-editor').attributes('contenteditable')).toBe('true')
-      expect(journal.get('.markdown-editor h2').text()).toBe('工作记录')
-      expect(journal.findAll('.markdown-editor th').map((cell) => cell.text())).toEqual(['项目', '内容'])
-      expect(journal.findAll('.markdown-editor td').map((cell) => cell.text())).toEqual(['日报', '原始内容'])
-      expect(invoke.mock.calls.some(([command]) => command === 'save_entry')).toBe(false)
-
-      await journal.get('.journal-split-toggle').trigger('click')
-      await replaceRichMarkdown(wrapper, original.replace('原始内容', '更新内容'))
-      expect(journal.findAll('.markdown-editor td').map((cell) => cell.text())).toEqual(['日报', '更新内容'])
-      expect(journal.get('.markdown-preview table').text()).toContain('更新内容')
-      await wrapper.get(`.calendar-panel .day-cell[aria-label^="${other.format('YYYY年M月D日 ')}"]`).trigger('click')
-      await flushPromises()
-
-      expect(invoke).toHaveBeenCalledWith(
-        'save_entry',
-        expect.objectContaining({ date, format: 'md', content: expect.stringContaining('更新内容') }),
-      )
-      const saved = documents.get(date)!.content
-      expect(saved).toContain('## 工作记录')
-      expect(saved).toMatch(/\|\s*项目\s*\|\s*内容\s*\|/)
-      expect(saved).not.toContain('<table')
-      expect(journal.get('.markdown-editor h1').text()).toBe('另一天')
-
-      await wrapper.get(`.calendar-panel .day-cell[aria-label^="${current.format('YYYY年M月D日 ')}"]`).trigger('click')
-      await flushPromises()
-      expect(journal.findAll('.markdown-editor td').map((cell) => cell.text())).toEqual(['日报', '更新内容'])
-      expect(journal.get('.markdown-preview table').text()).toContain('更新内容')
-    } finally {
-      wrapper.unmount()
-    }
-  })
-
-  it('synchronizes the two md panes in both directions without scroll echoes', async () => {
-    const current = dayjs()
-    const other = current.startOf('month').date(current.date() === 5 ? 6 : 5)
-    const documents = [current, other].map((date) => ({
-      date: date.format('YYYYMMDD'),
-      filename: `${date.format('YYYYMMDD')}.md`,
-      format: 'md' as const,
-      content: '# 标题\n\n' + Array.from({ length: 80 }, (_, index) => `第 ${index} 段`).join('\n\n'),
-      revision: '1',
-    }))
-    invoke.mockImplementation(async (command: string, args?: { date: string }) => {
-      if (command === 'list_entries') return documents
-      if (command === 'read_entry') return documents.find((document) => document.date === args?.date)
-      return commandResult(command)
-    })
-    const wrapper = await openDemoWorkspace()
-    try {
-      const journal = wrapper.get('[data-module-id="editor"]')
-      await journal.get('.journal-split-toggle').trigger('click')
-      const scrollSelector = '.rich-markdown-scroll'
-      const input = journal.get<HTMLElement>(scrollSelector)
-      const preview = journal.get<HTMLElement>('.markdown-preview')
-      Object.defineProperties(input.element, {
-        clientWidth: { value: 300 },
-        clientHeight: { value: 200 },
-        scrollHeight: { value: 1000 },
+      const input = journal.get<HTMLTextAreaElement>('textarea.markdown-editor')
+      expect(input.element.value).toBe(legacy.content)
+      expect(wrapper.getComponent(JournalEditor).props('document')).toMatchObject({
+        format: 'txt',
+        filename: `${date}.txt`,
       })
-      Object.defineProperties(preview.element, { clientHeight: { value: 200 }, scrollHeight: { value: 1600 } })
-      input.element.scrollTop = 400
-      await input.trigger('scroll')
-      expect(preview.element.scrollTop).toBe(700)
-      await preview.trigger('scroll')
-      await preview.trigger('scroll')
-      expect(input.element.scrollTop).toBe(400)
-      preview.element.scrollTop = 1050
-      await preview.trigger('scroll')
-      expect(input.element.scrollTop).toBe(600)
-      await input.trigger('scroll')
-      expect(preview.element.scrollTop).toBe(1050)
-      input.element.scrollTop = 800
-      await input.trigger('scroll')
-      expect(preview.element.scrollTop).toBe(1400)
-      preview.element.scrollTop = 0
-      await preview.trigger('scroll')
-      expect(journal.get<HTMLElement>(scrollSelector).element.scrollTop).toBe(0)
-      preview.element.scrollTop = 700
-      await preview.trigger('scroll')
-      await wrapper.get(`.calendar-panel .day-cell[aria-label^="${other.format('YYYY年M月D日 ')}"]`).trigger('click')
-      await flushPromises()
-      expect(journal.get<HTMLElement>(scrollSelector).element.scrollTop).toBe(0)
-      expect(preview.element.scrollTop).toBe(0)
-      expect(journal.get('.markdown-editor').isVisible()).toBe(true)
-      expect(journal.get('.markdown-preview').isVisible()).toBe(true)
-      expect(wrapper.findAll('.module-panel')).toHaveLength(2)
+      expect(journal.find('.format-toggle').exists()).toBe(false)
+      expect(journal.find('.journal-split-toggle').exists()).toBe(false)
+      expect(journal.find('.format-actions').exists()).toBe(false)
+      expect(journal.find('.markdown-preview').exists()).toBe(false)
+      await input.setValue('# 原始标题\n\n**保留原文**\n新增正文')
+      await vi.waitFor(() =>
+        expect(invoke).toHaveBeenCalledWith('save_entry', {
+          date,
+          format: 'txt',
+          content: '# 原始标题\n\n**保留原文**\n新增正文',
+          expectedRevision: '1',
+          automatic: true,
+        }),
+      )
     } finally {
       wrapper.unmount()
     }
@@ -1295,84 +1167,41 @@ describe('modular home integration', () => {
         expect(wrapper.find('[data-module-id="editor-9"]').exists()).toBe(false)
         expect(wrapper.get('[data-module-id="editor"] .markdown-editor').isVisible()).toBe(true)
         expect(wrapper.find('.app-rail [aria-label="日报预览"]').exists()).toBe(false)
-        await wrapper.get('[data-module-id="editor"] .format-toggle').trigger('click')
-        await flushPromises()
-        await wrapper.get('[data-module-id="editor"] .journal-split-toggle').trigger('click')
-        expect(wrapper.get('[data-module-id="editor"] .markdown-preview').isVisible()).toBe(true)
+        expect(wrapper.find('[data-module-id="editor"] .format-toggle').exists()).toBe(false)
+        expect(wrapper.find('[data-module-id="editor"] .journal-split-toggle').exists()).toBe(false)
       } finally {
         wrapper.unmount()
       }
     },
   )
 
-  it('hides the split toggle and closes split preview when switching from MD to TXT', async () => {
-    const wrapper = await openDemoWorkspace()
-    try {
-      const journal = wrapper.get('[data-module-id="editor"]')
-      expect(journal.get('.format-toggle').text()).toBe('TXT')
-      expect(journal.find('.journal-split-toggle').exists()).toBe(false)
-      await journal.get('.format-toggle').trigger('click')
-      await flushPromises()
-      expect(journal.get('.format-toggle').text()).toBe('MD')
-      expect(journal.find('.journal-split-toggle').exists()).toBe(true)
-      await journal.get('.journal-split-toggle').trigger('click')
-      expect(journal.get('.markdown-editor').isVisible()).toBe(true)
-      expect(journal.get('.markdown-preview').isVisible()).toBe(true)
-      await journal.get('.format-toggle').trigger('click')
-      await flushPromises()
-      expect(journal.get('.format-toggle').text()).toBe('TXT')
-      expect(journal.find('.journal-split-toggle').exists()).toBe(false)
-      expect(journal.get('.markdown-preview').isVisible()).toBe(false)
-      expect(invoke.mock.calls.some(([command]) => command === 'create_entry')).toBe(false)
-    } finally {
-      wrapper.unmount()
-    }
-  })
-
-  it('keeps a split range inside the journal and synchronizes its original and rendered contents', async () => {
+  it('shows selected journal ranges as literal text without a rendered split pane', async () => {
     const current = dayjs()
     const first = current.startOf('month').date(current.date() === 5 ? 6 : 5)
     const last = first.add(1, 'day')
     const documents = [
       { date: current.format('YYYYMMDD'), content: '# 当前日期' },
       { date: first.format('YYYYMMDD'), content: '# 另一天的内容' },
-    ].map((document) => ({ ...document, filename: `${document.date}.md`, format: 'md', revision: '1' }))
+    ].map((record) => ({ ...record, filename: `${record.date}.md`, format: 'md', revision: '1' }))
     invoke.mockImplementation(async (command: string, args?: { date: string }) => {
       if (command === 'list_entries') return documents
-      if (command === 'read_entry') return documents.find((document) => document.date === args?.date)
+      if (command === 'read_entry') return documents.find((record) => record.date === args?.date)
       return commandResult(command)
     })
     const wrapper = await openDemoWorkspace()
     try {
-      const journal = wrapper.get('[data-module-id="editor"]')
-      await journal.get('.journal-split-toggle').trigger('click')
       const start = wrapper.get(`.calendar-panel .day-cell[aria-label^="${first.format('YYYY年M月D日 ')}"]`)
       const end = wrapper.get(`.calendar-panel .day-cell[aria-label^="${last.format('YYYY年M月D日 ')}"]`)
-      await start.trigger('click')
-      await flushPromises()
-      expect(journal.get('.markdown-preview').text()).toContain('另一天的内容')
       await start.trigger('pointerdown', { button: 0 })
       await end.trigger('pointerenter')
       window.dispatchEvent(new Event('pointerup'))
       await flushPromises()
-      const raw = journal.get<HTMLElement>('.range-overview-body:not(.range-preview-pane)')
-      const rendered = journal.get<HTMLElement>('.range-preview-pane')
-      expect(raw.get('.range-text').text()).toContain('# 另一天的内容')
-      expect(rendered.get('.journal-prose').text()).toContain('另一天的内容')
-      Object.defineProperties(raw.element, { clientHeight: { value: 200 }, scrollHeight: { value: 1000 } })
-      Object.defineProperties(rendered.element, { clientHeight: { value: 200 }, scrollHeight: { value: 1600 } })
-      raw.element.scrollTop = 400
-      await raw.trigger('scroll')
-      expect(rendered.element.scrollTop).toBe(700)
-      rendered.element.scrollTop = 350
-      await rendered.trigger('scroll')
-      expect(raw.element.scrollTop).toBe(200)
-      await raw.trigger('scroll')
-      expect(rendered.element.scrollTop).toBe(350)
+      const journal = wrapper.get('[data-module-id="editor"]')
+      expect(journal.get('.range-text').text()).toContain('# 另一天的内容')
+      expect(journal.find('.range-preview-pane').exists()).toBe(false)
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
       await flushPromises()
-      expect(journal.get('.markdown-editor').isVisible()).toBe(true)
-      expect(journal.get('.markdown-preview').isVisible()).toBe(true)
+      expect(journal.get('textarea.markdown-editor').isVisible()).toBe(true)
       expect(wrapper.findAll('.module-panel')).toHaveLength(2)
     } finally {
       wrapper.unmount()
@@ -1625,18 +1454,8 @@ describe('modular home integration', () => {
 
       const range = wrapper.find('.range-overview')
       expect(range.find('.range-heading').text()).toBe(`${first.format('M 月 D 日')} – ${last.format('D 日')}`)
-      expect(range.findAll('button').map((button) => button.attributes('aria-label'))).toEqual([
-        '导出所选日报',
-        '左右分栏预览',
-      ])
-      const preview = range.find('.editor-body-tools .journal-split-toggle')
-      expect(preview.text()).toBe('')
-      await preview.trigger('click')
-      expect(preview.attributes('aria-pressed')).toBe('true')
-      expect(preview.attributes('aria-label')).toBe('收起日报预览')
-      expect(range.findAll('.journal-prose')).toHaveLength(2)
-      await preview.trigger('click')
-      expect(preview.attributes('aria-pressed')).toBe('false')
+      expect(range.findAll('button').map((button) => button.attributes('aria-label'))).toEqual(['导出所选日报'])
+      expect(range.find('.journal-split-toggle').exists()).toBe(false)
       expect(range.findAll('.range-text')).toHaveLength(2)
       expect(range.find('.editor-text-actions').exists()).toBe(false)
       const summary = wrapper.find('.summary-module')
@@ -1951,12 +1770,12 @@ describe('modular home integration', () => {
           content: args!.content,
           revision: 'saved',
         }
-      if (command === 'load_database_settings') return { ...DEFAULT_DATABASE_SETTINGS, defaultFormat: 'md' }
+      if (command === 'load_database_settings') return { ...DEFAULT_DATABASE_SETTINGS }
       return commandResult(command)
     })
     const wrapper = await openDemoWorkspace()
     try {
-      await replaceRichMarkdown(wrapper, '关闭模块后继续保存的草稿')
+      await replaceJournalText(wrapper, '关闭模块后继续保存的草稿')
       for (const button of wrapper.findAll('.module-panel-remove')) {
         await button.trigger('click')
         await flushPromises()
@@ -2097,13 +1916,11 @@ describe('rail side preference', () => {
       await actions[toolsIdx]!.trigger('click')
       await flushPromises()
       const menu = wrapper.get('.module-tools-menu')
-      expect(menu.text()).toContain('切换为 Markdown')
-      const formatItem = menu.findAll('.module-tools-option').find((btn) => btn.text().includes('切换为 Markdown'))!
-      await formatItem.trigger('click')
-      await flushPromises()
-
-      expect(editorPanel.find('.format-actions').exists()).toBe(true)
-      expect(wrapper.get('.app-statusbar').text()).toContain('Markdown')
+      expect(menu.text()).not.toContain('Markdown')
+      expect(menu.text()).toContain('带入上次日报')
+      expect(editorPanel.find('.format-actions').exists()).toBe(false)
+      expect(wrapper.get('.app-statusbar').text()).toContain('纯文本')
+      await menu.trigger('keydown', { key: 'Escape' })
 
       await wrapper.get('.app-rail [aria-label="设置"]').trigger('click')
       await flushPromises()

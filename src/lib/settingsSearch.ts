@@ -110,22 +110,6 @@ export const SETTING_SEARCH_ENTRIES: readonly SettingSearchEntry[] = [
 
   // 模块设置 - 日报编辑
   {
-    id: 'module-editor-format',
-    title: '默认格式',
-    category: '模块设置 · 日报编辑',
-    desc: 'Markdown 与纯文本格式设置',
-    keywords: ['编辑器', '格式', 'markdown', '纯文本', '默认格式', 'md', 'txt'],
-    target: { type: 'module', module: 'editor', sectionId: 'editor-format' },
-  },
-  {
-    id: 'module-editor-skeleton',
-    title: '每日骨架',
-    category: '模块设置 · 日报编辑',
-    desc: '空白日报初始模板与骨架结构',
-    keywords: ['编辑器', '每日骨架', '骨架', '模板', '空白日报', 'template', 'skeleton'],
-    target: { type: 'module', module: 'editor', sectionId: 'editor-skeleton' },
-  },
-  {
     id: 'module-editor-prompt',
     title: '日报润色',
     category: '模块设置 · 日报编辑',

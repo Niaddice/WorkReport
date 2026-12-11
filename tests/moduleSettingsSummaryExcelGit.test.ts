@@ -6,12 +6,7 @@ import SummaryModuleSettings from '../src/components/moduleSettings/SummaryModul
 import ExcelModuleSettings from '../src/components/moduleSettings/ExcelModuleSettings.vue'
 import GitModuleSettings from '../src/components/moduleSettings/GitModuleSettings.vue'
 import { MODULE_SETTINGS_CONTEXT, type ModuleSettingsContext } from '../src/modules/settingsContext'
-import {
-  cloneAppSettings,
-  cloneEditorSettings,
-  DEFAULT_EDITOR_SETTINGS,
-  type AppSettings,
-} from '../src/lib/settingsDraft'
+import { cloneAppSettings, type AppSettings } from '../src/lib/settingsDraft'
 import { cloneGitSettings } from '../src/lib/useGit'
 import { cloneDatabaseSettings, DEFAULT_DATABASE_SETTINGS } from '../src/lib/database'
 import { emptyHolidayState } from '../src/lib/holidays'
@@ -40,7 +35,6 @@ function bundle(overrides: Partial<AppSettings> = {}): AppSettings {
       outputDirectory: '',
       filenameTemplate: '{start_date}_to_{end_date}',
     },
-    editor: cloneEditorSettings(DEFAULT_EDITOR_SETTINGS),
   }
   return Object.assign(base, overrides)
 }

@@ -6,12 +6,7 @@ import CalendarModuleSettings from '../src/components/moduleSettings/CalendarMod
 import EditorModuleSettings from '../src/components/moduleSettings/EditorModuleSettings.vue'
 import { cloneDatabaseSettings, DEFAULT_DATABASE_SETTINGS } from '../src/lib/database'
 import { emptyHolidayState, type HolidayState } from '../src/lib/holidays'
-import {
-  cloneAppSettings,
-  cloneEditorSettings,
-  DEFAULT_EDITOR_SETTINGS,
-  type AppSettings,
-} from '../src/lib/settingsDraft'
+import { cloneAppSettings, type AppSettings } from '../src/lib/settingsDraft'
 import { cloneGitSettings } from '../src/lib/useGit'
 import { MODULE_SETTINGS_CONTEXT, type ModuleSettingsContext } from '../src/modules/settingsContext'
 
@@ -41,7 +36,6 @@ function bundle(): AppSettings {
       outputDirectory: '',
       filenameTemplate: '{start_date}_to_{end_date}',
     },
-    editor: cloneEditorSettings(DEFAULT_EDITOR_SETTINGS),
     database: cloneDatabaseSettings(DEFAULT_DATABASE_SETTINGS),
     git: cloneGitSettings(),
   }
@@ -119,12 +113,11 @@ describe('日历模块设置', () => {
 })
 
 describe('编辑模块设置', () => {
-  it('切换默认格式与编辑润色提示词都写回设置草稿', async () => {
+  it('编辑润色提示词写回草稿，不再提供格式选择', async () => {
     const { context, draft } = createContext()
     const wrapper = mountWithContext(EditorModuleSettings, context)
     await flushPromises()
-    await wrapper.get('input[name="default-entry-format"][value="md"]').setValue(true)
-    expect(draft.value.database.defaultFormat).toBe('md')
+    expect(wrapper.find('input[name="default-entry-format"]').exists()).toBe(false)
     await wrapper.get('#polish-prompt').setValue('简洁客观，突出下一步计划。')
     expect(draft.value.ai.generationPreference).toBe('简洁客观，突出下一步计划。')
   })
@@ -169,55 +162,15 @@ describe('编辑模块设置', () => {
     expect(wrapper.text()).toContain('使用默认 AI：DeepSeek')
   })
 
-  it('切换每日预设骨架选项并切换自动载入开关', async () => {
-    const { context, draft } = createContext()
+  it('只提供日报润色设置，不再提供格式选择或每日预设骨架', async () => {
+    const { context } = createContext()
     const wrapper = mountWithContext(EditorModuleSettings, context)
     await flushPromises()
 
-    // 默认骨架初始为 none
-    expect(draft.value.editor.defaultTemplateId).toBe('none')
-
-    // 切换至敏捷站会三问
-    const agileRadio = wrapper.get('input[name="editor-default-template"][value="agile"]')
-    await agileRadio.setValue(true)
-    expect(draft.value.editor.defaultTemplateId).toBe('agile')
-
-    // 开启自动载入
-    const switchInput = wrapper.get('.skeleton-switch-input')
-    await switchInput.setValue(true)
-    expect(draft.value.editor.autoApplyTemplate).toBe(true)
-
-    // 展开骨架预览抽屉
-    const previewBtn = wrapper.find('.skeleton-preview-toggle-btn')
-    expect(previewBtn.exists()).toBe(true)
-    await previewBtn.trigger('click')
-    await nextTick()
-
-    const previewDrawer = wrapper.find('.skeleton-preview-drawer')
-    expect(previewDrawer.exists()).toBe(true)
-    expect(previewDrawer.text()).toContain('结构预览')
-  })
-
-  it('选择自定义预设骨架并通过变量药丸快捷插入占位符', async () => {
-    const { context, draft } = createContext()
-    const wrapper = mountWithContext(EditorModuleSettings, context)
-    await flushPromises()
-
-    // 选中自定义模板
-    const customRadio = wrapper.get('input[name="editor-default-template"][value="custom"]')
-    await customRadio.setValue(true)
-    expect(draft.value.editor.defaultTemplateId).toBe('custom')
-    await nextTick()
-
-    const textarea = wrapper.find('#custom-template-input')
-    expect(textarea.exists()).toBe(true)
-
-    // 点击变量药丸快捷插入
-    const dateChip = wrapper.findAll('.placeholder-chip').find((btn) => btn.text().includes('{date}'))
-    expect(dateChip).toBeDefined()
-    await dateChip!.trigger('click')
-    await nextTick()
-
-    expect(draft.value.editor.customTemplate).toContain('{date}')
+    expect(wrapper.findAll('.settings-section-heading h3').map((heading) => heading.text())).toEqual(['日报润色'])
+    expect(wrapper.find('#editor-skeleton-title').exists()).toBe(false)
+    expect(wrapper.find('input[name="editor-default-template"]').exists()).toBe(false)
+    expect(wrapper.find('.skeleton-switch-input').exists()).toBe(false)
+    expect(wrapper.find('#custom-template-input').exists()).toBe(false)
   })
 })

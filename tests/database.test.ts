@@ -52,20 +52,12 @@ describe('database configuration', () => {
     expect(migrated.cloudBackupEnabled).toBe(true)
   })
 
-  it('uses TXT by default while preserving a selected Markdown format', () => {
-    expect(DEFAULT_DATABASE_SETTINGS.defaultFormat).toBe('txt')
-    expect(cloneDatabaseSettings({ ...DEFAULT_DATABASE_SETTINGS, defaultFormat: 'txt' }).defaultFormat).toBe('txt')
-    expect(cloneDatabaseSettings({ ...DEFAULT_DATABASE_SETTINGS, defaultFormat: 'md' }).defaultFormat).toBe('md')
-    expect(
-      cloneDatabaseSettings({
-        ...DEFAULT_DATABASE_SETTINGS,
-        defaultFormat: 'bogus',
-      } as unknown as DatabaseSettings).defaultFormat,
-    ).toBe('txt')
-    expect(
-      cloneDatabaseSettings({ ...DEFAULT_DATABASE_SETTINGS, defaultFormat: undefined } as unknown as DatabaseSettings)
-        .defaultFormat,
-    ).toBe('txt')
+  it('ignores the removed legacy default format without changing other database preferences', () => {
+    const legacy = { ...DEFAULT_DATABASE_SETTINGS, defaultFormat: 'md', historyLimitBytes: 500 * 1024 * 1024 }
+    const normalized = cloneDatabaseSettings(legacy)
+    expect(normalized).not.toHaveProperty('defaultFormat')
+    expect(DEFAULT_DATABASE_SETTINGS).not.toHaveProperty('defaultFormat')
+    expect(normalized.historyLimitBytes).toBe(legacy.historyLimitBytes)
   })
 
   it('defaults the history limit to 100 MB and clamps custom values between 100 MB and 1 GB', () => {

@@ -90,7 +90,6 @@ function createContext(overrides: Partial<ModuleContext> = {}): ModuleContext {
       confirmExcel: vi.fn(),
       discardExcelPreview: vi.fn(),
       openExcelOutputDirectory: vi.fn(),
-      requestFormat: vi.fn(),
       requestReload: vi.fn(),
       requestRestore: vi.fn(),
       openAiSettings: vi.fn(),

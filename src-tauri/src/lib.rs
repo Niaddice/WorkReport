@@ -214,22 +214,6 @@ async fn checkpoint_entry_history(
 }
 
 #[tauri::command]
-async fn switch_entry_format(
-    app: tauri::AppHandle,
-    state: State<'_, AppState>,
-    date: String,
-    from: Format,
-    to: Format,
-    expected_revision: String,
-) -> Result<Document, String> {
-    ensure_store_initialized(&app, &state)?;
-    run_store(state.0.clone(), move |store| {
-        store.switch_format(&date, from, to, &expected_revision)
-    })
-    .await
-}
-
-#[tauri::command]
 async fn list_entry_history(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
@@ -375,15 +359,6 @@ async fn load_appearance_settings(
 }
 
 #[tauri::command]
-async fn load_editor_settings(
-    app: tauri::AppHandle,
-    state: State<'_, AppState>,
-) -> Result<settings::EditorSettings, String> {
-    ensure_store_initialized(&app, &state)?;
-    run_store(state.0.clone(), |store| Ok(store.stored_settings()?.editor)).await
-}
-
-#[tauri::command]
 async fn load_excel_settings(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
@@ -459,7 +434,6 @@ fn save_app_settings_at(
     appearance::validate(&stored.appearance)?;
     ai::validate(&stored.ai)?;
     git::validate(&stored.git)?;
-    settings::validate_editor_settings(&stored.editor)?;
     validate_excel_settings(&stored.excel, &stored.ai)?;
     let path = store.settings_path();
     let current = store.stored_settings()?;
@@ -1822,7 +1796,6 @@ pub fn run() {
             checkpoint_entry_history,
             list_entry_history,
             read_entry_history,
-            switch_entry_format,
             list_summaries,
             save_summary,
             delete_summary,
@@ -1834,7 +1807,6 @@ pub fn run() {
             read_clipboard_text,
             load_ai_settings,
             load_appearance_settings,
-            load_editor_settings,
             load_excel_settings,
             load_git_settings,
             load_database_settings,

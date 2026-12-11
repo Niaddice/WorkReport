@@ -8,7 +8,6 @@ import type { useExcel } from '../lib/useExcel'
 import type { useSummaryOutput } from '../lib/useSummaryOutput'
 import type { useJournalPreview } from '../lib/useJournalPreview'
 import type { useGit } from '../lib/useGit'
-import type { EditorSettings } from '../lib/settingsDraft'
 import type { ModuleToolsMode } from '../lib/useAppearance'
 
 export type JournalStore = ReturnType<typeof useJournal>
@@ -56,7 +55,6 @@ export interface ModuleActions {
   confirmExcel(): Promise<void>
   discardExcelPreview(): void
   openExcelOutputDirectory(): Promise<void>
-  requestFormat(format: FileFormat): void
   requestReload(): void
   requestRestore(): void
   /** 打开全局设置的模型配置分类（AI 为所有模块共用）。 */
@@ -67,7 +65,6 @@ export interface ModuleActions {
   openExcelSettings(): void
   openHolidaySettings(): void
   openGitSettings(): void
-  openEditorSettings?: () => void
   openShortcuts?: () => void
   appendGitReport(date: string, content: string): Promise<boolean>
   syncHolidays(year: number): void
@@ -78,7 +75,6 @@ export interface ModuleActions {
  * App.vue 的模板绑定，新增模块也不需要修改页面编排层。
  */
 export interface ModuleContext {
-  editorSettings?: Ref<EditorSettings>
   moduleToolsMode?: Ref<ModuleToolsMode>
   journal: JournalStore
   ai: AiStore

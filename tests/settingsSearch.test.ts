@@ -36,13 +36,16 @@ describe('settingsSearch', () => {
     expect(excelResults.length).toBeGreaterThan(0)
     expect(excelResults.some((r) => r.entry.id === 'module-excel-export')).toBe(true)
 
-    const formatResults = searchSettings('默认格式')
-    expect(formatResults.length).toBeGreaterThan(0)
-    expect(formatResults[0]!.entry.id).toBe('module-editor-format')
+    expect(searchSettings('默认格式')).toEqual([])
   })
 
   it('matches general keyword "设置"', () => {
     const settingResults = searchSettings('设置')
     expect(settingResults.length).toBe(SETTING_SEARCH_ENTRIES.length)
+  })
+
+  it('does not offer removed daily skeleton settings in search', () => {
+    expect(searchSettings('每日骨架')).toEqual([])
+    expect(searchSettings('skeleton')).toEqual([])
   })
 })

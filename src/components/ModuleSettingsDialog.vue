@@ -4,13 +4,11 @@ import {
   PhCalendarDots,
   PhChatTeardropText,
   PhCpu,
-  PhFileText,
   PhFileXls,
   PhFolder,
   PhGearSix,
   PhGitBranch,
   PhKey,
-  PhLayout,
   PhSliders,
   PhSlidersHorizontal,
   PhSparkle,
@@ -80,20 +78,6 @@ const EXCEL_SECTIONS: ModuleSectionItem[] = [
 // 保持各模块自身的设置选项列表
 const MODULE_SECTIONS_CONFIG: Record<string, ModuleSectionItem[]> = {
   editor: [
-    {
-      id: 'editor-format',
-      title: '默认格式',
-      desc: 'Markdown 与纯文本格式',
-      icon: PhFileText,
-      targetId: 'editor-format-title',
-    },
-    {
-      id: 'editor-skeleton',
-      title: '每日骨架',
-      desc: '空白日报模板与骨架',
-      icon: PhLayout,
-      targetId: 'editor-skeleton-title',
-    },
     {
       id: 'editor-prompt',
       title: '日报润色',
@@ -256,8 +240,6 @@ const sectionDirty = computed<Record<string, boolean>>(() => {
 
   return {
     // Editor
-    'editor-format': current.database.defaultFormat !== baseline.database.defaultFormat,
-    'editor-skeleton': differs(current.editor, baseline.editor),
     'editor-prompt': current.ai.generationPreference !== baseline.ai.generationPreference,
 
     // Git

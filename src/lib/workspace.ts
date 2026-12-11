@@ -64,21 +64,30 @@ export interface ExportAllZipResult {
   path: string
 }
 
+/** 旧 Markdown 日报按纯文本兼容读取，正文保持原样。 */
+function asText<T extends Entry>(value: T): T {
+  return { ...value, format: 'txt', filename: `${value.date}.txt` }
+}
+
 export const api = {
   appInfo: () => invoke<AppInfo>('get_app_info'),
-  list: () => invoke<Entry[]>('list_entries'),
+  list: () => invoke<Entry[]>('list_entries').then((entries) => entries.map(asText)),
   search: (query: string, limit = 50) => invoke<SearchResultItem[]>('search_records', { query, limit }),
   previews: (dates: string[]) => invoke<Preview[]>('list_previews', { dates }),
   dailyActivity: (dates: string[]) => invoke<DailyActivity[]>('list_daily_activity', { dates }),
-  read: (date: string, format: FileFormat = 'md') => invoke<Document>('read_entry', { date, format }),
+  read: (date: string, format: FileFormat = 'txt') => invoke<Document>('read_entry', { date, format }).then(asText),
   create: (date: string, format: FileFormat, content: string) =>
-    invoke<Document>('create_entry', { date, format, content }),
-  save: (date: string, content: string, expectedRevision: string, format: FileFormat = 'md', automatic = false) =>
-    invoke<Document>('save_entry', { date, content, expectedRevision, format, ...(automatic ? { automatic } : {}) }),
+    invoke<Document>('create_entry', { date, format, content }).then(asText),
+  save: (date: string, content: string, expectedRevision: string, format: FileFormat = 'txt', automatic = false) =>
+    invoke<Document>('save_entry', {
+      date,
+      content,
+      expectedRevision,
+      format,
+      ...(automatic ? { automatic } : {}),
+    }).then(asText),
   checkpointHistory: (date: string, format: FileFormat) => invoke<void>('checkpoint_entry_history', { date, format }),
   appendGitReports: (reports: GitReportEntry[]) => invoke<GitAppendResult>('append_git_reports', { reports }),
-  switchFormat: (date: string, from: FileFormat, to: FileFormat, expectedRevision: string) =>
-    invoke<Document>('switch_entry_format', { date, from, to, expectedRevision }),
   exportFile: (path: string, content: string) => invoke<void>('export_text_file', { path, content }),
   exportAllZip: (path: string, options: { journals?: boolean; summaries?: boolean; history?: boolean } = {}) =>
     invoke<ExportAllZipResult>('export_all_to_zip', {

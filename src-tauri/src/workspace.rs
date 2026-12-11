@@ -210,15 +210,15 @@ fn build_search_snippet(content: &str, terms: &[String]) -> String {
     preview_text(content)
 }
 
-fn default_filename(date: &str, format: Format) -> String {
-    format!("{date}.{}", format.extension())
+fn default_filename(date: &str) -> String {
+    format!("{date}.txt")
 }
 
 fn document_from_record(record: JournalRecord) -> Document {
     Document {
-        filename: default_filename(&record.date, record.format),
+        filename: default_filename(&record.date),
         date: record.date,
-        format: record.format,
+        format: Format::Txt,
         content: record.content,
         revision: record.revision,
     }
@@ -236,7 +236,6 @@ pub fn load_or_init_settings(config_dir: &Path) -> Result<crate::settings::Store
         excel: crate::excel::Settings::default(),
         database: DatabaseSettings::default(),
         git: crate::git::Settings::default(),
-        editor: crate::settings::EditorSettings::default(),
         ui: None,
     };
     Ok(stored)
@@ -282,7 +281,6 @@ pub fn merge_db_settings_with_connection(
 ) -> crate::settings::StoredSettings {
     let mut merged_db = active_conn.clone();
     merged_db.enabled = true;
-    merged_db.default_format = db_settings.database.default_format;
     merged_db.history_limit_bytes = db_settings.database.history_limit_bytes;
     merged_db.cloud_backup_enabled = db_settings.database.cloud_backup_enabled;
     merged_db.cloud_backup_provider = db_settings.database.cloud_backup_provider;
@@ -404,14 +402,14 @@ impl AppStore {
         crate::settings::save_bootstrap_database(&self.settings_path(), &settings.database)
     }
 
-    fn record_history_best_effort(&self, date: &str, format: Format, content: &str, automatic: bool) {
+    fn record_history_best_effort(&self, date: &str, _format: Format, content: &str, automatic: bool) {
         let Ok(database) = self.connected_database() else {
             return;
         };
         let limit = self.database_settings.history_limit_bytes;
         let interval = if automatic { AUTO_HISTORY_INTERVAL_MILLIS } else { 0 };
         if let Err(error) =
-            database::run_blocking(|| database.record_history(date, format, content, limit, interval))
+            database::run_blocking(|| database.record_history(date, Format::Txt, content, limit, interval))
         {
             #[cfg(debug_assertions)]
             eprintln!("[history] {error}");
@@ -424,7 +422,7 @@ impl AppStore {
         database::run_blocking(|| {
             database.record_history(
                 date,
-                format,
+                Format::Txt,
                 &document.content,
                 self.database_settings.history_limit_bytes,
                 0,
@@ -438,9 +436,9 @@ impl AppStore {
         Ok(records
             .into_iter()
             .map(|record| Entry {
-                filename: default_filename(&record.date, record.format),
+                filename: default_filename(&record.date),
                 date: record.date,
-                format: record.format,
+                format: Format::Txt,
             })
             .collect())
     }
@@ -482,21 +480,18 @@ impl AppStore {
             .collect())
     }
 
-    pub fn read(&self, date: &str, format: Format) -> Result<Document, String> {
+    pub fn read(&self, date: &str, _format: Format) -> Result<Document, String> {
         valid_date(date)?;
         let database = self.connected_database()?;
         let record = database::run_blocking(|| database.read(date))?
             .ok_or("数据库中没有这一天的日报，请刷新后重试")?;
-        if record.format != format {
-            return Err("数据库中的日报格式已变更，请刷新后重试".into());
-        }
         Ok(document_from_record(record))
     }
 
     pub fn create_with_content(
         &self,
         date: &str,
-        format: Format,
+        _format: Format,
         content: &str,
     ) -> Result<Document, String> {
         valid_date(date)?;
@@ -504,9 +499,9 @@ impl AppStore {
         if let Some(record) = database::run_blocking(|| database.read(date))? {
             return Ok(document_from_record(record));
         }
-        let record = JournalRecord::new(date, format, content);
+        let record = JournalRecord::new(date, Format::Txt, content);
         database::run_blocking(|| database.save(&record, None))?;
-        self.record_history_best_effort(date, format, content, false);
+        self.record_history_best_effort(date, Format::Txt, content, false);
         self.maybe_auto_icloud_backup();
         Ok(document_from_record(record))
     }
@@ -520,31 +515,11 @@ impl AppStore {
         automatic: bool,
     ) -> Result<Document, String> {
         self.read(date, format)?;
-        let record = JournalRecord::new(date, format, content);
+        let record = JournalRecord::new(date, Format::Txt, content);
         let database = self.connected_database()?;
         database::run_blocking(|| database.save(&record, Some(expected_revision)))?;
-        self.record_history_best_effort(date, format, content, automatic);
+        self.record_history_best_effort(date, Format::Txt, content, automatic);
         self.maybe_auto_icloud_backup();
-        Ok(document_from_record(record))
-    }
-
-    pub fn switch_format(
-        &self,
-        date: &str,
-        from: Format,
-        to: Format,
-        expected_revision: &str,
-    ) -> Result<Document, String> {
-        let current = self.read(date, from)?;
-        if current.revision != expected_revision {
-            return Err("数据库日报已被其他程序修改，请重新载入后再切换格式".into());
-        }
-        if from == to {
-            return Ok(current);
-        }
-        let record = JournalRecord::new(date, to, current.content);
-        let database = self.connected_database()?;
-        database::run_blocking(|| database.save(&record, Some(expected_revision)))?;
         Ok(document_from_record(record))
     }
 
@@ -589,7 +564,7 @@ impl AppStore {
                 } else {
                     let created = self.create_with_content(
                         &report.date,
-                        self.database_settings.default_format,
+                        Format::Txt,
                         content,
                     )?;
                     if created.content.contains(content) {
@@ -626,7 +601,11 @@ impl AppStore {
 
     pub fn list_history(&self, date: Option<&str>) -> Result<Vec<HistoryVersion>, String> {
         let database = self.connected_database()?;
-        database::run_blocking(|| database.list_history(date))
+        let mut versions = database::run_blocking(|| database.list_history(date))?;
+        for version in &mut versions {
+            version.format = Format::Txt;
+        }
+        Ok(versions)
     }
 
     pub fn read_history(&self, date: &str, id: &str) -> Result<String, String> {
@@ -714,7 +693,7 @@ impl AppStore {
 
         for record in journals {
             let date = record.date;
-            let filename = default_filename(&date, record.format);
+            let filename = default_filename(&date);
             let formatted_dash = if date.len() == 8 {
                 format!("{}-{}-{}", &date[0..4], &date[4..6], &date[6..8])
             } else {
@@ -769,7 +748,7 @@ impl AppStore {
                     summary_id: None,
                     path: filename,
                     title: formatted_cn,
-                    format: Some(record.format),
+                    format: Some(Format::Txt),
                     snippet,
                     match_count,
                 },
@@ -950,7 +929,7 @@ impl AppStore {
         let mut used_paths = HashSet::new();
 
         for record in &journals {
-            let entry_name = format!("journals/{}.{}", record.date, record.format.extension());
+            let entry_name = format!("journals/{}.txt", record.date);
             if used_paths.insert(entry_name.clone()) {
                 writer
                     .start_file(&entry_name, options)
@@ -979,20 +958,23 @@ impl AppStore {
         }
 
         for record in &history {
-            let filename = if record.id.ends_with(".md") || record.id.ends_with(".txt") {
-                record.id.clone()
-            } else {
-                format!("{}.{}", record.id, record.format.extension())
-            };
-            let entry_name = format!("history/{}/{}", record.date, filename);
-            if used_paths.insert(entry_name.clone()) {
-                writer
-                    .start_file(&entry_name, options)
-                    .map_err(|error| format!("写入压缩包失败：{error}"))?;
-                writer
-                    .write_all(record.content.as_bytes())
-                    .map_err(|error| format!("写入历史记录内容失败：{error}"))?;
+            // Preserve legacy IDs in storage; normalize archive names without dropping collisions.
+            let stem = record.id.strip_suffix(".md")
+                .or_else(|| record.id.strip_suffix(".txt"))
+                .unwrap_or(&record.id);
+            let base = format!("history/{}/{stem}", record.date);
+            let mut entry_name = format!("{base}.txt");
+            let mut suffix = 2usize;
+            while !used_paths.insert(entry_name.clone()) {
+                entry_name = format!("{base}_{suffix}.txt");
+                suffix += 1;
             }
+            writer
+                .start_file(&entry_name, options)
+                .map_err(|error| format!("写入压缩包失败：{error}"))?;
+            writer
+                .write_all(record.content.as_bytes())
+                .map_err(|error| format!("写入历史记录内容失败：{error}"))?;
         }
 
         let temp = writer
@@ -1346,6 +1328,86 @@ mod tests {
     }
 
     #[test]
+    fn journal_writes_always_use_txt_even_for_legacy_markdown_requests() {
+        let (_cfg, _install, store) = test_store();
+        let content = "# 字面文本\n\n- 保留全部字符\n";
+        let created = store.create_with_content("20261210", Format::Md, content).unwrap();
+        assert_eq!(created.filename, "20261210.txt");
+        assert_eq!(created.format, Format::Txt);
+        assert_eq!(created.content, content);
+        let saved = store.save_with_mode("20261210", Format::Md, "更新后的纯文本", &created.revision, false).unwrap();
+        assert_eq!(saved.format, Format::Txt);
+        let database = store.connected_database().unwrap();
+        let stored = database::run_blocking(|| database.read("20261210")).unwrap().unwrap();
+        assert_eq!(stored.format, Format::Txt);
+        assert_eq!(stored.content, "更新后的纯文本");
+        assert!(store.list_history(Some("20261210")).unwrap().iter().all(|version| {
+            version.format == Format::Txt && version.id.ends_with(".txt")
+        }));
+    }
+
+    #[test]
+    fn legacy_markdown_is_opened_as_txt_without_rewriting_content_or_history_ids() {
+        let (_cfg, _install, store) = test_store();
+        let database = store.connected_database().unwrap();
+        let content = "# 旧日报\n\n| 项目 | 成果 |\n| --- | --- |\n| A | 完成 |\n";
+        let legacy = JournalRecord::new("20261209", Format::Md, content);
+        database::run_blocking(|| database.save(&legacy, None)).unwrap();
+        database::run_blocking(|| database.record_history_at("20261209", Format::Md, content, 1_000_000, 1_700_000_000_000, 0)).unwrap();
+
+        let opened = store.read("20261209", Format::Txt).unwrap();
+        assert_eq!(opened.format, Format::Txt);
+        assert_eq!(opened.filename, "20261209.txt");
+        assert_eq!(opened.content, content);
+        assert_eq!(opened.revision, legacy.revision);
+        assert_eq!(store.list().unwrap()[0].format, Format::Txt);
+        assert_eq!(store.search("旧日报", 10).unwrap()[0].format, Some(Format::Txt));
+        let history = store.list_history(Some("20261209")).unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].format, Format::Txt);
+        assert!(history[0].id.ends_with(".md"));
+        assert_eq!(store.read_history("20261209", &history[0].id).unwrap(), content);
+        let untouched = database::run_blocking(|| database.read("20261209")).unwrap().unwrap();
+        assert_eq!(untouched, legacy);
+
+        let saved = store.save_with_mode("20261209", Format::Txt, "保留原文后追加说明", &opened.revision, false).unwrap();
+        assert_eq!(saved.format, Format::Txt);
+        assert_eq!(store.read_history("20261209", &history[0].id).unwrap(), content);
+        assert_eq!(store.list_history(Some("20261209")).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn txt_zip_export_preserves_colliding_legacy_history_versions() {
+        let (_cfg, _install, store) = test_store();
+        let database = store.connected_database().unwrap();
+        let content = "# 旧格式原文\n";
+        let legacy = JournalRecord::new("20261208", Format::Md, content);
+        database::run_blocking(|| database.save(&legacy, None)).unwrap();
+        let hash = &legacy.revision[..8];
+        let records: Vec<_> = [Format::Md, Format::Txt].into_iter().map(|format| database::HistoryRecord {
+            id: format!("1700000000000-{hash}.{}", format.extension()),
+            date: legacy.date.clone(),
+            saved_at: 1_700_000_000_000,
+            format,
+            content_hash: hash.into(),
+            bytes: content.len(),
+            content: content.into(),
+        }).collect();
+        database::run_blocking(|| database.upsert_history_records(&records)).unwrap();
+        let target = tempfile::tempdir().unwrap();
+        let zip_path = target.path().join("legacy.zip");
+        let exported = store.export_all_to_zip(&zip_path, true, false, true).unwrap();
+        assert_eq!(exported.history, 2);
+        let mut archive = zip::ZipArchive::new(fs::File::open(zip_path).unwrap()).unwrap();
+        let names: Vec<_> = (0..archive.len()).map(|index| archive.by_index(index).unwrap().name().to_string()).collect();
+        assert!(names.contains(&"journals/20261208.txt".into()));
+        assert_eq!(names.iter().filter(|name| name.starts_with("history/")).count(), 2);
+        assert!(names.iter().all(|name| name.ends_with(".txt")));
+        assert_eq!(names.iter().collect::<HashSet<_>>().len(), names.len());
+        assert_eq!(database::run_blocking(|| database.list_all_history_records()).unwrap().len(), 2);
+    }
+
+    #[test]
     fn switching_to_empty_custom_sqlite_migrates_journals_summaries_and_history() {
         let (_cfg, _install, mut store) = test_store();
         store.create_with_content("20261120", Format::Md, "第一天日报").unwrap();
@@ -1378,7 +1440,7 @@ mod tests {
     }
 
     #[test]
-    fn batch_export_to_zip_writes_all_three_tables_with_original_formats() {
+    fn batch_export_to_zip_writes_journals_and_history_as_txt() {
         let (_cfg, _install, store) = test_store();
         store.create_with_content("20261120", Format::Md, "日报正文 MD").unwrap();
         store.create_with_content("20261121", Format::Txt, "日报正文 TXT").unwrap();
@@ -1409,10 +1471,10 @@ mod tests {
         let names: Vec<String> = (0..archive.len())
             .map(|i| archive.by_index(i).unwrap().name().to_string())
             .collect();
-        assert!(names.contains(&"journals/20261120.md".to_string()));
+        assert!(names.contains(&"journals/20261120.txt".to_string()));
         assert!(names.contains(&"journals/20261121.txt".to_string()));
         assert!(names.contains(&"summaries/总结_20261118-20261122_12345678.md".to_string()));
-        assert!(names.iter().any(|name| name.starts_with("history/20261120/") && name.ends_with(".md")));
+        assert!(names.iter().any(|name| name.starts_with("history/20261120/") && name.ends_with(".txt")));
         assert!(names.iter().any(|name| name.starts_with("history/20261121/") && name.ends_with(".txt")));
 
         let partial_zip = export_dir.path().join("journals-only.zip");
@@ -1459,7 +1521,6 @@ mod tests {
         let mut settings = store.stored_settings().unwrap();
         settings.appearance.scale = 120;
         settings.ai.summary_prompt = "按项目结构化总结".into();
-        settings.database.default_format = Format::Md;
         store.save_app_settings_to_db(&settings).unwrap();
 
         // Local JSON stores only bootstrap database section, not app sections.
@@ -1474,7 +1535,6 @@ mod tests {
         let loaded = reopened.stored_settings().unwrap();
         assert_eq!(loaded.appearance.scale, 120);
         assert_eq!(loaded.ai.summary_prompt, "按项目结构化总结");
-        assert_eq!(loaded.database.default_format, Format::Md);
 
         // Snapshot to iCloud, mutate settings in DB, then restore from snapshot.
         let mut override_db = store.database_settings().clone();
@@ -1501,13 +1561,27 @@ mod tests {
         let install = tempfile::tempdir().unwrap();
         let mut legacy = crate::settings::StoredSettings::default();
         legacy.appearance.scale = 110;
-        legacy.editor.default_template_id = "standard".into();
-        crate::settings::save(&cfg.path().join(crate::settings::FILE_NAME), &legacy).unwrap();
+        legacy.ai.generation_preference = "保留润色提示词".into();
+        let mut raw_legacy = serde_json::to_value(&legacy).unwrap();
+        raw_legacy["editor"] = serde_json::json!({
+            "defaultTemplateId": "standard",
+            "customTemplate": "新建日报时不应再自动填入此模板",
+            "autoApplyTemplate": true
+        });
+        fs::write(
+            cfg.path().join(crate::settings::FILE_NAME),
+            serde_json::to_vec(&raw_legacy).unwrap(),
+        )
+        .unwrap();
 
         let store = AppStore::open(cfg.path().to_path_buf(), install.path().to_path_buf()).unwrap();
         let loaded = store.stored_settings().unwrap();
         assert_eq!(loaded.appearance.scale, 110);
-        assert_eq!(loaded.editor.default_template_id, "standard");
+        assert_eq!(loaded.ai.generation_preference, "保留润色提示词");
+        assert!(serde_json::to_value(&loaded)
+            .unwrap()
+            .get("editor")
+            .is_none());
 
         let raw_json: serde_json::Value =
             serde_json::from_slice(&fs::read(store.settings_path()).unwrap()).unwrap();

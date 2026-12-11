@@ -8,7 +8,6 @@ import { pushMessage } from '../../lib/messages'
 const context = useModuleContext()
 const { journal, actions, disabled, canRestore } = context
 const { rangeDates, rangeDocuments, rangeLoading, rangeError } = context
-const splitPreview = ref(false)
 const gitDraft = useGitJournalDraft()
 const { sourceKey: scrollSourceKey } = context.journalPreview
 const {
@@ -59,7 +58,7 @@ async function onGenerateGitDraft(options?: {
     return
   }
   const date = selectedDate.value
-  const format = activeDocument.value?.format ?? 'md'
+  const format = 'txt'
   pushMessage({
     tone: 'info',
     text: generationMode === 'direct' ? '正在读取 Git 提交并写入日报…' : '正在读取 Git 提交并生成日报草稿…',
@@ -84,10 +83,8 @@ async function onGenerateGitDraft(options?: {
     const separator = currentContent.endsWith('\n\n') ? '' : currentContent.endsWith('\n') ? '\n' : '\n\n'
     const sectionHeading =
       generationMode === 'direct'
-        ? format === 'txt'
-          ? `今日 Git 提交记录（${result.commitCount} 条提交）`
-          : `### 今日 Git 提交记录（${result.commitCount} 条提交）`
-        : `### 🤖 今日 Git 提交归纳（${result.commitCount} 条提交）`
+        ? `今日 Git 提交记录（${result.commitCount} 条提交）`
+        : `今日 Git 提交归纳（${result.commitCount} 条提交）`
     edit(`${currentContent}${separator}${sectionHeading}\n\n${result.content}`, true)
   }
   await flush()
@@ -112,7 +109,6 @@ function onCancelGitDraft() {
       <RangeOverview
         v-if="rangeDates.length"
         key="range"
-        v-model:preview="splitPreview"
         :dates="rangeDates"
         :documents="rangeDocuments"
         :loading="rangeLoading"
@@ -123,7 +119,6 @@ function onCancelGitDraft() {
         v-else
         key="editor"
         ref="editor"
-        v-model:preview="splitPreview"
         :date="selectedDate"
         :document="activeDocument"
         :is-new="isNewDraft"
@@ -139,7 +134,6 @@ function onCancelGitDraft() {
         :scroll-source-key="scrollSourceKey"
         :load-previous-report="readPreviousReport"
         :generating-git-draft="gitDraft.generating.value"
-        :editor-settings="context.editorSettings?.value"
         :git-repositories="context.git?.settings.value.repositories"
         :ai-available="Boolean(context.ai.defaultProvider.value)"
         @edit="edit"
@@ -147,12 +141,10 @@ function onCancelGitDraft() {
         @redo="redo"
         @save="flush"
         @reload="actions.requestReload"
-        @format="actions.requestFormat"
         @restore="actions.requestRestore"
         @error="reportError"
         @generate-git="onGenerateGitDraft"
         @cancel-git="onCancelGitDraft"
-        @open-editor-settings="actions.openEditorSettings?.()"
         @shortcuts="actions.openShortcuts?.()"
       />
     </Transition>

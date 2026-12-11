@@ -8,12 +8,7 @@ import ExcelModuleSettings from '../src/components/moduleSettings/ExcelModuleSet
 import GitModuleSettings from '../src/components/moduleSettings/GitModuleSettings.vue'
 import SummaryModuleSettings from '../src/components/moduleSettings/SummaryModuleSettings.vue'
 import { MODULE_SETTINGS_CONTEXT, type ModuleSettingsContext } from '../src/modules/settingsContext'
-import {
-  cloneAppSettings,
-  cloneEditorSettings,
-  DEFAULT_EDITOR_SETTINGS,
-  type AppSettings,
-} from '../src/lib/settingsDraft'
+import { cloneAppSettings, type AppSettings } from '../src/lib/settingsDraft'
 import { cloneDatabaseSettings, DEFAULT_DATABASE_SETTINGS } from '../src/lib/database'
 import { emptyHolidayState } from '../src/lib/holidays'
 import { cloneGitSettings } from '../src/lib/useGit'
@@ -54,7 +49,6 @@ function createContext(overrides: Partial<AppSettings> = {}): ModuleSettingsCont
       outputDirectory: '/tmp/out',
       filenameTemplate: '{start_date}_to_{end_date}',
     },
-    editor: cloneEditorSettings(DEFAULT_EDITOR_SETTINGS),
   }
   const draft = ref(cloneAppSettings(Object.assign(base, overrides)))
   return {
@@ -118,11 +112,11 @@ describe('Module settings label:form-item 12/24 and 24/24 grid layout', () => {
     expect(items.every((item) => item.find('.settings-form-label').exists())).toBe(true)
   })
 
-  it('renders Editor settings with 12/24 compact items and 24/24 card/editor items', async () => {
+  it('renders Editor AI settings with a compact AI field and full-width prompt', async () => {
     const wrapper = mountModule(EditorModuleSettings, createContext())
     await flushPromises()
     const items = wrapper.findAll('.settings-form-item')
-    expect(items.length).toBeGreaterThanOrEqual(5)
+    expect(items).toHaveLength(2)
     expect(items.every((item) => item.find('.settings-form-label').exists())).toBe(true)
     expect(items.some((item) => !item.classes('is-full'))).toBe(true)
     expect(items.some((item) => item.classes('is-full'))).toBe(true)

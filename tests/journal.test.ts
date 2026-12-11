@@ -10,19 +10,18 @@ vi.mock('../src/lib/workspace', () => ({
     create: vi.fn(),
     save: vi.fn(),
     checkpointHistory: vi.fn(),
-    switchFormat: vi.fn(),
   },
 }))
 const original: Document = {
   date: '20261018',
-  filename: '20261018.md',
-  format: 'md',
+  filename: '20261018.txt',
+  format: 'txt',
   content: '# 日报\n',
   revision: 'r1',
 }
 
 async function setup() {
-  vi.mocked(api.list).mockResolvedValue([{ date: original.date, filename: original.filename, format: 'md' }])
+  vi.mocked(api.list).mockResolvedValue([{ date: original.date, filename: original.filename, format: 'txt' }])
   vi.mocked(api.previews).mockResolvedValue([])
   vi.mocked(api.read).mockResolvedValue({ ...original })
   const journal = useJournal()
@@ -52,11 +51,11 @@ describe('database journal save lifecycle', () => {
     journal.edit('自动保存后的最终内容')
     await vi.advanceTimersByTimeAsync(650)
     expect(journal.dirty.value).toBe(false)
-    expect(api.save).toHaveBeenCalledExactlyOnceWith(original.date, '自动保存后的最终内容', 'r1', 'md', true)
+    expect(api.save).toHaveBeenCalledExactlyOnceWith(original.date, '自动保存后的最终内容', 'r1', 'txt', true)
     expect(api.checkpointHistory).not.toHaveBeenCalled()
 
     expect(await journal.flush()).toBe(true)
-    expect(api.checkpointHistory).toHaveBeenCalledExactlyOnceWith(original.date, 'md')
+    expect(api.checkpointHistory).toHaveBeenCalledExactlyOnceWith(original.date, 'txt')
     expect(api.save).toHaveBeenCalledOnce()
     await journal.flush()
     expect(api.checkpointHistory).toHaveBeenCalledOnce()
@@ -69,7 +68,7 @@ describe('database journal save lifecycle', () => {
     journal.edit('离开前的内容')
     await vi.advanceTimersByTimeAsync(650)
     await journal.select('20261019')
-    expect(api.checkpointHistory).toHaveBeenCalledExactlyOnceWith(original.date, 'md')
+    expect(api.checkpointHistory).toHaveBeenCalledExactlyOnceWith(original.date, 'txt')
     expect(journal.selectedDate.value).toBe('20261019')
     journal.dispose()
   })
@@ -88,7 +87,7 @@ describe('database journal save lifecycle', () => {
     expect(api.checkpointHistory).not.toHaveBeenCalled()
     finish({ ...original, content: '正在自动保存的内容', revision: 'r2' })
     expect(await manual).toBe(true)
-    expect(api.checkpointHistory).toHaveBeenCalledExactlyOnceWith(original.date, 'md')
+    expect(api.checkpointHistory).toHaveBeenCalledExactlyOnceWith(original.date, 'txt')
     expect(journal.dirty.value).toBe(false)
     journal.dispose()
   })
@@ -107,20 +106,42 @@ describe('database journal save lifecycle', () => {
     journal.dispose()
   })
 
-  it.each(['md', 'txt'] as const)('starts a new draft in the configured %s format', async (format) => {
+  it('opens legacy Markdown metadata as TXT while preserving every content character', async () => {
+    const legacy: Document = {
+      ...original,
+      format: 'md',
+      filename: '20261018.md',
+      content: '# 标题\n\n**保留原文**\n- 条目\n',
+    }
+    vi.mocked(api.list).mockResolvedValue([legacy])
+    vi.mocked(api.previews).mockResolvedValue([])
+    vi.mocked(api.read).mockResolvedValue(legacy)
+    vi.mocked(api.save).mockImplementation(async (date, content) => ({ ...legacy, date, content, revision: 'r2' }))
+    const journal = useJournal()
+    journal.selectedDate.value = legacy.date
+    await journal.init()
+    expect(journal.document.value).toMatchObject({ filename: '20261018.txt', format: 'txt', content: legacy.content })
+    expect(journal.draft.value).toBe(legacy.content)
+    expect(api.read).toHaveBeenCalledWith(legacy.date, 'txt')
+    journal.edit(legacy.content + '新增正文')
+    await journal.flush()
+    expect(api.save).toHaveBeenCalledWith(legacy.date, legacy.content + '新增正文', 'r1', 'txt')
+    expect(journal.document.value?.format).toBe('txt')
+    journal.dispose()
+  })
+
+  it('starts every new draft as TXT', async () => {
     const journal = await setup()
-    journal.setDefaultFormat(format)
-    expect(journal.document.value?.format).toBe('md')
     expect(await journal.select('20261020')).toBe(true)
     expect(journal.isNewDraft.value).toBe(true)
-    expect(journal.document.value?.format).toBe(format)
-    expect(journal.document.value?.filename).toBe(`20261020.${format}`)
+    expect(journal.document.value?.format).toBe('txt')
+    expect(journal.document.value?.filename).toBe('20261020.txt')
     journal.dispose()
   })
 
   it('finds the nearest earlier nonempty report from a fresh index across dates and formats', async () => {
     const journal = await setup()
-    const report = (date: string, content: string, format: 'md' | 'txt' = 'md'): Document => ({
+    const report = (date: string, content: string, format: 'txt' = 'txt'): Document => ({
       date,
       filename: `${date}.${format}`,
       format,
@@ -140,7 +161,7 @@ describe('database journal save lifecycle', () => {
     const previous = await journal.readPreviousReport()
     expect(previous).toEqual(reports[3])
     expect(api.read).toHaveBeenCalledTimes(2)
-    expect(api.read).toHaveBeenNthCalledWith(1, '20261017', 'md')
+    expect(api.read).toHaveBeenNthCalledWith(1, '20261017', 'txt')
     expect(api.read).toHaveBeenNthCalledWith(2, '20261016', 'txt')
     expect(journal.draft.value).toBe(original.content)
     expect(journal.selectedDate.value).toBe(original.date)
@@ -150,7 +171,7 @@ describe('database journal save lifecycle', () => {
 
   it('returns no previous report when all earlier reports are empty', async () => {
     const journal = await setup()
-    vi.mocked(api.list).mockResolvedValue([{ date: '20261017', filename: '20261017.md', format: 'md' }])
+    vi.mocked(api.list).mockResolvedValue([{ date: '20261017', filename: '20261017.txt', format: 'txt' }])
     vi.mocked(api.read).mockResolvedValue({ ...original, date: '20261017', content: '\n ' })
     expect(await journal.readPreviousReport()).toBeNull()
     vi.mocked(api.list).mockResolvedValue([original])
@@ -160,7 +181,7 @@ describe('database journal save lifecycle', () => {
 
   it('propagates a previous report read failure without marking the draft as a save error', async () => {
     const journal = await setup()
-    vi.mocked(api.list).mockResolvedValue([{ date: '20261017', filename: '20261017.md', format: 'md' }])
+    vi.mocked(api.list).mockResolvedValue([{ date: '20261017', filename: '20261017.txt', format: 'txt' }])
     vi.mocked(api.read).mockRejectedValue(new Error('读取失败'))
     await expect(journal.readPreviousReport()).rejects.toThrow('读取失败')
     expect(journal.error.value).toBe('')
@@ -171,7 +192,7 @@ describe('database journal save lifecycle', () => {
   it('discards a previous report lookup when the date changes', async () => {
     const journal = await setup()
     let resolve!: (value: Document) => void
-    vi.mocked(api.list).mockResolvedValue([{ date: '20261017', filename: '20261017.md', format: 'md' }])
+    vi.mocked(api.list).mockResolvedValue([{ date: '20261017', filename: '20261017.txt', format: 'txt' }])
     vi.mocked(api.read).mockReturnValueOnce(
       new Promise((done) => {
         resolve = done
@@ -193,7 +214,7 @@ describe('database journal save lifecycle', () => {
     await vi.advanceTimersByTimeAsync(300)
     journal.edit('# 第二版\n\n- 完成工作\n')
     await vi.advanceTimersByTimeAsync(650)
-    expect(api.save).toHaveBeenCalledExactlyOnceWith(original.date, '# 第二版\n\n- 完成工作\n', 'r1', 'md', true)
+    expect(api.save).toHaveBeenCalledExactlyOnceWith(original.date, '# 第二版\n\n- 完成工作\n', 'r1', 'txt', true)
     expect(journal.dirty.value).toBe(false)
     journal.dispose()
   })
@@ -262,7 +283,7 @@ describe('database journal save lifecycle', () => {
     resolvePreview([])
     await pending
     expect(await selecting).toBe(true)
-    expect(api.save).toHaveBeenLastCalledWith(original.date, 'continued typing', 'first save', 'md')
+    expect(api.save).toHaveBeenLastCalledWith(original.date, 'continued typing', 'first save', 'txt')
     journal.dispose()
   })
 
@@ -284,39 +305,12 @@ describe('database journal save lifecycle', () => {
     journal.edit('continued typing')
     resolvePreview([])
     expect(await pending).toBe(true)
-    expect(api.save).toHaveBeenLastCalledWith(original.date, 'continued typing', 'first save', 'md')
+    expect(api.save).toHaveBeenLastCalledWith(original.date, 'continued typing', 'first save', 'txt')
     expect(journal.dirty.value).toBe(false)
     journal.dispose()
   })
 
-  it('flushes the latest draft before converting the filename and uses the new revision', async () => {
-    const journal = await setup()
-    vi.mocked(api.save).mockImplementation(async (date, content) => ({ ...original, date, content, revision: 'r2' }))
-    vi.mocked(api.switchFormat).mockResolvedValue({
-      ...original,
-      filename: '20261018.txt',
-      format: 'txt',
-      content: 'latest draft',
-      revision: 'r2',
-    })
-    journal.edit('latest draft')
-    expect(await journal.switchFormat('txt')).toBe(true)
-    expect(api.switchFormat).toHaveBeenCalledWith(original.date, 'md', 'txt', 'r2')
-    expect(journal.document.value?.filename).toBe('20261018.txt')
-    expect(journal.dirty.value).toBe(false)
-    journal.dispose()
-  })
-
-  it('keeps the current document when a format switch fails', async () => {
-    const journal = await setup()
-    vi.mocked(api.switchFormat).mockRejectedValue(new Error('target exists'))
-    expect(await journal.switchFormat('txt')).toBe(false)
-    expect(journal.document.value?.format).toBe('md')
-    expect(journal.draft.value).toBe(original.content)
-    journal.dispose()
-  })
-
-  it('shows an empty editable draft without creating a file', async () => {
+  it('keeps a new TXT draft blank through refresh without creating an entry', async () => {
     const journal = await setup()
     expect(await journal.select('20261019')).toBe(true)
     expect(journal.document.value).toMatchObject({
@@ -326,9 +320,11 @@ describe('database journal save lifecycle', () => {
       content: '',
       revision: '',
     })
-    expect(journal.isNewDraft.value).toBe(true)
     expect(journal.draft.value).toBe('')
-    expect(api.create).not.toHaveBeenCalled()
+    expect(await journal.flush()).toBe(true)
+    await journal.refresh()
+    expect(journal.draft.value).toBe('')
+    journal.edit(' \n\t ')
     expect(await journal.flush()).toBe(true)
     expect(api.create).not.toHaveBeenCalled()
     journal.dispose()
@@ -353,27 +349,6 @@ describe('database journal save lifecycle', () => {
     expect(journal.dirty.value).toBe(false)
     expect(journal.entries.value.some((entry) => entry.date === '20261019')).toBe(true)
     expect(api.save).not.toHaveBeenCalled()
-    journal.dispose()
-  })
-
-  it('creates in the format chosen before typing', async () => {
-    const journal = await setup()
-    await journal.select('20261019')
-    expect(await journal.switchFormat('md')).toBe(true)
-    expect(journal.document.value?.format).toBe('md')
-    expect(api.switchFormat).not.toHaveBeenCalled()
-    const created: Document = {
-      date: '20261019',
-      filename: '20261019.md',
-      format: 'md',
-      content: '手动选择格式的内容',
-      revision: 'c1',
-    }
-    vi.mocked(api.create).mockResolvedValue(created)
-    journal.edit('手动选择格式的内容')
-    await vi.advanceTimersByTimeAsync(650)
-    expect(api.create).toHaveBeenCalledWith('20261019', 'md', '手动选择格式的内容')
-    expect(journal.document.value).toEqual(created)
     journal.dispose()
   })
 
@@ -410,7 +385,7 @@ describe('database journal save lifecycle', () => {
     journal.edit('完成工作')
     expect(await journal.flush()).toBe(true)
     expect(api.list).toHaveBeenCalledTimes(listCalls)
-    expect(journal.entries.value).toEqual([{ date: original.date, filename: original.filename, format: 'md' }])
+    expect(journal.entries.value).toEqual([{ date: original.date, filename: original.filename, format: 'txt' }])
     expect(journal.previews.value[original.date]).toBe('完成工作')
     journal.dispose()
   })
@@ -455,7 +430,7 @@ describe('database journal save lifecycle', () => {
     expect(journal.undo()).toBe(true)
     expect(journal.draft.value).toBe(original.content)
     expect(await journal.flush()).toBe(true)
-    expect(api.save).toHaveBeenLastCalledWith(original.date, original.content, 'refreshed', 'md')
+    expect(api.save).toHaveBeenLastCalledWith(original.date, original.content, 'refreshed', 'txt')
     journal.dispose()
   })
 
@@ -519,16 +494,16 @@ describe('database journal save lifecycle', () => {
     journal.dispose()
   })
 
-  it('clears history when a refresh finds the report in a different format', async () => {
+  it('keeps local history when legacy Markdown metadata refreshes with unchanged plain-text contents', async () => {
     const journal = await setup()
     vi.mocked(api.save).mockImplementation(async (date, content) => ({ ...original, date, content, revision: 'saved' }))
     journal.edit('same contents')
     await journal.flush()
-    vi.mocked(api.list).mockResolvedValue([{ date: original.date, filename: '20261018.txt', format: 'txt' }])
+    vi.mocked(api.list).mockResolvedValue([{ date: original.date, filename: '20261018.md', format: 'md' }])
     vi.mocked(api.read).mockResolvedValue({
       ...original,
-      filename: '20261018.txt',
-      format: 'txt',
+      filename: '20261018.md',
+      format: 'md',
       content: 'same contents',
       revision: 'external',
     })
@@ -536,7 +511,7 @@ describe('database journal save lifecycle', () => {
     await journal.refresh()
 
     expect(journal.document.value?.format).toBe('txt')
-    expect(journal.canUndo.value).toBe(false)
+    expect(journal.canUndo.value).toBe(true)
     expect(journal.canRedo.value).toBe(false)
     journal.dispose()
   })

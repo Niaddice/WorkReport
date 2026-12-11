@@ -6,9 +6,9 @@ import type { Document } from '../src/lib/workspace'
 
 const previous: Document = {
   date: '20261023',
-  filename: '20261023.md',
-  format: 'md',
-  content: '# 周五工作\n\n完成接口联调\n',
+  filename: '20261023.txt',
+  format: 'txt',
+  content: '周五工作\n\n完成接口联调\n',
   revision: 'r1',
 }
 const wrappers: VueWrapper[] = []
@@ -19,7 +19,7 @@ afterEach(() => {
 function setup(load = vi.fn<() => Promise<Document | null>>().mockResolvedValue(previous)) {
   const wrapper = mount(PreviousJournalButton, {
     attachTo: document.body,
-    props: { disabled: false, hasContent: false, sourceKey: '/workspace/20261026/md', load },
+    props: { disabled: false, hasContent: false, sourceKey: '/workspace/20261026/txt', load },
   })
   wrappers.push(wrapper)
   return { wrapper, load, trigger: wrapper.get('button') }
@@ -98,7 +98,7 @@ describe('bring in a previous journal', () => {
     await flushPromises()
     expect(dialog().attributes('aria-busy')).toBe('true')
     expect(button('确认带入')).toBeUndefined()
-    await wrapper.setProps(property === 'sourceKey' ? { sourceKey: '/other/20261027/md' } : { disabled: true })
+    await wrapper.setProps(property === 'sourceKey' ? { sourceKey: '/other/20261027/txt' } : { disabled: true })
     resolve(previous)
     await flushPromises()
     expect(document.querySelector('.previous-journal-popover')).toBeNull()

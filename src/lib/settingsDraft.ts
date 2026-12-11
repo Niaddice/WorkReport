@@ -6,33 +6,12 @@ import { cloneDatabaseSettings, type DatabaseSettings } from './database'
 import { normalizeAppearanceSettings, type AppearanceSettings } from './useAppearance'
 import { cloneGitSettings, type GitSettings } from './useGit'
 
-export interface EditorSettings {
-  defaultTemplateId: string
-  customTemplate: string
-  autoApplyTemplate: boolean
-}
-
-export const DEFAULT_EDITOR_SETTINGS: EditorSettings = {
-  defaultTemplateId: 'none',
-  customTemplate: '',
-  autoApplyTemplate: false,
-}
-
-export function cloneEditorSettings(value?: Partial<EditorSettings> | null): EditorSettings {
-  return {
-    defaultTemplateId: value?.defaultTemplateId ?? 'none',
-    customTemplate: value?.customTemplate ?? '',
-    autoApplyTemplate: !!value?.autoApplyTemplate,
-  }
-}
-
 export interface AppSettings {
   appearance: AppearanceSettings
   ai: AiSettings
   excel: ExcelSettings
   database: DatabaseSettings
   git: GitSettings
-  editor: EditorSettings
 }
 
 export type WorkspaceSettings = AppSettings
@@ -44,7 +23,6 @@ export function cloneAppSettings(value: AppSettings): AppSettings {
     excel: cloneExcelSettings(value.excel),
     database: cloneDatabaseSettings(value.database),
     git: cloneGitSettings(value.git),
-    editor: cloneEditorSettings(value.editor),
   }
 }
 
