@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { PhArrowClockwise, PhDownloadSimple, PhSpinnerGap } from '@phosphor-icons/vue'
+import { watchToast } from '../lib/messages'
 
 interface GitDetection {
   installed: boolean
@@ -27,6 +28,19 @@ const notice = ref('')
 const error = ref('')
 let active = true
 let revision = 0
+watchToast(
+  () => notice.value,
+  (text) => ({
+    tone: detection.value?.installed || text.includes('已填入') ? 'success' : 'info',
+    text,
+  }),
+  { immediate: true, dismissOnClear: true },
+)
+watchToast(
+  () => error.value,
+  (text) => ({ tone: 'error', text }),
+  { immediate: true, dismissOnClear: true },
+)
 
 const methodLabel = computed(
   () =>
@@ -116,8 +130,6 @@ onBeforeUnmount(() => {
     <p v-if="installing" role="status" class="git-installer-progress">
       <PhSpinnerGap :size="15" class="spin" aria-hidden="true" />正在安装 Git，请勿关闭应用，可能需要几分钟…
     </p>
-    <p v-if="notice" role="status" class="git-installer-notice">{{ notice }}</p>
-    <p v-if="error" role="alert" class="settings-error">{{ error }}</p>
     <div class="git-installer-actions">
       <button type="button" class="settings-save-button" :disabled="!canInstall || installing" @click="install">
         <PhDownloadSimple :size="16" aria-hidden="true" />{{
@@ -150,8 +162,7 @@ onBeforeUnmount(() => {
   gap: 10px;
 }
 .git-installer-heading span,
-.git-installer small,
-.git-installer-notice {
+.git-installer small {
   margin: 0;
   color: var(--skin-text-muted);
   font-size: var(--text-small);

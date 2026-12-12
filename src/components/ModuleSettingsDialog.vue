@@ -3,15 +3,11 @@ import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, useId, wa
 import {
   PhCalendarDots,
   PhChatTeardropText,
-  PhClockCounterClockwise,
   PhCpu,
-  PhFileText,
   PhFileXls,
   PhFolder,
   PhGearSix,
   PhGitBranch,
-  PhKey,
-  PhLayout,
   PhSliders,
   PhSlidersHorizontal,
   PhSparkle,
@@ -20,13 +16,13 @@ import {
 import { moduleById } from '../modules/registry'
 import { MODULE_SETTINGS_CONTEXT, type ModuleSettingsContext } from '../modules/settingsContext'
 import type { ModuleType } from '../modules/types'
-import type { Workspace } from '../lib/workspace'
-import { useSettingsDraft, type WorkspaceSettings } from '../lib/settingsDraft'
+import { useSettingsDraft, type AppSettings } from '../lib/settingsDraft'
 import { aiSettingsReady } from '../lib/ai'
 import type { HolidayState } from '../lib/holidays'
 import type { GlobalSettingsSection } from '../lib/settingsSections'
 import { createSurfaceMotion } from '../lib/surfaceMotion'
 import type { WindowMotionRect } from '../lib/windowMotion'
+import { watchToast } from '../lib/messages'
 import SettingsLeaveDialog from './SettingsLeaveDialog.vue'
 
 const props = defineProps<{
@@ -35,14 +31,13 @@ const props = defineProps<{
   module: ModuleType | null
   initialSectionId?: string | null
   buttonRect?: () => WindowMotionRect | null
-  workspace: Workspace | null
   /** 打开弹窗时的已保存设置，作为草稿基线。 */
-  bundle: WorkspaceSettings
+  bundle: AppSettings
   /** 全局忙碌状态：读取设置、数据库操作等。 */
   busy: boolean
   /** 保存失败等外部错误信息。 */
   error: string
-  save: (settings: WorkspaceSettings) => Promise<boolean>
+  save: (settings: AppSettings) => Promise<boolean>
   holidays: HolidayState
   holidayLoading: boolean
   holidaySyncing: boolean
@@ -63,30 +58,26 @@ export interface ModuleSectionItem {
   targetId: string
 }
 
+const EXCEL_SECTIONS: ModuleSectionItem[] = [
+  {
+    id: 'excel-export',
+    title: 'Excel 输出',
+    desc: '生成配置、模板与提示词',
+    icon: PhFileXls,
+    targetId: 'excel-output-title',
+  },
+  {
+    id: 'excel-files',
+    title: '输出目录',
+    desc: '保存目录与文件命名模板',
+    icon: PhFolder,
+    targetId: 'excel-directory-title',
+  },
+]
+
 // 保持各模块自身的设置选项列表
 const MODULE_SECTIONS_CONFIG: Record<string, ModuleSectionItem[]> = {
   editor: [
-    {
-      id: 'editor-format',
-      title: '默认格式',
-      desc: 'Markdown 与纯文本格式',
-      icon: PhFileText,
-      targetId: 'editor-format-title',
-    },
-    {
-      id: 'editor-files',
-      title: '保存位置',
-      desc: '保存目录与命名规则',
-      icon: PhFolder,
-      targetId: 'editor-files-title',
-    },
-    {
-      id: 'editor-skeleton',
-      title: '每日骨架',
-      desc: '空白日报模板与骨架',
-      icon: PhLayout,
-      targetId: 'editor-skeleton-title',
-    },
     {
       id: 'editor-prompt',
       title: '日报润色',
@@ -104,20 +95,6 @@ const MODULE_SECTIONS_CONFIG: Record<string, ModuleSectionItem[]> = {
       targetId: 'git-repositories-heading',
     },
     {
-      id: 'git-prompt',
-      title: '提交说明',
-      desc: 'AI 提交说明与风格预设',
-      icon: PhSparkle,
-      targetId: 'prompt-title',
-    },
-    {
-      id: 'git-credentials',
-      title: '认证凭据',
-      desc: 'GitHub 账号与本机凭据',
-      icon: PhKey,
-      targetId: 'git-auth-heading',
-    },
-    {
       id: 'git-advanced',
       title: '高级设置',
       desc: 'Git 程序执行路径',
@@ -125,22 +102,7 @@ const MODULE_SECTIONS_CONFIG: Record<string, ModuleSectionItem[]> = {
       targetId: 'git-advanced-heading',
     },
   ],
-  excel: [
-    {
-      id: 'excel-export',
-      title: 'Excel 输出',
-      desc: '生成配置、模板与提示词',
-      icon: PhFileXls,
-      targetId: 'excel-output-title',
-    },
-    {
-      id: 'excel-files',
-      title: '保存位置',
-      desc: '导出目录与命名规则',
-      icon: PhFolder,
-      targetId: 'excel-directory-title',
-    },
-  ],
+  excel: EXCEL_SECTIONS,
   summary: [
     {
       id: 'summary-ai',
@@ -156,13 +118,7 @@ const MODULE_SECTIONS_CONFIG: Record<string, ModuleSectionItem[]> = {
       icon: PhChatTeardropText,
       targetId: 'summary-prompt-title',
     },
-    {
-      id: 'summary-files',
-      title: '保存位置',
-      desc: '总结保存目录与命名规则',
-      icon: PhFolder,
-      targetId: 'summary-directory-title',
-    },
+    ...EXCEL_SECTIONS,
   ],
   calendar: [
     {
@@ -171,15 +127,6 @@ const MODULE_SECTIONS_CONFIG: Record<string, ModuleSectionItem[]> = {
       desc: '法定节假日与调休安排',
       icon: PhCalendarDots,
       targetId: 'calendar-sync-title',
-    },
-  ],
-  history: [
-    {
-      id: 'history-limit',
-      title: '存储上限',
-      desc: '历史版本空间限制',
-      icon: PhClockCounterClockwise,
-      targetId: 'history-limit-title',
     },
   ],
 }
@@ -195,7 +142,6 @@ const backdrop = ref<HTMLElement>()
 const closeButton = ref<HTMLButtonElement>()
 const body = ref<HTMLElement>()
 const content = ref<{ validate?: () => boolean; focusInvalid?: () => void }>()
-const localError = ref('')
 type CloseTarget = 'settings' | 'close'
 type PendingAction = { kind: 'close'; target: CloseTarget } | { kind: 'global'; section: GlobalSettingsSection }
 const pendingAction = ref<PendingAction | null>(null)
@@ -225,7 +171,6 @@ function afterLeave() {
   pendingAction.value = null
   leaveError.value = ''
   void leaveDialog.value?.close()
-  localError.value = ''
   const focused = document.activeElement
   if (
     !document.querySelector('dialog[open]:not(.is-inline)') &&
@@ -279,31 +224,27 @@ const sectionDirty = computed<Record<string, boolean>>(() => {
 
   return {
     // Editor
-    'editor-format': current.database.defaultFormat !== baseline.database.defaultFormat,
-    'editor-files': differs(current.files?.journal, baseline.files?.journal),
-    'editor-skeleton': differs(current.editor, baseline.editor),
     'editor-prompt': current.ai.generationPreference !== baseline.ai.generationPreference,
 
     // Git
     'git-repositories': differs(current.git.repositories, baseline.git.repositories),
-    'git-prompt': (current.git.commitPrompt ?? '') !== (baseline.git.commitPrompt ?? ''),
-    'git-credentials': false,
     'git-advanced': current.git.executable !== baseline.git.executable,
 
     // Excel
-    'excel-export': differs(current.excel, baseline.excel),
-    'excel-files': differs(current.files?.excel, baseline.files?.excel),
+    'excel-export': differs(
+      { ...current.excel, outputDirectory: '', filenameTemplate: '' },
+      { ...baseline.excel, outputDirectory: '', filenameTemplate: '' },
+    ),
+    'excel-files':
+      current.excel.outputDirectory !== baseline.excel.outputDirectory ||
+      current.excel.filenameTemplate !== baseline.excel.filenameTemplate,
 
     // Summary
     'summary-ai': false,
     'summary-prompt': current.ai.summaryPrompt !== baseline.ai.summaryPrompt,
-    'summary-files': differs(current.files?.summary, baseline.files?.summary),
 
     // Calendar
     'calendar-sync': false,
-
-    // History
-    'history-limit': current.database.historyLimitBytes !== baseline.database.historyLimitBytes,
   }
 })
 
@@ -351,8 +292,15 @@ function onBodyScroll() {
 }
 
 const busy = computed(() => props.busy || saving.value)
-const statusError = computed(() => props.error || localError.value || draftError.value)
 const aiReady = computed(() => aiSettingsReady(draft.value.ai))
+watchToast(
+  () => props.error || draftError.value,
+  (text) => ({ tone: 'error', text }),
+  {
+    immediate: true,
+    dismissOnClear: true,
+  },
+)
 
 function openLeaveConfirm(action: PendingAction) {
   if (pendingAction.value) return
@@ -402,10 +350,8 @@ async function confirmDiscard() {
 }
 /** 校验并保存草稿；校验失败时聚焦到出错的设置项。 */
 async function commitDraft(): Promise<boolean> {
-  localError.value = ''
   const valid = content.value?.validate?.() ?? true
   if (!valid) {
-    localError.value = '请检查标出的设置项后重试。'
     await nextTick()
     content.value?.focusInvalid?.()
     return false
@@ -422,7 +368,6 @@ async function confirmSave() {
     if (!valid) {
       // 回到编辑界面，让用户修正标出的设置项。
       pendingAction.value = null
-      localError.value = '请检查标出的设置项后重试。'
       await leaveDialog.value?.close()
       await nextTick()
       content.value?.focusInvalid?.()
@@ -473,7 +418,6 @@ watch(
       pendingAction.value = null
       leaveError.value = ''
       void leaveDialog.value?.close()
-      localError.value = ''
       displayedModule.value = props.module
       if (!definition.value) {
         emit('close')
@@ -502,7 +446,6 @@ watch(
 
 provide<ModuleSettingsContext>(MODULE_SETTINGS_CONTEXT, {
   draft,
-  workspace: computed(() => props.workspace),
   busy,
   aiReady,
   holidays: {
@@ -600,8 +543,8 @@ defineExpose({ requestClose, unchanged, isOpen: () => props.visible, navigateToS
             <button
               type="button"
               class="module-settings-global-link"
-              title="前往全局偏好设置（工作空间、外观与模型配置）"
-              @click="requestGlobalSettings('workspace')"
+              title="前往全局偏好设置（外观、存储与模型配置）"
+              @click="requestGlobalSettings('appearance')"
             >
               <PhSlidersHorizontal :size="14" aria-hidden="true" />
               <span>全局偏好设置</span>
@@ -641,12 +584,11 @@ defineExpose({ requestClose, unchanged, isOpen: () => props.visible, navigateToS
           <footer class="module-settings-footer">
             <div
               class="module-settings-status"
-              :class="{ 'has-changes': (savable || !unchanged) && !unchanged, 'has-error': !!statusError }"
+              :class="{ 'has-changes': (savable || !unchanged) && !unchanged }"
               aria-live="polite"
               aria-atomic="true"
             >
-              <p v-if="statusError" class="settings-error" role="alert">{{ statusError }}</p>
-              <p v-else-if="saving">正在保存设置…</p>
+              <p v-if="saving">正在保存设置…</p>
               <p v-else-if="busy">正在读取设置…</p>
               <p v-else-if="!savable && unchanged">同步后立即生效，无需保存。</p>
               <p v-else-if="!unchanged">有未保存的修改</p>

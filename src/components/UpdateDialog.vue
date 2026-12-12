@@ -2,12 +2,21 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { PhDownloadSimple } from '@phosphor-icons/vue'
 import { createDialogMotion } from '../lib/dialogMotion'
+import { watchToast } from '../lib/messages'
 import type { AppUpdater } from '../lib/useUpdater'
 import UpdateDownloadFallback from './UpdateDownloadFallback.vue'
 
 const props = defineProps<{ updater: AppUpdater }>()
 const dialog = ref<HTMLDialogElement>()
 const motion = createDialogMotion(() => dialog.value)
+watchToast(
+  () => props.updater?.error?.value ?? '',
+  (text) => ({ tone: 'error', text }),
+  {
+    immediate: true,
+    dismissOnClear: true,
+  },
+)
 watch(
   () => props.updater.visible.value,
   (visible) => {
@@ -63,7 +72,6 @@ onBeforeUnmount(() => motion.dispose())
         ></span
       >
     </div>
-    <p v-if="updater.error.value" class="error-text dialog-error" role="alert">{{ updater.error.value }}</p>
     <UpdateDownloadFallback :updater="updater" />
     <div class="dialog-actions">
       <md-text-button

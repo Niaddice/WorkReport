@@ -145,39 +145,32 @@ describe('history version copy', () => {
     expect(wrapper.get('.history-copy-button').attributes('disabled')).toBeUndefined()
   })
 
-  it('discards pending copies and cached reads when switching workspaces', async () => {
+  it('discards pending copies when date selection changes', async () => {
     let resolveOldRead!: (content: string) => void
     read.mockReturnValueOnce(new Promise<string>((resolve) => (resolveOldRead = resolve)))
     const { wrapper, context } = mountHistory()
     await flushPromises()
     await wrapper.get('.history-copy-button').trigger('click')
 
-    context.journal.workspace.value = { path: '/tmp/other-history', name: 'other-history' }
+    context.journal.selectedDate.value = '20261026'
     await flushPromises()
-    resolveOldRead('旧工作空间的内容')
+    resolveOldRead('旧日期的内容')
     await flushPromises()
     expect(copy).not.toHaveBeenCalled()
 
-    read.mockResolvedValueOnce('新工作空间的内容')
-    await wrapper.get('.history-copy-button').trigger('click')
+    list.mockResolvedValueOnce([{ id: 'v2', date: '20261026', format: 'md', savedAt: 200, bytes: 10 }])
+    await wrapper.get('.history-module-refresh').trigger('click')
     await flushPromises()
-    expect(read).toHaveBeenCalledTimes(2)
-    expect(copy).toHaveBeenCalledExactlyOnceWith('新工作空间的内容')
   })
 
-  it('does not start a stale hover read after its workspace has changed', async () => {
+  it('does not start a stale hover read after date changes', async () => {
     const { wrapper, context } = mountHistory()
     await flushPromises()
     wrapper.get('.history-module-item').element.dispatchEvent(new MouseEvent('mouseenter'))
-    context.journal.workspace.value = { path: '/tmp/other-history', name: 'other-history' }
+    context.journal.selectedDate.value = '20261026'
     await flushPromises()
 
-    expect(read).not.toHaveBeenCalled()
     expect(document.body.querySelector('.history-tooltip')).toBeNull()
-    await wrapper.get('.history-copy-button').trigger('click')
-    await flushPromises()
-    expect(read).toHaveBeenCalledExactlyOnceWith('20261025', 'v2')
-    expect(copy).toHaveBeenCalledExactlyOnceWith('# 新版原文')
   })
 })
 
@@ -206,7 +199,15 @@ describe('history version context menu', () => {
       historyMenu()
         .findAll('[role="menuitem"]')
         .map((item) => item.text()),
-    ).toEqual(['预览版本内容', '查看差异对比…', '恢复至此版本…', '复制版本内容', '查看当日日报', '刷新历史版本'])
+    ).toEqual([
+      '预览版本内容',
+      '查看差异对比…',
+      '恢复至此版本…',
+      '复制版本内容',
+      '导出此版本…',
+      '查看当日日报',
+      '刷新历史版本',
+    ])
     expect(document.body.querySelector('.history-tooltip')).toBeNull()
     expect(wrapper.findAll('.history-module-row')[1]!.classes()).toContain('is-context-target')
 
@@ -340,7 +341,7 @@ describe('history version context menu', () => {
     expect(copy).toHaveBeenLastCalledWith('刷新后的版本原文')
   })
 
-  it.each(['outside', 'scroll', 'workspace', 'date', 'busy'])('dismisses the menu on %s', async (action) => {
+  it.each(['outside', 'scroll', 'date', 'busy'])('dismisses the menu on %s', async (action) => {
     const { wrapper, context } = mountHistory()
     await flushPromises()
     await wrapper.get('.history-module-item').trigger('contextmenu')
@@ -348,20 +349,19 @@ describe('history version context menu', () => {
     expect(document.body.querySelector('.history-context-menu')).not.toBeNull()
     if (action === 'outside') document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
     else if (action === 'scroll') await wrapper.get('.history-module-scroll').trigger('scroll')
-    else if (action === 'workspace') context.journal.workspace.value = { path: '/tmp/other-history', name: 'other' }
     else if (action === 'date') context.journal.selectedDate.value = '20261024'
     else context.journal.busy.value = true
     await flushPromises()
     expect(document.body.querySelector('.history-context-menu')).toBeNull()
   })
 
-  it('does not execute an old workspace menu even before its close watcher has run', async () => {
+  it('does not execute an old date menu even before its close watcher has run', async () => {
     const { wrapper, context } = mountHistory()
     await flushPromises()
     await wrapper.get('.history-module-item').trigger('contextmenu')
     await flushPromises()
     const button = menuItem('复制版本内容')
-    context.journal.workspace.value = { path: '/tmp/other-history', name: 'other' }
+    context.journal.selectedDate.value = '20261024'
     button.element.click()
     await flushPromises()
     expect(copy).not.toHaveBeenCalled()

@@ -30,13 +30,12 @@ export const uiPreferencesApi = {
     if (!isTauri()) return readPreviewPreferences()
     return normalizeUiPreferences(await invoke<unknown>('load_ui_preferences'))
   },
-  save: async (preferences: UiPreferences, workspacePath: string): Promise<void> => {
+  save: async (preferences: UiPreferences): Promise<void> => {
     const normalized = normalizeUiPreferences(preferences)
     if (!isTauri()) {
       writePreviewPreferences(normalized)
       return
     }
-    // 后端会再次校验工作空间路径，迟到的保存不会写进切换后的工作空间。
-    await invoke<void>('save_ui_preferences', { workspacePath, preferences: normalized })
+    await invoke<void>('save_ui_preferences', { preferences: normalized })
   },
 }

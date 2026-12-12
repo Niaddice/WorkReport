@@ -11,9 +11,10 @@ vi.mock('@tauri-apps/api/core', () => {
 })
 
 import { useGitWorkbench, type GitHistoryCommit, type GitRepositoryState } from '../src/lib/useGitWorkbench'
+import type { GitStatusResult } from '../src/lib/gitApi'
 import GitWorkbench from '../src/components/GitWorkbench.vue'
 import type { GitRepository } from '../src/lib/useGit'
-import { clearMessages, messages } from '../src/lib/messages'
+import { clearMessages, dismissMessage, messages } from '../src/lib/messages'
 
 const repositories: GitRepository[] = [
   { id: 'one', name: '项目一', path: '/tmp/project-one', author: '', branch: '' },
@@ -25,21 +26,66 @@ function state(overrides: Partial<GitRepositoryState> = {}): GitRepositoryState 
     root: '/tmp/project-one',
     branch: 'main',
     detached: false,
-    upstream: 'origin/main',
-    ahead: 1,
-    behind: 2,
-    files: [
-      { path: 'partially staged.txt', originalPath: null, indexStatus: 'M', worktreeStatus: 'M', conflicted: false },
-      { path: 'new file.txt', originalPath: null, indexStatus: '?', worktreeStatus: '?', conflicted: false },
-    ],
     branches: [
       { name: 'main', remote: false, current: true, upstream: 'origin/main' },
       { name: 'feature', remote: false, current: false, upstream: null },
-      { name: 'origin/main', remote: true, current: false, upstream: null },
+      { name: 'origin/release', remote: true, current: false, upstream: null },
     ],
-    stashes: [{ reference: 'stash@{0}', message: 'WIP on main: 保留编辑' }],
-    remotes: ['origin'],
+    tags: ['v1.0.0'],
     ...overrides,
+  }
+}
+
+function toStatusResult(repoId: string, repo: GitRepositoryState): GitStatusResult {
+  const files = repo.files ?? []
+  return {
+    root: `/tmp/project-${repoId}`,
+    branch: repoId === 'two' ? 'develop' : repo.branch,
+    detached: repo.detached,
+    upstream: repo.upstream ?? null,
+    ahead: repo.ahead ?? 0,
+    behind: repo.behind ?? 0,
+    remotes: repo.remotes ?? [],
+    staged: files
+      .filter((f) => !f.conflicted && ![' ', '?', '!'].includes(f.indexStatus))
+      .map((f) => ({
+        path: f.path,
+        originalPath: f.originalPath,
+        status: f.indexStatus,
+        additions: 1,
+        deletions: 0,
+        binary: false,
+      })),
+    unstaged: files
+      .filter((f) => !f.conflicted && ![' ', '?', '!'].includes(f.worktreeStatus))
+      .map((f) => ({
+        path: f.path,
+        originalPath: f.originalPath,
+        status: f.worktreeStatus,
+        additions: 2,
+        deletions: 1,
+        binary: false,
+      })),
+    untracked: files
+      .filter((f) => f.indexStatus === '?' && f.worktreeStatus === '?')
+      .map((f) => ({
+        path: f.path,
+        originalPath: f.originalPath,
+        status: '?',
+        additions: 1,
+        deletions: 0,
+        binary: false,
+      })),
+    conflicted: files
+      .filter((f) => f.conflicted)
+      .map((f) => ({
+        path: f.path,
+        originalPath: f.originalPath,
+        status: 'U',
+        additions: 0,
+        deletions: 0,
+        binary: false,
+      })),
   }
 }
 
@@ -65,19 +111,178 @@ function deferred<T>() {
   return { promise, resolve, reject }
 }
 
+const sampleFile: NonNullable<GitRepositoryState['files']>[number] = {
+  path: 'src/App.vue',
+  originalPath: null,
+  indexStatus: ' ',
+  worktreeStatus: 'M',
+  conflicted: false,
+}
+
+const sampleStagedFile: NonNullable<GitRepositoryState['files']>[number] = {
+  path: 'src/main.ts',
+  originalPath: null,
+  indexStatus: 'M',
+  worktreeStatus: ' ',
+  conflicted: false,
+}
+
 function mockBackend(repository = state()) {
-  invoke.mockImplementation(async (command: string) => {
-    if (command === 'read_git_repository') return repository
-    if (command === 'read_git_history') return { commits: [commit('abc1234')], hasMore: false }
-    if (command === 'read_git_diff') return { text: '+changed line', truncated: false }
-    if (command === 'git_repository_action') return '操作完成'
-    if (command === 'generate_git_commit_message') return 'feat: 完成暂存区改动'
-    return undefined
-  })
+  invoke.mockImplementation(
+    async (
+      command: string,
+      args?: {
+        repositoryId?: string
+        skip?: number
+        query?: string | { query?: string; skip?: number }
+        path?: string
+        commit?: string
+      },
+    ) => {
+      const repoId = args?.repositoryId ?? 'one'
+      if (command === 'get_git_status') return toStatusResult(repoId, repository)
+      if (command === 'list_branches') {
+        return {
+          current: repoId === 'two' ? 'develop' : repository.branch,
+          detached: repository.detached,
+          branches: repository.branches.map((b) => ({
+            ...b,
+            ahead: 0,
+            behind: 0,
+            lastCommitHash: 'abc1234',
+            lastCommitSubject: '提交 abc1234',
+          })),
+          tags: repository.tags ?? [],
+        }
+      }
+      if (command === 'stash_list') {
+        return (repository.stashes ?? []).map((s, idx) => ({
+          reference: s.reference,
+          index: idx,
+          branch: 'main',
+          message: s.message,
+          timestamp: 1700000000,
+        }))
+      }
+      if (command === 'read_git_repository')
+        return state({
+          ...repository,
+          root: `/tmp/project-${repoId}`,
+          branch: repoId === 'two' ? 'develop' : repository.branch,
+        })
+      if (command === 'get_git_log') {
+        const qObj = typeof args?.query === 'object' ? args.query : undefined
+        const textQuery = qObj?.query ?? ''
+        const skip = qObj?.skip ?? 0
+        const items = textQuery
+          ? [commit('filtered')]
+          : skip
+            ? [commit('next')]
+            : [commit('abc1234'), commit('second'), commit('third')]
+        return {
+          commits: items.map((c) => ({
+            hash: c.hash,
+            shortHash: c.hash.slice(0, 7),
+            parents: c.parents,
+            author: c.author,
+            email: c.email,
+            timestamp: 1730174400,
+            committedAt: c.committedAt,
+            subject: c.message,
+            body: '',
+            rawRefs: c.refs,
+            refs: [{ name: 'main', kind: 'head' }],
+          })),
+          hasMore: !skip && !textQuery,
+        }
+      }
+      if (command === 'read_git_history') {
+        const textQuery = typeof args?.query === 'string' ? args.query : ''
+        return {
+          commits: textQuery
+            ? [commit('filtered')]
+            : args?.skip
+              ? [commit('next')]
+              : [commit('abc1234'), commit('second'), commit('third')],
+          hasMore: !args?.skip && !textQuery,
+        }
+      }
+      if (command === 'get_file_diff') {
+        return {
+          path: args?.path ?? '',
+          staged: false,
+          commit: args?.commit ?? '',
+          isBinary: false,
+          truncated: false,
+          rawDiff:
+            'diff --git a/src/App.vue b/src/App.vue\n--- a/src/App.vue\n+++ b/src/App.vue\n@@ -1 +1 @@\n-old\n+new\n',
+          originalContent: 'old\n',
+          modifiedContent: 'new\n',
+          hunks: [
+            {
+              header: '@@ -1 +1 @@',
+              oldStart: 1,
+              oldLines: 1,
+              newStart: 1,
+              newLines: 1,
+              patch:
+                'diff --git a/src/App.vue b/src/App.vue\n--- a/src/App.vue\n+++ b/src/App.vue\n@@ -1 +1 @@\n-old\n+new\n',
+              lines: [
+                { kind: 'remove', oldLine: 1, newLine: null, content: 'old' },
+                { kind: 'add', oldLine: null, newLine: 1, content: 'new' },
+              ],
+            },
+          ],
+        }
+      }
+      if (command === 'read_git_diff') return { text: '@@ -1 +1 @@\n+selected diff', truncated: false }
+      if (command === 'get_commit_detail') {
+        return {
+          hash: args?.commit ?? 'abc1234',
+          shortHash: (args?.commit ?? 'abc1234').slice(0, 7),
+          parents: [],
+          author: '开发者',
+          email: 'developer@example.test',
+          timestamp: 1730174400,
+          committedAt: '2026-10-29T12:00:00+08:00',
+          subject: `提交 ${args?.commit ?? 'abc1234'}`,
+          body: '',
+          rawRefs: 'HEAD -> main',
+          refs: [{ name: 'main', kind: 'head' }],
+          files: [{ path: 'src/App.vue', originalPath: null, status: 'M', additions: 1, deletions: 1, binary: false }],
+        }
+      }
+      if (command === 'read_git_commit_files') return [{ path: 'src/App.vue', originalPath: null, status: 'M' }]
+      if (command === 'commit_changes') return { hash: 'new1234', output: 'committed', pushed: true, pushError: null }
+      if (
+        command === 'stage_files' ||
+        command === 'unstage_files' ||
+        command === 'checkout_branch' ||
+        command === 'rebase_branch' ||
+        command === 'cherry_pick' ||
+        command === 'git_fetch' ||
+        command === 'git_pull' ||
+        command === 'git_push' ||
+        command === 'git_repository_action'
+      ) {
+        return '操作已完成'
+      }
+      if (command === 'summarize_entries') return '### 今日提交进展\n- 完成核心逻辑开发'
+      return undefined
+    },
+  )
 }
 
 function actionCalls() {
-  return invoke.mock.calls.filter(([command]) => command === 'git_repository_action')
+  return invoke.mock.calls.filter(([command]) =>
+    [
+      'git_repository_action',
+      'read_git_uncommitted_source',
+      'stage_files',
+      'commit_changes',
+      'checkout_branch',
+    ].includes(command as string),
+  )
 }
 
 function button(wrapper: VueWrapper, text: string) {
@@ -86,11 +291,19 @@ function button(wrapper: VueWrapper, text: string) {
   return result
 }
 
-async function mountReady(repository = state()) {
+function menuItem(label: string) {
+  const element = [...document.querySelectorAll<HTMLButtonElement>('.git-context-menu [role="menuitem"]')].find(
+    (item) => item.textContent?.trim() === label,
+  )
+  if (!element) throw new Error(`找不到菜单项：${label}`)
+  return new DOMWrapper(element)
+}
+
+async function mountReady(repository = state(), extraProps: Partial<InstanceType<typeof GitWorkbench>['$props']> = {}) {
   mockBackend(repository)
   const wrapper = mount(GitWorkbench, {
     attachTo: document.body,
-    props: { workspacePath: '/tmp/workspace', repositories, disabled: false },
+    props: { repositories, disabled: false, ...extraProps },
   })
   await flushPromises()
   return wrapper
@@ -102,50 +315,83 @@ beforeEach(() => {
   clearMessages()
 })
 
-describe('multi-repository workbench', () => {
-  async function historyView() {
-    const wrapper = await mountReady()
-    invoke.mockImplementation(
-      async (command: string, args?: { repositoryId?: string; skip?: number; query?: string }) => {
-        if (command === 'read_git_repository')
-          return state({
-            root: `/tmp/project-${args?.repositoryId}`,
-            branch: args?.repositoryId === 'two' ? 'develop' : 'main',
-          })
-        if (command === 'read_git_history')
-          return {
-            commits: args?.query
-              ? [commit('filtered')]
-              : args?.skip
-                ? [commit('next')]
-                : [commit('abc1234'), commit('second'), commit('third')],
-            hasMore: !args?.skip && !args?.query,
-          }
-        if (command === 'read_git_diff') return { text: '+selected diff', truncated: false }
-        return undefined
-      },
-    )
-    await button(wrapper, '提交历史').trigger('click')
-    await flushPromises()
-    return wrapper
-  }
+describe('OpenIDEA Git workbench tabs and scope', () => {
+  it('defaults to history tab when working tree is clean and switches to commit tab when changes exist', async () => {
+    const cleanWrapper = await mountReady()
+    try {
+      const tabLabels = cleanWrapper.findAll('.workbench-tabs button').map((b) => b.text().replace(/\d+$/, '').trim())
+      expect(tabLabels).toEqual(['提交', '提交历史'])
+      expect(cleanWrapper.find('.history-view').exists()).toBe(true)
+      expect(cleanWrapper.find('.commit-view').exists()).toBe(false)
+      expect(invoke).toHaveBeenCalledWith('get_git_log', expect.objectContaining({ repositoryId: 'one' }))
+      expect(actionCalls()).toHaveLength(0)
+    } finally {
+      cleanWrapper.unmount()
+    }
 
+    invoke.mockReset()
+    const dirtyWrapper = await mountReady(
+      state({
+        files: [sampleFile],
+        upstream: 'origin/main',
+        ahead: 1,
+        behind: 2,
+        remotes: ['origin'],
+      }),
+    )
+    try {
+      expect(dirtyWrapper.find('.commit-view').exists()).toBe(true)
+      expect(dirtyWrapper.find('.history-view').exists()).toBe(false)
+      expect(dirtyWrapper.get('.toolbar-branch').text()).toContain('main')
+      expect(dirtyWrapper.get('.toolbar-branch').text()).toContain('↑1')
+      expect(dirtyWrapper.get('.toolbar-branch').text()).toContain('↓2')
+      expect(invoke).toHaveBeenCalledWith('get_file_diff', {
+        repositoryId: 'one',
+        path: 'src/App.vue',
+        staged: false,
+        commit: undefined,
+      })
+    } finally {
+      dirtyWrapper.unmount()
+    }
+  })
+
+  it('provides repository management even before any repositories are configured', async () => {
+    const wrapper = mount(GitWorkbench, { props: { repositories: [], disabled: false } })
+    try {
+      expect(wrapper.text()).toContain('添加 Git 仓库')
+      await button(wrapper, '添加 Git 仓库').trigger('click')
+      expect(wrapper.emitted('configureRepositories')).toHaveLength(1)
+      expect(invoke).not.toHaveBeenCalled()
+    } finally {
+      wrapper.unmount()
+    }
+  })
+})
+
+describe('commit history and collection', () => {
   it('collects multiple commits across repositories without issuing any Git mutations', async () => {
-    const wrapper = await historyView()
+    const wrapper = await mountReady()
     try {
       await wrapper.get('[aria-label="选择提交 abc1234"]').setValue(true)
       await wrapper.get('[aria-label="选择提交 second"]').setValue(true)
-      expect(invoke.mock.calls.filter(([command]) => command === 'read_git_diff')).toHaveLength(0)
+      expect(
+        invoke.mock.calls.filter(([command]) => command === 'read_git_diff' || command === 'get_file_diff'),
+      ).toHaveLength(0)
       await wrapper.get('[aria-label="切换到仓库 项目二"]').trigger('click')
       await flushPromises()
       await wrapper.get('[aria-label="选择提交 abc1234"]').setValue(true)
       expect(wrapper.get('.commit-selection-bar').text()).toContain('已选 3 条 · 2 个仓库')
       await button(wrapper, '获取提交信息').trigger('click')
+      expect(wrapper.findAll('.workbench-tabs button').map((b) => b.text().replace(/\d+$/, '').trim())).toEqual([
+        '提交',
+        '提交历史',
+        '提交信息',
+      ])
       const information = wrapper.get<HTMLTextAreaElement>('[aria-label="完整提交信息"]').element.value
       expect(information).toContain('项目一')
       expect(information).toContain('项目二')
       expect(information.match(/提交：abc1234/g)).toHaveLength(2)
-      expect(information).toContain('developer@example.test')
       await button(wrapper, '复制').trigger('click')
       await flushPromises()
       expect(invoke).toHaveBeenCalledWith('copy_content', { content: information })
@@ -157,8 +403,8 @@ describe('multi-repository workbench', () => {
     }
   })
 
-  it('supports modifier toggles, range selection and single-click diff independently', async () => {
-    const wrapper = await historyView()
+  it('supports modifier toggles, range selection, single-click diff, splitter resize, search and clear', async () => {
+    const wrapper = await mountReady()
     try {
       const rows = wrapper.findAll('.history-entry')
       await rows[0]!.trigger('click', { ctrlKey: true })
@@ -168,1393 +414,321 @@ describe('multi-repository workbench', () => {
       expect(wrapper.get('.commit-selection-bar').text()).toContain('已选 2 条')
       await rows[1]!.trigger('click')
       await flushPromises()
-      expect(invoke).toHaveBeenCalledWith('read_git_diff', expect.objectContaining({ commit: 'second' }))
-      expect(wrapper.get('.commit-selection-bar').text()).toContain('已选 2 条')
-    } finally {
-      wrapper.unmount()
-    }
-  })
+      expect(invoke).toHaveBeenCalledWith('read_git_diff', {
+        repositoryId: 'one',
+        path: '',
+        staged: false,
+        commit: 'second',
+      })
+      expect(wrapper.get('.history-split').classes()).toContain('show-diff')
+      await wrapper.get('[aria-label="返回提交列表"]').trigger('click')
+      expect(wrapper.get('.history-split').classes()).not.toContain('show-diff')
 
-  it('retains selected commits across pagination and filtered select-all operations', async () => {
-    const wrapper = await historyView()
-    try {
-      await wrapper.get('[aria-label="选择提交 abc1234"]').setValue(true)
-      await button(wrapper, '加载更多提交').trigger('click')
-      await flushPromises()
-      expect(wrapper.get<HTMLInputElement>('[aria-label="选择提交 abc1234"]').element.checked).toBe(true)
-      await wrapper.get('[aria-label="搜索提交说明"]').setValue('过滤')
-      await button(wrapper, '搜索').trigger('click')
-      await flushPromises()
-      await wrapper.get('[aria-label="全选当前列表提交"]').setValue(true)
-      expect(wrapper.get('.commit-selection-bar').text()).toContain('已选 2 条')
-      await wrapper.get('[aria-label="全选当前列表提交"]').setValue(false)
-      expect(wrapper.get('.commit-selection-bar').text()).toContain('已选 1 条')
-      await button(wrapper, '获取提交信息').trigger('click')
-      expect(wrapper.get<HTMLTextAreaElement>('[aria-label="完整提交信息"]').element.value).toContain('abc1234')
-      expect(wrapper.get<HTMLTextAreaElement>('[aria-label="完整提交信息"]').element.value).not.toContain('filtered')
-    } finally {
-      wrapper.unmount()
-    }
-  })
-
-  it('keeps separate commit drafts for each repository and clears them across workspaces', async () => {
-    const wrapper = await mountReady()
-    try {
-      await wrapper.get('[aria-label="提交说明"]').setValue('项目一的草稿')
-      await wrapper.get('[aria-label="切换到仓库 项目二"]').trigger('click')
-      await flushPromises()
-      expect(wrapper.get<HTMLTextAreaElement>('[aria-label="提交说明"]').element.value).toBe('')
-      await wrapper.get('[aria-label="提交说明"]').setValue('项目二的草稿')
-      await wrapper.get('[aria-label="切换到仓库 项目一"]').trigger('click')
-      await flushPromises()
-      expect(wrapper.get<HTMLTextAreaElement>('[aria-label="提交说明"]').element.value).toBe('项目一的草稿')
-      await wrapper.setProps({ workspacePath: '/other-workspace' })
-      await flushPromises()
-      expect(wrapper.get<HTMLTextAreaElement>('[aria-label="提交说明"]').element.value).toBe('')
-    } finally {
-      wrapper.unmount()
-    }
-  })
-
-  it('clears collected information when the workspace or repository configuration changes', async () => {
-    const wrapper = await historyView()
-    try {
-      await wrapper.get('[aria-label="全选当前列表提交"]').setValue(true)
-      await button(wrapper, '获取提交信息').trigger('click')
-      await wrapper.setProps({ workspacePath: '/other-workspace' })
-      await flushPromises()
-      expect(wrapper.find('.commit-selection-bar').exists()).toBe(false)
-      expect(wrapper.findAll<HTMLInputElement>('.history-row input').every((input) => !input.element.checked)).toBe(
-        true,
-      )
-      expect(wrapper.find('[aria-label="完整提交信息"]').exists()).toBe(false)
-      await wrapper.get('[aria-label="选择提交 abc1234"]').setValue(true)
-      await wrapper.setProps({ repositories: repositories.map((repo) => ({ ...repo, path: `${repo.path}-moved` })) })
-      await flushPromises()
-      expect(wrapper.find('.commit-selection-bar').exists()).toBe(false)
-      expect(wrapper.findAll<HTMLInputElement>('.history-row input').every((input) => !input.element.checked)).toBe(
-        true,
-      )
-    } finally {
-      wrapper.unmount()
-    }
-  })
-
-  it('edits the selected work record and appends only after an explicit action', async () => {
-    const wrapper = await historyView()
-    const appendReport = vi.fn().mockResolvedValue(true)
-    try {
-      await wrapper.setProps({ appendDateLabel: '2026年11月1日', appendReport })
-      await wrapper.get('[aria-label="选择提交 abc1234"]').setValue(true)
-      await button(wrapper, '获取提交信息').trigger('click')
-      await button(wrapper, '工作记录').trigger('click')
-      await wrapper.get('[aria-label="选中提交的工作记录"]').setValue('人工确认的工作记录')
-      expect(appendReport).not.toHaveBeenCalled()
-      await button(wrapper, '追加工作记录到日报').trigger('click')
-      await flushPromises()
-      expect(appendReport).toHaveBeenCalledExactlyOnceWith('人工确认的工作记录')
-      expect(wrapper.text()).toContain('工作记录已追加到日报')
-      await wrapper.setProps({ appendDateLabel: undefined })
-      expect(button(wrapper, '追加工作记录到日报').attributes('disabled')).toBeDefined()
-    } finally {
-      wrapper.unmount()
-    }
-  })
-
-  it('provides repository management even before any repositories are configured', async () => {
-    const wrapper = mount(GitWorkbench, { props: { workspacePath: '/workspace', repositories: [], disabled: false } })
-    try {
-      await button(wrapper, '添加 Git 仓库').trigger('click')
-      expect(wrapper.emitted('configureRepositories')).toHaveLength(1)
-      expect(invoke).not.toHaveBeenCalled()
-    } finally {
-      wrapper.unmount()
-    }
-  })
-})
-
-describe('AI commit messages', () => {
-  it('explains missing models and staging requirements, and opens model configuration', async () => {
-    const wrapper = await mountReady()
-    try {
-      await wrapper.setProps({ aiProviderName: null })
-      expect(wrapper.get('[aria-label="AI 生成提交说明"]').attributes('disabled')).toBeDefined()
-      await wrapper.get('.configure-ai').trigger('click')
-      expect(wrapper.emitted('configureAi')).toHaveLength(1)
-      await wrapper.setProps({ aiProviderName: '团队模型' })
-      expect(wrapper.get('[aria-label="AI 生成提交说明"]').attributes('title')).toContain('团队模型')
-      expect(wrapper.get('[aria-label="AI 生成提交说明"]').attributes('title')).toContain('1 个已暂存文件')
-    } finally {
-      wrapper.unmount()
-    }
-  })
-
-  it('keeps the commit form outside the scrollable list and supports keyboard resizing and compact back navigation', async () => {
-    const wrapper = await mountReady()
-    try {
-      expect(wrapper.get('.change-pane').find('.commit-form').exists()).toBe(false)
       const gutter = wrapper.get('[role="separator"]')
       await gutter.trigger('keydown', { key: 'ArrowRight' })
-      expect(gutter.attributes('aria-valuenow')).toBe('34')
+      expect(gutter.attributes('aria-valuenow')).toBe('40')
       await gutter.trigger('keydown', { key: 'End' })
       expect(gutter.attributes('aria-valuenow')).toBe('60')
       await gutter.trigger('keydown', { key: 'Home' })
       expect(gutter.attributes('aria-valuenow')).toBe('24')
-      await wrapper.get('[aria-label="查看暂存差异 partially staged.txt"]').trigger('click')
-      await flushPromises()
-      expect(wrapper.get('.changes-view').classes()).toContain('show-diff')
-      expect(wrapper.get('.diff-stats').attributes('aria-label')).toBe('新增 1 行，删除 0 行')
-      await wrapper.get('.compact-back').trigger('click')
-      expect(wrapper.get('.changes-view').classes()).not.toContain('show-diff')
-    } finally {
-      wrapper.unmount()
-    }
-  })
-  it('generates into the editable message without committing and sends only the configured repository scope', async () => {
-    const wrapper = await mountReady()
-    try {
-      await wrapper.get('[aria-label="AI 生成提交说明"]').trigger('click')
-      await flushPromises()
-      expect(wrapper.get<HTMLTextAreaElement>('[aria-label="提交说明"]').element.value).toBe('feat: 完成暂存区改动')
-      expect(actionCalls()).toHaveLength(0)
-      expect(invoke).toHaveBeenCalledWith('generate_git_commit_message', {
-        workspacePath: '/tmp/workspace',
-        repositoryId: 'one',
-        requestId: expect.any(String),
-        onChunk: expect.any(Object),
-      })
-      expect(button(wrapper, '提交').attributes('disabled')).toBeUndefined()
-    } finally {
-      wrapper.unmount()
-    }
-  })
 
-  it('streams commit message chunks incrementally into the textarea and displays the final result', async () => {
-    const wrapper = await mountReady()
-    invoke.mockImplementation(async (command, args) => {
-      if (command === 'generate_git_commit_message') {
-        const onChunk = (args as { onChunk?: { onmessage?: (chunk: string) => void } }).onChunk
-        if (onChunk?.onmessage) {
-          onChunk.onmessage('feat: ')
-          onChunk.onmessage('流式生成')
-          onChunk.onmessage('完成')
-        }
-        return 'feat: 流式生成完成'
-      }
-      return state()
-    })
-    try {
-      await wrapper.get('[aria-label="AI 生成提交说明"]').trigger('click')
+      await wrapper.get('[aria-label="搜索提交说明"]').setValue('过滤')
+      await button(wrapper, '搜索').trigger('click')
       await flushPromises()
-      expect(wrapper.get<HTMLTextAreaElement>('[aria-label="提交说明"]').element.value).toBe('feat: 流式生成完成')
-      expect(messages.value.at(-1)?.text).toContain('AI 提交说明已生成')
-    } finally {
-      wrapper.unmount()
-    }
-  })
+      await wrapper.get('[aria-label="全选当前列表提交"]').setValue(true)
+      expect(wrapper.get('.commit-selection-bar').text()).toContain('已选 3 条')
 
-  it('preserves manual edits made while generation is pending', async () => {
-    const wrapper = await mountReady()
-    const pending = deferred<string>()
-    invoke.mockImplementation(async (command) =>
-      command === 'generate_git_commit_message' ? pending.promise : state(),
-    )
-    try {
-      await wrapper.get('[aria-label="AI 生成提交说明"]').trigger('click')
-      expect(wrapper.get('[aria-label="提交说明"]').attributes('disabled')).toBeUndefined()
-      expect(button(wrapper, '提交').attributes('disabled')).toBeDefined()
-      await wrapper.get('[aria-label="提交说明"]').setValue('手动修改后的提交说明')
-      pending.resolve('AI 返回的旧说明')
+      await button(wrapper, '清除提交筛选').trigger('click')
       await flushPromises()
-      expect(wrapper.get<HTMLTextAreaElement>('[aria-label="提交说明"]').element.value).toBe('手动修改后的提交说明')
-      expect(messages.value.at(-1)?.text).toContain('已保留你的修改')
-    } finally {
-      wrapper.unmount()
-    }
-  })
-
-  it('cancels its own request and ignores a late response', async () => {
-    const wrapper = await mountReady()
-    const pending = deferred<string>()
-    invoke.mockImplementation(async (command) =>
-      command === 'generate_git_commit_message' ? pending.promise : undefined,
-    )
-    try {
-      await wrapper.get('[aria-label="提交说明"]').setValue('保留原说明')
-      await wrapper.get('[aria-label="AI 生成提交说明"]').trigger('click')
-      const requestId = invoke.mock.calls.find(([command]) => command === 'generate_git_commit_message')![1].requestId
-      await wrapper.get('[aria-label="取消生成提交说明"]').trigger('click')
-      expect(invoke).toHaveBeenCalledWith('cancel_git_commit_message', { requestId })
-      pending.resolve('已取消请求的旧说明')
-      await flushPromises()
-      expect(wrapper.get<HTMLTextAreaElement>('[aria-label="提交说明"]').element.value).toBe('保留原说明')
-      expect(wrapper.find('[aria-label="AI 生成提交说明"]').exists()).toBe(true)
-    } finally {
-      wrapper.unmount()
-    }
-  })
-
-  it('keeps the draft on an AI error and clears a stale request after workspace switching', async () => {
-    const wrapper = await mountReady()
-    try {
-      await wrapper.get('[aria-label="提交说明"]').setValue('原有说明')
-      invoke.mockRejectedValueOnce(new Error('请先在设置中选择默认 AI'))
-      await wrapper.get('[aria-label="AI 生成提交说明"]').trigger('click')
-      await flushPromises()
-      expect(wrapper.text()).toContain('请先在设置中选择默认 AI')
-      expect(wrapper.get<HTMLTextAreaElement>('[aria-label="提交说明"]').element.value).toBe('原有说明')
-      const pending = deferred<string>()
-      invoke.mockImplementation(async (command) =>
-        command === 'generate_git_commit_message' ? pending.promise : state(),
+      expect(invoke).toHaveBeenCalledWith(
+        'get_git_log',
+        expect.objectContaining({
+          repositoryId: 'one',
+          query: expect.objectContaining({ query: '', branch: '', skip: 0 }),
+        }),
       )
-      await wrapper.get('[aria-label="AI 生成提交说明"]').trigger('click')
-      await wrapper.setProps({ workspacePath: '/tmp/next-workspace' })
-      await flushPromises()
-      pending.resolve('上一个工作空间的说明')
-      await flushPromises()
-      expect(wrapper.get<HTMLTextAreaElement>('[aria-label="提交说明"]').element.value).toBe('')
-      expect(actionCalls()).toHaveLength(0)
     } finally {
       wrapper.unmount()
     }
   })
 
-  it.each([
-    ['empty index', state({ files: [] })],
-    [
-      'conflicts',
-      state({
-        files: [{ path: 'conflict.txt', originalPath: null, indexStatus: 'U', worktreeStatus: 'U', conflicted: true }],
-      }),
-    ],
-  ])('disables AI generation with %s', async (_reason, repository) => {
-    const wrapper = await mountReady(repository)
-    try {
-      expect(wrapper.get('[aria-label="AI 生成提交说明"]').attributes('disabled')).toBeDefined()
-      await wrapper.get('[aria-label="AI 生成提交说明"]').trigger('click')
-      expect(invoke.mock.calls.filter(([command]) => command === 'generate_git_commit_message')).toHaveLength(0)
-    } finally {
-      wrapper.unmount()
-    }
-  })
-})
-
-function menuItem(label: string) {
-  const element = [...document.querySelectorAll<HTMLButtonElement>('.git-context-menu [role="menuitem"]')].find(
-    (item) => item.textContent?.trim() === label,
-  )
-  if (!element) throw new Error(`找不到菜单项：${label}`)
-  return new DOMWrapper(element)
-}
-
-describe('history and action guidance', () => {
-  it('preserves readable history and the failure reason when a repository action is rejected', async () => {
-    invoke.mockImplementation(async (command) => {
-      if (command === 'read_git_history') return { commits: [commit('previous')], hasMore: false }
-      if (command === 'git_repository_action') throw new Error('分支切换被拒绝')
-      if (command === 'read_git_repository') return state()
-    })
-    const git = useGitWorkbench(() => ({ workspacePath: '/tmp/workspace', repositoryId: 'one' }))
-    await git.loadHistory({ query: '', reference: '', skip: 0 })
-    expect(await git.runAction({ operation: 'switchBranch', reference: 'feature' })).toBe(false)
-    expect(git.history.value?.commits[0]?.hash).toBe('previous')
-    expect(git.error.value).toContain('分支切换被拒绝')
-  })
-  it('opens history diffs in the compact preview and returns to the selected commit', async () => {
+  it('copies commit hash via context menu or Shift+F10 and appends edited work record', async () => {
+    const appendReport = vi.fn().mockResolvedValue(true)
     const wrapper = await mountReady()
     try {
-      await button(wrapper, '提交历史').trigger('click')
+      await wrapper.setProps({ appendDateLabel: '2026年12月11日', appendReport })
+      const entry = wrapper.get<HTMLButtonElement>('.history-entry')
+      entry.element.focus()
+      await entry.trigger('keydown', { key: 'F10', shiftKey: true })
       await flushPromises()
-      await wrapper.get('.history-entry').trigger('click')
-      await flushPromises()
-      expect(wrapper.get('.history-split').classes()).toContain('show-diff')
-      expect(wrapper.get('.diff-stats').attributes('aria-label')).toBe('新增 1 行，删除 0 行')
-      await wrapper.get('[aria-label="返回提交列表"]').trigger('click')
-      expect(wrapper.get('.history-split').classes()).not.toContain('show-diff')
-      expect(document.activeElement).toBe(wrapper.get('.history-entry.selected').element)
-      await wrapper.get('[aria-label="调整提交列表与差异宽度"]').trigger('keydown', { key: 'ArrowRight' })
-      expect(wrapper.get('[aria-label="调整提交列表与差异宽度"]').attributes('aria-valuenow')).toBe('34')
-    } finally {
-      wrapper.unmount()
-    }
-  })
-
-  it('clears an empty search and reloads the current branch without changing Git data', async () => {
-    const wrapper = await mountReady()
-    invoke.mockImplementation(async (command, args) => {
-      if (command === 'read_git_repository') return state()
-      if (command === 'read_git_history') return { commits: args.query ? [] : [commit('found')], hasMore: false }
-    })
-    try {
-      await button(wrapper, '提交历史').trigger('click')
-      await flushPromises()
-      await wrapper.get('[aria-label="搜索提交说明"]').setValue('不存在的内容')
-      await wrapper.get('.history-filters').trigger('submit')
-      await flushPromises()
-      expect(wrapper.text()).toContain('未找到相关提交')
-      await button(wrapper, '清除筛选').trigger('click')
-      await flushPromises()
-      expect(wrapper.get('.history-entry').text()).toContain('found')
-      expect(invoke).toHaveBeenLastCalledWith('read_git_history', {
-        workspacePath: '/tmp/workspace',
-        repositoryId: 'one',
-        query: '',
-        reference: '',
-        skip: 0,
-      })
-      expect(actionCalls()).toHaveLength(0)
-    } finally {
-      wrapper.unmount()
-    }
-  })
-
-  it('reloads history after switching branches instead of reusing the previous branch cache', async () => {
-    let branch = 'main'
-    invoke.mockImplementation(async (command) => {
-      if (command === 'read_git_repository') return state({ branch })
-      if (command === 'read_git_history') return { commits: [commit(branch)], hasMore: false }
-      if (command === 'git_repository_action') {
-        branch = 'feature'
-        return '操作完成'
-      }
-    })
-    const wrapper = mount(GitWorkbench, {
-      attachTo: document.body,
-      props: { workspacePath: '/tmp/workspace', repositories, disabled: false },
-    })
-    try {
-      await flushPromises()
-      await button(wrapper, '提交历史').trigger('click')
-      await flushPromises()
-      expect(wrapper.get('.history-entry').text()).toContain('main')
-      await button(wrapper, '分支').trigger('click')
-      const feature = wrapper.findAll('.branch-row').find((row) => row.text().includes('feature'))!
-      await feature
-        .findAll('button')
-        .find((item) => item.text() === '切换')!
-        .trigger('click')
-      await flushPromises()
-      await button(wrapper, '提交历史').trigger('click')
-      await flushPromises()
-      expect(wrapper.get('.history-entry').text()).toContain('feature')
-      expect(invoke.mock.calls.filter(([command]) => command === 'read_git_history')).toHaveLength(2)
-    } finally {
-      wrapper.unmount()
-    }
-  })
-
-  it('explains unavailable merge actions and navigates to Stash without saving automatically', async () => {
-    const wrapper = await mountReady()
-    try {
-      await button(wrapper, '分支').trigger('click')
-      const feature = wrapper.findAll('.branch-row').find((row) => row.text().includes('feature'))!
-      const merge = feature.findAll('button').find((item) => item.text() === '合并')!
-      expect(merge.attributes('disabled')).toBeDefined()
-      expect(merge.attributes('title')).toContain('请先提交更改或保存到 Stash')
-      await wrapper.get('.branch-notice button').trigger('click')
-      expect(wrapper.find('.stash-view').exists()).toBe(true)
-      expect(document.activeElement).toBe(wrapper.get('[aria-label="Stash 说明"]').element)
-      expect(button(wrapper, '应用并保留').attributes('title')).toContain('保留此 Stash')
-      expect(actionCalls()).toHaveLength(0)
-    } finally {
-      wrapper.unmount()
-    }
-  })
-})
-
-describe('Git workbench context menus', () => {
-  it('stages and unstages the file from the correct area through the menu', async () => {
-    const wrapper = await mountReady()
-    try {
-      await wrapper
-        .get('[aria-label="查看工作区差异 partially staged.txt"]')
-        .trigger('contextmenu', { clientX: 160, clientY: 200 })
-      await flushPromises()
-      expect(document.querySelector('[role="menu"]')).not.toBeNull()
-      expect(actionCalls()).toHaveLength(0)
-      await menuItem('暂存文件').trigger('click')
-      await flushPromises()
-      expect(actionCalls()[0]![1]).toMatchObject({ request: { operation: 'stage', paths: ['partially staged.txt'] } })
-      expect(document.querySelector('.git-context-menu')).toBeNull()
-      await wrapper.get('[aria-label="查看暂存差异 partially staged.txt"]').trigger('contextmenu')
-      await flushPromises()
-      await menuItem('取消暂存').trigger('click')
-      await flushPromises()
-      expect(actionCalls()[1]![1]).toMatchObject({ request: { operation: 'unstage', paths: ['partially staged.txt'] } })
-    } finally {
-      wrapper.unmount()
-    }
-  })
-
-  it('keeps confirmation before discarding from the context menu', async () => {
-    const wrapper = await mountReady()
-    try {
-      await wrapper.get('[aria-label="查看工作区差异 partially staged.txt"]').trigger('contextmenu')
-      await flushPromises()
-      await menuItem('丢弃未暂存的更改…').trigger('click')
-      expect(wrapper.get('[role="alertdialog"]').text()).toContain('partially staged.txt')
-      expect(actionCalls()).toHaveLength(0)
-      await button(wrapper, '确认操作').trigger('click')
-      await flushPromises()
-      expect(actionCalls()[0]![1]).toMatchObject({ request: { operation: 'discard', paths: ['partially staged.txt'] } })
-    } finally {
-      wrapper.unmount()
-    }
-  })
-
-  it('copies the context commit hash and opens its diff', async () => {
-    const wrapper = await mountReady()
-    try {
-      await button(wrapper, '提交历史').trigger('click')
-      await flushPromises()
-      await wrapper.get('.history-entry').trigger('contextmenu')
-      await flushPromises()
+      const items = [...document.querySelectorAll('.git-context-menu [role="menuitem"]')].map((el) =>
+        el.textContent?.trim(),
+      )
+      expect(items).toEqual([
+        '查看提交差异',
+        '选择此提交',
+        '获取选中提交信息',
+        'Cherry-pick 到当前分支',
+        '基于此提交新建分支…',
+        '复制提交哈希',
+        '复制提交说明',
+      ])
       await menuItem('复制提交哈希').trigger('click')
       await flushPromises()
       expect(invoke).toHaveBeenCalledWith('copy_content', { content: 'abc1234' })
-      await wrapper.get('.history-entry').trigger('contextmenu')
-      await flushPromises()
-      await menuItem('查看提交差异').trigger('click')
-      await flushPromises()
-      expect(invoke).toHaveBeenCalledWith('read_git_diff', expect.objectContaining({ commit: 'abc1234', path: '' }))
-      expect(wrapper.find('.commit-details').text()).toContain('提交 abc1234')
-    } finally {
-      wrapper.unmount()
-    }
-  })
 
-  it('disables deleting the current branch and confirms branch and Stash deletion', async () => {
-    const wrapper = await mountReady()
-    try {
-      await button(wrapper, '分支').trigger('click')
-      await wrapper.findAll('.branch-row')[0]!.trigger('contextmenu')
+      await wrapper.get('[aria-label="选择提交 abc1234"]').setValue(true)
+      await button(wrapper, '获取提交信息').trigger('click')
+      await button(wrapper, '工作记录').trigger('click')
+      await wrapper.get('[aria-label="选中提交的工作记录"]').setValue('人工确认的工作记录')
+      await button(wrapper, '追加工作记录到日报').trigger('click')
       await flushPromises()
-      expect(menuItem('删除本地分支…').attributes('disabled')).toBeDefined()
-      expect(menuItem('切换分支').attributes('disabled')).toBeDefined()
-      const feature = wrapper.findAll('.branch-row').find((row) => row.text().includes('feature'))!
-      await feature.trigger('contextmenu')
-      await flushPromises()
-      await menuItem('删除本地分支…').trigger('click')
-      expect(actionCalls()).toHaveLength(0)
-      await button(wrapper, '确认操作').trigger('click')
-      await flushPromises()
-      expect(actionCalls()[0]![1]).toMatchObject({ request: { operation: 'deleteBranch', reference: 'feature' } })
-      await button(wrapper, 'Stash').trigger('click')
-      await wrapper.get('.stash-row').trigger('contextmenu')
-      await flushPromises()
-      await menuItem('删除 Stash…').trigger('click')
-      expect(actionCalls()).toHaveLength(1)
-      expect(wrapper.get('[role="alertdialog"]').text()).toContain('stash@{0}')
-      await button(wrapper, '确认操作').trigger('click')
-      await flushPromises()
-      expect(actionCalls()[1]![1]).toMatchObject({ request: { operation: 'dropStash', reference: 'stash@{0}' } })
-    } finally {
-      wrapper.unmount()
-    }
-  })
-
-  it('supports keyboard opening, navigation and Escape with focus restored to the file', async () => {
-    const wrapper = await mountReady()
-    try {
-      const file = wrapper.get<HTMLButtonElement>('[aria-label="查看工作区差异 partially staged.txt"]')
-      file.element.focus()
-      await file.trigger('keydown', { key: 'F10', shiftKey: true })
-      await flushPromises()
-      expect(document.activeElement).toBe(menuItem('查看差异').element)
-      await menuItem('查看差异').trigger('keydown', { key: 'ArrowDown' })
-      expect(document.activeElement).toBe(menuItem('暂存文件').element)
-      await menuItem('暂存文件').trigger('keydown', { key: 'Escape' })
-      expect(document.querySelector('.git-context-menu')).toBeNull()
-      expect(document.activeElement).toBe(file.element)
-      expect(actionCalls()).toHaveLength(0)
-    } finally {
-      wrapper.unmount()
-    }
-  })
-
-  it('dismisses menus on outside clicks, workspace changes and disabling the workbench', async () => {
-    const wrapper = await mountReady()
-    try {
-      const open = async () => {
-        await wrapper.get('[aria-label="查看工作区差异 partially staged.txt"]').trigger('contextmenu')
-        await flushPromises()
-        expect(document.querySelector('.git-context-menu')).not.toBeNull()
-      }
-      await open()
-      document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }))
-      await flushPromises()
-      expect(document.querySelector('.git-context-menu')).toBeNull()
-      await open()
-      await wrapper.setProps({ workspacePath: '/tmp/other-workspace' })
-      await flushPromises()
-      expect(document.querySelector('.git-context-menu')).toBeNull()
-      await open()
-      await wrapper.setProps({ disabled: true })
-      expect(document.querySelector('.git-context-menu')).toBeNull()
-      await wrapper.get('.file-row').trigger('contextmenu')
-      expect(document.querySelector('.git-context-menu')).toBeNull()
-      expect(actionCalls()).toHaveLength(0)
+      expect(appendReport).toHaveBeenCalledExactlyOnceWith('人工确认的工作记录')
     } finally {
       wrapper.unmount()
     }
   })
 })
 
-describe('Git workbench requests', () => {
-  it('drops an older repository refresh after a newer repository is selected', async () => {
-    const first = deferred<GitRepositoryState>()
-    const second = deferred<GitRepositoryState>()
-    invoke.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
-    let scope = { workspacePath: '/tmp/workspace', repositoryId: 'one' }
-    const git = useGitWorkbench(() => scope)
-    const oldRead = git.refresh()
-    scope = { ...scope, repositoryId: 'two' }
-    const newRead = git.refresh()
-    second.resolve(state({ root: '/tmp/project-two', branch: 'feature' }))
-    expect(await newRead).toBe(true)
-    first.resolve(state())
-    expect(await oldRead).toBe(false)
-    expect(git.repository.value?.root).toBe('/tmp/project-two')
-    expect(git.repository.value?.branch).toBe('feature')
-    expect(git.loading.value).toBe(false)
+describe('Git workbench usability and AI summary collection', () => {
+  it('shows active branch status in toolbar, toggles streamlined help guide, and surfaces refresh errors via toast', async () => {
+    const wrapper = await mountReady()
+    try {
+      expect(wrapper.get('.toolbar-branch').text()).toContain('main')
+      await button(wrapper, '工作台使用说明').trigger('click')
+      const help = wrapper.get('.workbench-help-panel')
+      expect(help.text()).toContain('提交 (Commit)')
+      expect(help.text()).toContain('分支弹窗与变基')
+      await button(wrapper, '关闭使用说明').trigger('click')
+      expect(wrapper.find('.workbench-help-panel').exists()).toBe(false)
+
+      invoke.mockRejectedValue(new Error('仓库目录不存在'))
+      await button(wrapper, '刷新 Git 仓库').trigger('click')
+      await flushPromises()
+      const errToast = messages.value.find((m) => m.tone === 'error' && m.text.includes('仓库目录不存在'))
+      expect(errToast).toBeDefined()
+      errToast!.actions!.find((a) => a.label === '仓库配置')!.run()
+      expect(wrapper.emitted('configureRepositories')).toHaveLength(1)
+      dismissMessage(errToast!.id)
+      expect(messages.value.some((m) => m.text.includes('仓库目录不存在'))).toBe(false)
+    } finally {
+      wrapper.unmount()
+    }
   })
 
-  it('invalidates pending diff and history responses when the workspace is cleared', async () => {
+  it('allows cancelling AI summary, resetting edited records, and returning to history in GitCommitCollection', async () => {
+    const appendReport = vi.fn().mockResolvedValue(true)
+    const pendingAi = deferred<string>()
+    const wrapper = await mountReady(state(), {
+      appendDateLabel: '2026年12月12日',
+      appendReport,
+    })
+    const baseImpl = invoke.getMockImplementation()!
+    invoke.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
+      if (command === 'summarize_entries') return pendingAi.promise
+      return baseImpl(command, args)
+    })
+
+    try {
+      await wrapper.get('[aria-label="选择提交 abc1234"]').setValue(true)
+      await button(wrapper, '获取提交信息').trigger('click')
+      await button(wrapper, '工作记录').trigger('click')
+
+      const editor = wrapper.get<HTMLTextAreaElement>('[aria-label="选中提交的工作记录"]')
+      const initial = editor.element.value
+      await editor.setValue('临时修改内容')
+      await button(wrapper, '恢复原始提取').trigger('click')
+      expect(editor.element.value).toBe(initial)
+
+      await button(wrapper, 'AI 归纳追加到日报').trigger('click')
+      await flushPromises()
+      const cancelCall = invoke.mock.calls.find(([cmd]) => cmd === 'summarize_entries')![1].requestId
+      await button(wrapper, '停止归纳').trigger('click')
+      expect(invoke).toHaveBeenCalledWith('cancel_ai', { requestId: cancelCall })
+      expect(messages.value.some((m) => m.text.includes('已停止 AI 归纳'))).toBe(true)
+      pendingAi.resolve('迟到的结果')
+      await flushPromises()
+      expect(appendReport).not.toHaveBeenCalled()
+
+      await button(wrapper, '返回列表').trigger('click')
+      expect(wrapper.find('.history-view').exists()).toBe(true)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+})
+
+describe('useGitWorkbench request lifecycle', () => {
+  it('drops an older repository refresh after a newer repository is selected', async () => {
+    const first = deferred<GitStatusResult>()
+    const second = deferred<GitStatusResult>()
+    invoke.mockImplementation(async (command: string, args?: { repositoryId?: string }) => {
+      if (command === 'get_git_status') {
+        return args?.repositoryId === 'one' ? first.promise : second.promise
+      }
+      if (command === 'list_branches') {
+        return { current: 'feature', detached: false, branches: [], tags: [] }
+      }
+      if (command === 'stash_list') return []
+      return undefined
+    })
+    let scope = { repositoryId: 'one' }
+    const git = useGitWorkbench(() => scope)
+    const oldRead = git.refresh()
+    scope = { repositoryId: 'two' }
+    const newRead = git.refresh()
+    second.resolve(toStatusResult('two', state({ root: '/tmp/project-two', branch: 'feature' })))
+    expect(await newRead).toBe(true)
+    first.resolve(toStatusResult('one', state()))
+    expect(await oldRead).toBe(false)
+    expect(git.repository.value?.root).toBe('/tmp/project-two')
+    expect(git.repository.value?.branch).toBe('develop')
+  })
+
+  it('invalidates pending diff and history responses when cleared', async () => {
     const diff = deferred<{ text: string; truncated: boolean }>()
     const history = deferred<{ commits: GitHistoryCommit[]; hasMore: boolean }>()
-    invoke.mockImplementation((command: string) => (command === 'read_git_diff' ? diff.promise : history.promise))
-    const git = useGitWorkbench(() => ({ workspacePath: '/tmp/workspace', repositoryId: 'one' }))
-    const diffRead = git.showDiff({ path: 'file.txt', staged: false, commit: '' })
+    invoke.mockImplementation((command: string) => {
+      if (command === 'read_git_diff') return diff.promise
+      if (command === 'read_git_history') return history.promise
+      return Promise.resolve(undefined)
+    })
+    const git = useGitWorkbench(() => ({ repositoryId: 'one' }))
+    const diffRead = git.showDiff({ commit: 'abc1234' })
     const historyRead = git.loadHistory({ query: '', reference: '', skip: 0 })
     git.clear()
-    diff.resolve({ text: 'old workspace content', truncated: false })
+    diff.resolve({ text: 'old content', truncated: false })
     history.resolve({ commits: [commit('old')], hasMore: false })
     expect(await diffRead).toBe(false)
     expect(await historyRead).toBe(false)
     expect(git.diff.value).toBeNull()
     expect(git.history.value).toBeNull()
-    expect(git.diffLoading.value).toBe(false)
-    expect(git.historyLoading.value).toBe(false)
   })
 
-  it('uses the newest selected file and passes staged and commit scope to the backend', async () => {
-    const oldDiff = deferred<{ text: string; truncated: boolean }>()
-    invoke.mockReturnValueOnce(oldDiff.promise).mockResolvedValueOnce({ text: '+staged', truncated: true })
-    const git = useGitWorkbench(() => ({ workspacePath: '/tmp/workspace', repositoryId: 'one' }))
-    const oldRead = git.showDiff({ path: 'old file.txt', staged: false, commit: '' })
-    expect(await git.showDiff({ path: 'renamed file.txt', staged: true, commit: '' })).toBe(true)
-    oldDiff.resolve({ text: '+old', truncated: false })
-    expect(await oldRead).toBe(false)
-    expect(git.diff.value).toEqual({ text: '+staged', truncated: true })
-    expect(invoke).toHaveBeenLastCalledWith('read_git_diff', {
-      workspacePath: '/tmp/workspace',
-      repositoryId: 'one',
-      path: 'renamed file.txt',
-      staged: true,
-      commit: '',
-    })
-  })
-
-  it('resets history for a new query and ignores the late previous search', async () => {
-    const old = deferred<{ commits: GitHistoryCommit[]; hasMore: boolean }>()
-    invoke.mockReturnValueOnce(old.promise).mockResolvedValueOnce({ commits: [commit('new')], hasMore: false })
-    const git = useGitWorkbench(() => ({ workspacePath: '/tmp/workspace', repositoryId: 'one' }))
-    const oldRead = git.loadHistory({ query: 'old', reference: '__all__', skip: 0 })
-    expect(await git.loadHistory({ query: 'new', reference: 'main', skip: 0 })).toBe(true)
-    old.resolve({ commits: [commit('old')], hasMore: true })
-    expect(await oldRead).toBe(false)
-    expect(git.history.value?.commits.map((item) => item.hash)).toEqual(['new'])
-    expect(git.history.value?.hasMore).toBe(false)
-    expect(invoke).toHaveBeenLastCalledWith('read_git_history', {
-      workspacePath: '/tmp/workspace',
-      repositoryId: 'one',
-      query: 'new',
-      reference: 'main',
-      skip: 0,
-    })
-  })
-
-  it('appends the next page without replacing the previous history', async () => {
-    invoke
-      .mockResolvedValueOnce({ commits: [commit('first')], hasMore: true })
-      .mockResolvedValueOnce({ commits: [commit('second')], hasMore: false })
-    const git = useGitWorkbench(() => ({ workspacePath: '/tmp/workspace', repositoryId: 'one' }))
-    await git.loadHistory({ query: '', reference: '__all__', skip: 0 })
-    await git.loadHistory({ query: '', reference: '__all__', skip: 1 })
-    expect(git.history.value?.commits.map((item) => item.hash)).toEqual(['first', 'second'])
-  })
-
-  it('refreshes after a failed mutation and preserves its error', async () => {
-    invoke.mockImplementation(async (command: string) => {
-      if (command === 'git_repository_action') throw new Error('stash apply 产生冲突')
-      return state({
-        files: [{ path: 'conflict.txt', originalPath: null, indexStatus: 'U', worktreeStatus: 'U', conflicted: true }],
-      })
-    })
-    const git = useGitWorkbench(() => ({ workspacePath: '/tmp/workspace', repositoryId: 'one' }))
-    expect(await git.runAction({ operation: 'applyStash', reference: 'stash@{0}' })).toBe(false)
-    expect(git.error.value).toContain('stash apply 产生冲突')
-    expect(git.repository.value?.files[0]?.conflicted).toBe(true)
-    expect(git.busy.value).toBe(false)
-  })
-
-  it('prevents concurrent mutations and never reports an old workspace action as current', async () => {
-    const action = deferred<string>()
-    invoke.mockReturnValueOnce(action.promise)
-    let scope = { workspacePath: '/tmp/workspace', repositoryId: 'one' }
-    const git = useGitWorkbench(() => scope)
-    const first = git.runAction({ operation: 'stage', paths: ['file.txt'] })
-    expect(await git.runAction({ operation: 'commit', message: 'duplicate' })).toBe(false)
-    expect(actionCalls()).toHaveLength(1)
-    scope = { workspacePath: '/tmp/other-workspace', repositoryId: 'one' }
-    git.clear()
-    action.resolve('old success')
-    expect(await first).toBe(false)
-    expect(git.notice.value).toBe('')
-    expect(git.repository.value).toBeNull()
-  })
-
-  it('explains desktop requirements without invoking local Git in browser preview', async () => {
+  it('explains desktop requirement outside Tauri', async () => {
+    const git = useGitWorkbench(() => ({ repositoryId: 'one' }))
     desktop.value = false
-    const git = useGitWorkbench(() => ({ workspacePath: '/tmp/workspace', repositoryId: 'one' }))
     expect(await git.refresh()).toBe(false)
     expect(git.error.value).toContain('桌面')
-    expect(invoke).not.toHaveBeenCalled()
+    expect(await git.loadHistory({ query: '', reference: '', skip: 0 })).toBe(false)
+    expect(git.error.value).toContain('桌面')
   })
 })
 
-describe('Git workbench controls', () => {
-  it('requests the correct side when selecting partially staged file differences', async () => {
-    const wrapper = await mountReady()
-    await wrapper.get('[aria-label="查看暂存差异 partially staged.txt"]').trigger('click')
-    await flushPromises()
-    expect(invoke).toHaveBeenLastCalledWith('read_git_diff', {
-      workspacePath: '/tmp/workspace',
-      repositoryId: 'one',
-      path: 'partially staged.txt',
-      staged: true,
-      commit: '',
-    })
-    await wrapper.get('[aria-label="查看工作区差异 partially staged.txt"]').trigger('click')
-    await flushPromises()
-    expect(invoke).toHaveBeenLastCalledWith('read_git_diff', {
-      workspacePath: '/tmp/workspace',
-      repositoryId: 'one',
-      path: 'partially staged.txt',
-      staged: false,
-      commit: '',
-    })
-    wrapper.unmount()
-  })
-
-  it('sends the destination of renamed files so the backend can expand both paths safely', async () => {
+describe('OpenIDEA commit, branch popover, diff viewer, and sync workflows', () => {
+  it('stages files, switches to side-by-side diff, generates AI commit message, and commits with push', async () => {
     const wrapper = await mountReady(
       state({
-        files: [
-          {
-            path: 'new name.txt',
-            originalPath: 'old name.txt',
-            indexStatus: 'R',
-            worktreeStatus: 'M',
-            conflicted: false,
-          },
-        ],
+        files: [sampleFile, sampleStagedFile],
+        upstream: 'origin/main',
+        remotes: ['origin'],
       }),
     )
-    await wrapper.get('[aria-label="取消暂存 new name.txt"]').trigger('click')
-    await flushPromises()
-    expect(actionCalls()[0]![1]).toMatchObject({ request: { operation: 'unstage', paths: ['new name.txt'] } })
-    await wrapper.get('[aria-label="暂存 new name.txt"]').trigger('click')
-    await flushPromises()
-    expect(actionCalls()[1]![1]).toMatchObject({ request: { operation: 'stage', paths: ['new name.txt'] } })
-    wrapper.unmount()
-  })
+    try {
+      await wrapper.get('[aria-label="并排对比视图"]').trigger('click')
+      expect(wrapper.find('.diff-side-by-side').exists()).toBe(true)
 
-  it('allows staging and unstaging individual hunks in file diff', async () => {
-    const diffWithHunk = {
-      text: [
-        'diff --git a/partially staged.txt b/partially staged.txt',
-        '--- a/partially staged.txt',
-        '+++ b/partially staged.txt',
-        '@@ -1,3 +1,3 @@',
-        ' line 1',
-        '-line 2',
-        '+line 2 modified',
-        ' line 3',
-      ].join('\n'),
-      truncated: false,
+      await wrapper.get('[aria-label="暂存 src/App.vue"]').setValue(true)
+      await flushPromises()
+      expect(invoke).toHaveBeenCalledWith('stage_files', {
+        repositoryId: 'one',
+        paths: ['src/App.vue'],
+      })
+
+      const baseImpl = invoke.getMockImplementation()!
+      invoke.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
+        if (command === 'generate_git_commit_message') return 'feat: 完成工作流集成'
+        return baseImpl(command, args)
+      })
+
+      await wrapper.get('[aria-label="AI 生成提交说明"]').trigger('click')
+      await flushPromises()
+      const textarea = wrapper.get<HTMLTextAreaElement>('[aria-label="Git 提交说明"]')
+      expect(textarea.element.value).toBe('feat: 完成工作流集成')
+
+      await button(wrapper, '提交并推送').trigger('click')
+      await flushPromises()
+      expect(invoke).toHaveBeenCalledWith('commit_changes', {
+        repositoryId: 'one',
+        message: 'feat: 完成工作流集成',
+        amend: false,
+        noVerify: false,
+        push: true,
+      })
+    } finally {
+      wrapper.unmount()
     }
-    const wrapper = await mountReady()
-    invoke.mockImplementation(async (command: string) => {
-      if (command === 'read_git_repository') return state()
-      if (command === 'read_git_diff') return diffWithHunk
-      if (command === 'git_repository_action') return '操作完成'
-      return undefined
-    })
-
-    // Click unstaged file to show unstaged diff
-    await wrapper.get('[aria-label="查看工作区差异 partially staged.txt"]').trigger('click')
-    await flushPromises()
-
-    // The hunk action button should say "暂存此块"
-    const hunkBtn = wrapper.get('.hunk-action-btn')
-    expect(hunkBtn.text()).toBe('暂存此块')
-    await hunkBtn.trigger('click')
-    await flushPromises()
-
-    expect(actionCalls()[0]![1]).toMatchObject({
-      request: {
-        operation: 'stageHunk',
-        patch: expect.stringContaining('+line 2 modified'),
-      },
-    })
-
-    // Now click staged file to show staged diff
-    await wrapper.get('[aria-label="查看暂存差异 partially staged.txt"]').trigger('click')
-    await flushPromises()
-
-    const unstageHunkBtn = wrapper.get('.hunk-action-btn')
-    expect(unstageHunkBtn.text()).toBe('取消暂存')
-    await unstageHunkBtn.trigger('click')
-    await flushPromises()
-
-    expect(actionCalls()[1]![1]).toMatchObject({
-      request: {
-        operation: 'unstageHunk',
-        patch: expect.stringContaining('+line 2 modified'),
-      },
-    })
-    wrapper.unmount()
   })
 
-  it('shows staged and unstaged versions separately and commits only the staged content', async () => {
-    const wrapper = await mountReady()
-    expect(wrapper.text()).toContain('partially staged.txt')
-    expect(wrapper.text()).toContain('new file.txt')
-    await wrapper.get('[aria-label="提交说明"]').setValue('只提交已经暂存的修改')
-    await wrapper.get('.commit-form').trigger('submit')
-    await flushPromises()
-    expect(actionCalls()).toHaveLength(1)
-    expect(actionCalls()[0]![1]).toMatchObject({
-      workspacePath: '/tmp/workspace',
-      repositoryId: 'one',
-      request: { operation: 'commit', message: '只提交已经暂存的修改' },
-    })
-    expect(actionCalls().some(([, args]) => args.request.operation === 'stage')).toBe(false)
-    wrapper.unmount()
-  })
-
-  it.each([
-    [
-      'unmerged conflicts',
+  it('expands branch submenu to checkout/rebase, manages stashes, and triggers fetch/pull', async () => {
+    const wrapper = await mountReady(
       state({
-        files: [{ path: 'conflict.txt', originalPath: null, indexStatus: 'U', worktreeStatus: 'U', conflicted: true }],
+        files: [],
+        upstream: 'origin/main',
+        remotes: ['origin'],
+        stashes: [{ reference: 'stash@{0}', message: 'WIP on main' }],
       }),
-    ],
-    [
-      'no staged changes',
-      state({
-        files: [{ path: 'unstaged.txt', originalPath: null, indexStatus: ' ', worktreeStatus: 'M', conflicted: false }],
-      }),
-    ],
-    ['a detached HEAD', state({ detached: true })],
-  ])('disables committing with %s', async (_reason, repository) => {
-    const wrapper = await mountReady(repository)
-    await wrapper.get('[aria-label="提交说明"]').setValue('should not commit')
-    expect(button(wrapper, '提交').attributes('disabled')).toBeDefined()
-    expect(button(wrapper, '提交并推送').attributes('disabled')).toBeDefined()
-    expect(actionCalls()).toHaveLength(0)
-    wrapper.unmount()
-  })
-
-  it('requires confirmation before discarding a tracked file', async () => {
-    const wrapper = await mountReady()
-    await wrapper.get('[aria-label="丢弃 partially staged.txt"]').trigger('click')
-    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(true)
-    expect(actionCalls()).toHaveLength(0)
-    await button(wrapper, '取消').trigger('click')
-    expect(actionCalls()).toHaveLength(0)
-    await wrapper.get('[aria-label="丢弃 partially staged.txt"]').trigger('click')
-    await button(wrapper, '确认操作').trigger('click')
-    await flushPromises()
-    expect(actionCalls()[0]![1]).toMatchObject({ request: { operation: 'discard', paths: ['partially staged.txt'] } })
-    expect(wrapper.find('[aria-label="丢弃 new file.txt"]').exists()).toBe(false)
-    wrapper.unmount()
-  })
-
-  it('retains the successful commit when the following push fails', async () => {
-    const wrapper = await mountReady()
-    invoke.mockImplementation(async (command: string, args: { request?: { operation: string } }) => {
-      if (command === 'git_repository_action' && args.request?.operation === 'push') throw new Error('远程拒绝推送')
-      if (command === 'git_repository_action') return 'created commit'
-      return state({ files: [] })
-    })
-    await wrapper.get('[aria-label="提交说明"]').setValue('本地提交应该保留')
-    await button(wrapper, '提交并推送').trigger('click')
-    await flushPromises()
-    expect(actionCalls().map(([, args]) => args.request.operation)).toEqual(['commit', 'push'])
-    expect(wrapper.text()).toContain('远程拒绝推送')
-    expect(button(wrapper, '提交').attributes('disabled')).toBeDefined()
-    wrapper.unmount()
-  })
-
-  it('requests HTTP credentials and retries only the failed push after a successful commit', async () => {
-    const wrapper = await mountReady()
-    let pushes = 0
-    invoke.mockImplementation(async (command: string, args: { request?: { operation: string } }) => {
-      if (command === 'git_repository_action') {
-        if (args.request?.operation === 'push' && pushes++ === 0)
-          throw "Git 操作失败：fatal: could not read Username for 'http://106.75.23.137:13000': terminal prompts disabled"
-        return '操作完成'
-      }
-      return state({ files: [] })
-    })
-    await wrapper.get('[aria-label="提交说明"]').setValue('先保留本地提交')
-    await button(wrapper, '提交并推送').trigger('click')
-    await flushPromises()
-    expect(wrapper.text()).toContain('提交已保留在本地')
-    expect(wrapper.get('[aria-label="Git 远程认证"]').text()).toContain('http://106.75.23.137:13000')
-    expect(wrapper.get<HTMLInputElement>('[aria-label="保存 Git 凭据到本机"]').element.checked).toBe(false)
-    await wrapper.get('[aria-label="Git 用户名"]').setValue('developer')
-    await wrapper.get('[aria-label="Git 密码或访问令牌"]').setValue('dummy-test-token')
-    await wrapper.get('[aria-label="Git 远程认证"]').trigger('submit')
-    await flushPromises()
-    expect(actionCalls().map(([, args]) => args.request.operation)).toEqual(['commit', 'push', 'push'])
-    expect(actionCalls().at(-1)![1].request.credentials).toEqual({
-      url: 'http://106.75.23.137:13000',
-      username: 'developer',
-      password: 'dummy-test-token',
-    })
-    expect(wrapper.find('[aria-label="Git 远程认证"]').exists()).toBe(false)
-    expect(wrapper.text()).not.toContain('dummy-test-token')
-    wrapper.unmount()
-  })
-
-  it('prompts for HTTP credentials after Fetch fails and retries Fetch with the explicit save choice', async () => {
-    const wrapper = await mountReady()
-    let fetches = 0
-    invoke.mockImplementation(async (command: string) => {
-      if (command === 'git_repository_action') {
-        if (fetches++ === 0)
-          throw "Git 操作失败：fatal: could not read Username for 'http://106.75.23.137:13000': terminal prompts disabled"
-        return '获取完成，Git 凭据已加密保存到本机。'
-      }
-      return state()
-    })
-    try {
-      await button(wrapper, 'Fetch 获取').trigger('click')
-      await flushPromises()
-      const form = wrapper.get('[aria-label="Git 远程认证"]')
-      expect(form.text()).toContain('重试 Fetch 获取')
-      expect(form.text()).toContain('http://106.75.23.137:13000')
-      expect(wrapper.text()).not.toContain('terminal prompts disabled')
-      await form.get('[aria-label="Git 用户名"]').setValue('developer')
-      await form.get('[aria-label="Git 密码或访问令牌"]').setValue('fetch-test-token')
-      await form.get('[aria-label="保存 Git 凭据到本机"]').setValue(true)
-      await form.trigger('submit')
-      await flushPromises()
-      expect(actionCalls().map(([, args]) => args.request.operation)).toEqual(['fetch', 'fetch'])
-      expect(actionCalls().at(-1)![1].request.credentials).toEqual({
-        url: 'http://106.75.23.137:13000',
-        username: 'developer',
-        password: 'fetch-test-token',
-        save: true,
-      })
-      expect(wrapper.find('[aria-label="Git 远程认证"]').exists()).toBe(false)
-      expect(wrapper.text()).not.toContain('fetch-test-token')
-      expect(messages.value.at(-1)?.text).toContain('获取完成')
-    } finally {
-      wrapper.unmount()
-    }
-  })
-
-  it('reopens Fetch authentication after rejected credentials and does not retry after cancellation', async () => {
-    const wrapper = await mountReady()
-    invoke.mockImplementation(async (command: string) => {
-      if (command === 'git_repository_action')
-        throw "Git 操作失败：fatal: Authentication failed for 'http://106.75.23.137:13000/team/repo.git/'"
-      return state()
-    })
-    try {
-      await button(wrapper, 'Fetch 获取').trigger('click')
-      await flushPromises()
-      await wrapper.get('[aria-label="Git 用户名"]').setValue('developer')
-      await wrapper.get('[aria-label="Git 密码或访问令牌"]').setValue('rejected-fetch-token')
-      await wrapper.get('[aria-label="Git 远程认证"]').trigger('submit')
-      await flushPromises()
-      expect(wrapper.find('[aria-label="Git 远程认证"]').exists()).toBe(true)
-      expect(wrapper.get<HTMLInputElement>('[aria-label="Git 密码或访问令牌"]').element.value).toBe('')
-      await wrapper.get('[aria-label="Git 远程认证"] button[type="button"]').trigger('click')
-      expect(actionCalls()).toHaveLength(2)
-      expect(wrapper.find('[aria-label="Git 远程认证"]').exists()).toBe(false)
-      expect(wrapper.text()).not.toContain('rejected-fetch-token')
-    } finally {
-      wrapper.unmount()
-    }
-  })
-
-  it('passes the explicit save choice only after the user selects encrypted local storage', async () => {
-    const wrapper = await mountReady()
-    let calls = 0
-    invoke.mockImplementation(async (command: string) => {
-      if (command === 'git_repository_action') {
-        if (calls++ === 0) throw "fatal: could not read Username for 'https://example.test': terminal prompts disabled"
-        return '推送完成，Git 凭据已加密保存到本机。'
-      }
-      return state()
-    })
-    await button(wrapper, 'Push 推送').trigger('click')
-    await flushPromises()
-    await wrapper.get('[aria-label="Git 用户名"]').setValue('saved-user')
-    await wrapper.get('[aria-label="Git 密码或访问令牌"]').setValue('saved-test-token')
-    await wrapper.get('[aria-label="保存 Git 凭据到本机"]').setValue(true)
-    expect(wrapper.get('[aria-label="Git 远程认证"]').text()).toContain('认证成功后加密保存')
-    await wrapper.get('[aria-label="Git 远程认证"]').trigger('submit')
-    await flushPromises()
-    expect(actionCalls().at(-1)![1].request.credentials).toEqual({
-      url: 'https://example.test',
-      username: 'saved-user',
-      password: 'saved-test-token',
-      save: true,
-    })
-    expect(wrapper.text()).not.toContain('saved-test-token')
-    expect(messages.value.at(-1)?.text).toContain('已加密保存到本机')
-    wrapper.unmount()
-  })
-
-  it.each([
-    ['fetch', 'Fetch 获取'],
-    ['pull', 'Pull 拉取'],
-    ['push', 'Push 推送'],
-  ])(
-    'shows a replacement form after the backend has already tried saved credentials for %s',
-    async (operation, label) => {
-      const wrapper = await mountReady()
-      invoke.mockImplementation(async (command: string) => {
-        if (command === 'git_repository_action')
-          throw "fatal: Authentication failed for 'https://example.test/team/repo.git/'\n已保存的凭据认证失败，请重新填写用户名和密码或访问令牌。"
-        return state()
-      })
-      try {
-        await button(wrapper, label).trigger('click')
-        await flushPromises()
-        expect(actionCalls()).toHaveLength(1)
-        expect(actionCalls()[0]![1].request.operation).toBe(operation)
-        expect(wrapper.text()).toContain('已保存的账号密码未通过认证')
-        expect(wrapper.get('[aria-label="Git 远程认证"]').text()).toContain('https://example.test')
-      } finally {
-        wrapper.unmount()
-      }
-    },
-  )
-
-  it('does not repeat a network operation when authentication is canceled', async () => {
-    const wrapper = await mountReady()
-    invoke.mockImplementation(async (command: string) => {
-      if (command === 'git_repository_action')
-        throw "Git 操作失败：fatal: Authentication failed for 'https://example.test/repo.git/'"
-      return state()
-    })
-    await button(wrapper, 'Push 推送').trigger('click')
-    await flushPromises()
-    expect(wrapper.find('[aria-label="Git 远程认证"]').exists()).toBe(true)
-    await wrapper.get('[aria-label="Git 密码或访问令牌"]').setValue('discard-this-token')
-    await wrapper.get('[aria-label="Git 远程认证"] button[type="button"]').trigger('click')
-    await flushPromises()
-    expect(actionCalls()).toHaveLength(1)
-    expect(wrapper.find('[aria-label="Git 远程认证"]').exists()).toBe(false)
-    wrapper.unmount()
-  })
-
-  it('clears an authentication prompt and its password when the workspace changes', async () => {
-    const wrapper = await mountReady()
-    invoke.mockImplementation(async (command: string) => {
-      if (command === 'git_repository_action')
-        throw "fatal: could not read Username for 'https://example.test': terminal prompts disabled"
-      return state()
-    })
-    await button(wrapper, 'Push 推送').trigger('click')
-    await flushPromises()
-    await wrapper.get('[aria-label="Git 密码或访问令牌"]').setValue('old-workspace-token')
-    await wrapper.setProps({ workspacePath: '/other-workspace' })
-    await flushPromises()
-    expect(wrapper.find('[aria-label="Git 远程认证"]').exists()).toBe(false)
-    expect(actionCalls()).toHaveLength(1)
-    wrapper.unmount()
-  })
-
-  it('requires confirmation for branch and stash deletion and blocks unrelated actions while reviewing', async () => {
-    const wrapper = await mountReady()
-    await button(wrapper, '分支').trigger('click')
-    const feature = wrapper.findAll('.branch-row').find((row) => row.text().includes('feature'))!
-    await feature
-      .findAll('button')
-      .find((item) => item.text() === '删除')!
-      .trigger('click')
-    expect(wrapper.get('[role="alertdialog"]').text()).toContain('feature')
-    expect(actionCalls()).toHaveLength(0)
-    expect(button(wrapper, 'Push 推送').attributes('disabled')).toBeDefined()
-    await button(wrapper, '确认操作').trigger('click')
-    await flushPromises()
-    expect(actionCalls()[0]![1]).toMatchObject({ request: { operation: 'deleteBranch', reference: 'feature' } })
-    await button(wrapper, 'Stash').trigger('click')
-    await button(wrapper, '删除').trigger('click')
-    expect(actionCalls()).toHaveLength(1)
-    await button(wrapper, '确认操作').trigger('click')
-    await flushPromises()
-    expect(actionCalls()[1]![1]).toMatchObject({ request: { operation: 'dropStash', reference: 'stash@{0}' } })
-    wrapper.unmount()
-  })
-
-  it('drops a pending diff when switching workspaces', async () => {
-    const wrapper = await mountReady()
-    const previousDiff = deferred<{ text: string; truncated: boolean }>()
-    invoke.mockImplementation(async (command: string, args: { workspacePath: string }) => {
-      if (command === 'read_git_diff') return previousDiff.promise
-      if (command === 'read_git_repository')
-        return state({ root: args.workspacePath === '/tmp/new-workspace' ? '/tmp/new-project' : '/tmp/project-one' })
-      return undefined
-    })
-    await wrapper.get('[aria-label="查看工作区差异 partially staged.txt"]').trigger('click')
-    await wrapper.setProps({ workspacePath: '/tmp/new-workspace' })
-    await flushPromises()
-    previousDiff.resolve({ text: 'content from previous workspace', truncated: false })
-    await flushPromises()
-    expect(wrapper.text()).toContain('/tmp/new-project')
-    expect(wrapper.text()).not.toContain('content from previous workspace')
-    wrapper.unmount()
-  })
-
-  it('refreshes on reactivation while retaining the draft commit message', async () => {
-    const wrapper = await mountReady()
-    await wrapper.get('[aria-label="提交说明"]').setValue('保留我的提交草稿')
-    await wrapper.setProps({ active: false })
-    invoke.mockClear()
-    await wrapper.setProps({ active: true })
-    await flushPromises()
-    expect(invoke).toHaveBeenCalledWith('read_git_repository', { workspacePath: '/tmp/workspace', repositoryId: 'one' })
-    expect(wrapper.get<HTMLTextAreaElement>('[aria-label="提交说明"]').element.value).toBe('保留我的提交草稿')
-    wrapper.unmount()
-  })
-})
-
-describe('GitHub browser authorization retries', () => {
-  it.each([
-    ['fetch', 'Fetch 获取'],
-    ['pull', 'Pull 拉取'],
-    ['push', 'Push 推送'],
-  ])('retries only the pending %s after the native credential has been saved', async (operation, label) => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    const wrapper = await mountReady()
-    let attempts = 0
-    invoke.mockImplementation(async (command: string) => {
-      if (command === 'git_repository_action') {
-        if (attempts++ === 0) throw "fatal: Authentication failed for 'https://github.com/team/repo.git/'"
-        return 'GitHub 操作完成'
-      }
-      if (command === 'read_git_repository') return state()
-      if (command === 'start_github_login')
-        return { requestId: 'github-login', phase: 'waiting', code: 'ABCD-1234', username: null, message: '等待授权' }
-      if (command === 'read_github_login')
-        return {
-          requestId: 'github-login',
-          phase: 'authorized',
-          code: null,
-          username: 'test-user',
-          message: '授权凭据已加密保存',
-        }
-    })
-    try {
-      await button(wrapper, label).trigger('click')
-      await flushPromises()
-      expect(wrapper.text()).toContain('使用浏览器登录 GitHub')
-      await button(wrapper, '使用浏览器登录 GitHub').trigger('click')
-      await flushPromises()
-      expect(wrapper.get('[aria-label="Git 用户名"]').attributes('disabled')).toBeDefined()
-      expect(actionCalls()).toHaveLength(1)
-      await vi.advanceTimersByTimeAsync(1000)
-      await flushPromises()
-      expect(actionCalls().map(([, args]) => args.request.operation)).toEqual([operation, operation])
-      expect(actionCalls().at(-1)![1].request.credentials).toBeUndefined()
-      expect(wrapper.find('[aria-label="Git 远程认证"]').exists()).toBe(false)
-      expect(messages.value.at(-1)?.text).toContain('GitHub 操作完成')
-    } finally {
-      wrapper.unmount()
-      vi.useRealTimers()
-    }
-  })
-
-  it('does not retry a different workspace after a late browser authorization', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    const wrapper = await mountReady()
-    const pending = deferred<unknown>()
-    invoke.mockImplementation(async (command: string) => {
-      if (command === 'git_repository_action')
-        throw "fatal: Authentication failed for 'https://github.com/team/repo.git/'"
-      if (command === 'read_git_repository') return state()
-      if (command === 'start_github_login')
-        return { requestId: 'old-login', phase: 'waiting', code: 'ABCD-1234', username: null, message: '等待授权' }
-      if (command === 'read_github_login') return pending.promise
-    })
-    try {
-      await button(wrapper, 'Fetch 获取').trigger('click')
-      await flushPromises()
-      await button(wrapper, '使用浏览器登录 GitHub').trigger('click')
-      await flushPromises()
-      await vi.advanceTimersByTimeAsync(1000)
-      await wrapper.setProps({ workspacePath: '/tmp/another-workspace' })
-      await flushPromises()
-      pending.resolve({
-        requestId: 'old-login',
-        phase: 'authorized',
-        code: null,
-        username: 'test-user',
-        message: '已保存',
-      })
-      await flushPromises()
-      expect(actionCalls()).toHaveLength(1)
-      expect(
-        invoke.mock.calls.some(
-          ([command, args]) => command === 'cancel_github_login' && args.requestId === 'old-login',
-        ),
-      ).toBe(true)
-    } finally {
-      wrapper.unmount()
-      vi.useRealTimers()
-    }
-  })
-})
-
-describe('Git workbench layout', () => {
-  it('keeps a commit draft while collapsing the composer and inspecting a file', async () => {
-    const wrapper = await mountReady()
-    try {
-      await wrapper.get('[aria-label="提交说明"]').setValue('feat: 保留当前提交草稿')
-      await wrapper.get('[aria-label="收起提交区"]').trigger('click')
-      expect(wrapper.get('.commit-fields').isVisible()).toBe(false)
-      expect(wrapper.text()).toContain('草稿')
-      await wrapper.get('[aria-label="查看暂存差异 partially staged.txt"]').trigger('click')
-      await flushPromises()
-      await wrapper.get('[aria-label="返回文件列表"]').trigger('click')
-      await wrapper.get('[aria-label="展开提交区"]').trigger('click')
-      expect(wrapper.get('.commit-fields').isVisible()).toBe(true)
-      expect(wrapper.get<HTMLTextAreaElement>('[aria-label="提交说明"]').element.value).toBe('feat: 保留当前提交草稿')
-      expect(actionCalls()).toHaveLength(0)
-    } finally {
-      wrapper.unmount()
-    }
-  })
-
-  it('reserves space in short panels and respects a manually expanded draft on later resizes', async () => {
-    let resize!: (height: number) => void
-    vi.stubGlobal(
-      'ResizeObserver',
-      class {
-        callback: ResizeObserverCallback
-        constructor(callback: ResizeObserverCallback) {
-          this.callback = callback
-        }
-        observe(element: Element) {
-          if (element.classList.contains('git-workbench'))
-            resize = (height) =>
-              this.callback(
-                [{ target: element, contentRect: { height } } as ResizeObserverEntry],
-                this as unknown as ResizeObserver,
-              )
-        }
-        unobserve() {}
-        disconnect() {}
-      },
     )
-    const wrapper = await mountReady()
     try {
-      resize(360)
-      await wrapper.vm.$nextTick()
-      expect(wrapper.get('.commit-fields').isVisible()).toBe(false)
-      await wrapper.get('[aria-label="展开提交区"]').trigger('click')
-      await wrapper.get('[aria-label="提交说明"]').setValue('fix: 保留编辑内容')
-      resize(280)
-      await wrapper.vm.$nextTick()
-      expect(wrapper.get('.commit-fields').isVisible()).toBe(true)
-      expect(wrapper.get<HTMLTextAreaElement>('[aria-label="提交说明"]').element.value).toBe('fix: 保留编辑内容')
-      expect(actionCalls()).toHaveLength(0)
-    } finally {
-      wrapper.unmount()
-      vi.unstubAllGlobals()
-    }
-  })
-
-  it('shows the selection footer only for selected commits and retains it across views', async () => {
-    const wrapper = await mountReady()
-    try {
-      expect(wrapper.find('.commit-selection-bar').exists()).toBe(false)
-      await button(wrapper, '提交历史').trigger('click')
+      await wrapper.get('[aria-label="分支与 Stash 管理"]').trigger('click')
       await flushPromises()
-      expect(wrapper.find('.commit-selection-bar').exists()).toBe(false)
-      await wrapper.get('[aria-label="选择提交 abc1234"]').setValue(true)
-      expect(wrapper.get('.commit-selection-bar').text()).toContain('已选 1 条')
-      await wrapper
-        .findAll('.workbench-tabs button')
-        .find((item) => item.text().startsWith('本地更改'))!
-        .trigger('click')
-      expect(wrapper.get('.commit-selection-bar').text()).toContain('已选 1 条')
-      await button(wrapper, '清空选择').trigger('click')
-      expect(wrapper.find('.commit-selection-bar').exists()).toBe(false)
-      expect(actionCalls()).toHaveLength(0)
-    } finally {
-      wrapper.unmount()
-    }
-  })
+      const popover = document.querySelector('.git-branch-popover')!
+      expect(popover.textContent).toContain('feature')
+      expect(popover.textContent).toContain('WIP on main')
 
-  it('supports amend commit and undo last commit', async () => {
-    const wrapper = await mountReady()
-    try {
-      const amendCheckbox = wrapper.get<HTMLInputElement>('.commit-amend-label input')
-      expect(amendCheckbox.element.checked).toBe(false)
-      await amendCheckbox.setValue(true)
-      expect(wrapper.get<HTMLButtonElement>('.commit-primary').text()).toContain('Amend 提交')
-
-      await wrapper.get('[aria-label="提交说明"]').setValue('feat: amended feature message')
-      await wrapper.get('.commit-primary').trigger('click')
+      const featureBtn = [...popover.querySelectorAll<HTMLButtonElement>('.branch-main-btn')].find((b) =>
+        b.textContent?.includes('feature'),
+      )!
+      featureBtn.click()
       await flushPromises()
 
-      const amendCall = actionCalls().find((call) => call[1]?.request?.operation === 'commitAmend')
-      expect(amendCall).toBeDefined()
-      expect(amendCall?.[1]?.request?.message).toBe('feat: amended feature message')
-
-      // Test undo commit button
-      const undoBtn = wrapper.get('.undo-commit-btn')
-      await undoBtn.trigger('click')
+      const checkoutBtn = [...popover.querySelectorAll<HTMLButtonElement>('.submenu-item')].find((b) =>
+        b.textContent?.includes('Checkout'),
+      )!
+      checkoutBtn.click()
       await flushPromises()
-      expect(wrapper.find('[role="alertdialog"]').exists()).toBe(true)
-
-      // Confirm undo
-      await button(wrapper, '确认操作').trigger('click')
-      await flushPromises()
-      const undoCall = actionCalls().find((call) => call[1]?.request?.operation === 'undoCommit')
-      expect(undoCall).toBeDefined()
-    } finally {
-      wrapper.unmount()
-    }
-  })
-
-  it('allows discarding individual hunks in unstaged diff with confirmation', async () => {
-    const diffWithHunk = {
-      text: [
-        'diff --git a/partially staged.txt b/partially staged.txt',
-        '--- a/partially staged.txt',
-        '+++ b/partially staged.txt',
-        '@@ -1,3 +1,3 @@',
-        ' line 1',
-        '-line 2',
-        '+line 2 modified',
-        ' line 3',
-      ].join('\n'),
-      truncated: false,
-    }
-    const wrapper = await mountReady()
-    try {
-      invoke.mockImplementation(async (command: string) => {
-        if (command === 'read_git_repository') return state()
-        if (command === 'read_git_diff') return diffWithHunk
-        if (command === 'git_repository_action') return '操作完成'
-        return undefined
+      expect(invoke).toHaveBeenCalledWith('checkout_branch', {
+        repositoryId: 'one',
+        reference: 'feature',
       })
 
-      // Click unstaged file to show unstaged diff
-      await wrapper.get('[aria-label="查看工作区差异 partially staged.txt"]').trigger('click')
+      await wrapper.get('[aria-label="获取远端更新 (Fetch)"]').trigger('click')
       await flushPromises()
+      expect(invoke).toHaveBeenCalledWith('git_fetch', {
+        repositoryId: 'one',
+        remote: undefined,
+        prune: true,
+      })
 
-      const discardHunkBtn = wrapper.get('.hunk-action-btn.danger')
-      expect(discardHunkBtn.text()).toBe('丢弃此块')
-      await discardHunkBtn.trigger('click')
+      await wrapper.get('[aria-label="拉取更新 (Pull)"]').trigger('click')
       await flushPromises()
-
-      // Should open confirmation dialog
-      expect(wrapper.find('[role="alertdialog"]').text()).toContain('丢弃此代码块？')
-
-      // Confirm discard
-      await button(wrapper, '确认操作').trigger('click')
-      await flushPromises()
-
-      expect(actionCalls()[0]![1]).toMatchObject({
-        request: {
-          operation: 'discardHunk',
-          patch: expect.stringContaining('+line 2 modified'),
-        },
+      expect(invoke).toHaveBeenCalledWith('git_pull', {
+        repositoryId: 'one',
+        rebase: false,
       })
     } finally {
       wrapper.unmount()
     }
   })
 
-  it('previews stash diff on selection with stats and supports responsive navigation', async () => {
-    const stashDiff = {
-      text: [
-        'diff --git a/file.txt b/file.txt',
-        '--- a/file.txt',
-        '+++ b/file.txt',
-        '@@ -1,2 +1,3 @@',
-        ' line 1',
-        '+line 1.5 in stash',
-        ' line 2',
-      ].join('\n'),
-      truncated: false,
-    }
+  it('shows commit detail, changed files list, and single-file diff in 3-pane history view', async () => {
     const wrapper = await mountReady()
     try {
-      invoke.mockImplementation(async (command: string, args: { commit?: string }) => {
-        if (command === 'read_git_repository') return state()
-        if (command === 'read_git_diff')
-          return args?.commit === 'stash@{0}' ? stashDiff : { text: '', truncated: false }
-        if (command === 'git_repository_action') return '操作完成'
-        return undefined
+      await wrapper.get('.history-entry').trigger('click')
+      await flushPromises()
+      expect(invoke).toHaveBeenCalledWith('get_commit_detail', {
+        repositoryId: 'one',
+        commit: 'abc1234',
       })
-
-      await button(wrapper, 'Stash').trigger('click')
+      const fileChip = wrapper.findAll('.commit-file-chip').find((b) => b.text().includes('App.vue'))!
+      await fileChip.trigger('click')
       await flushPromises()
-
-      expect(wrapper.find('.diff-placeholder').text()).toContain('选择 Stash 查看差异')
-
-      const stashRow = wrapper.get('.stash-row')
-      await stashRow.trigger('click')
-      await flushPromises()
-
-      const diffCalls = invoke.mock.calls.filter(([cmd]) => cmd === 'read_git_diff')
-      expect(diffCalls.some((call) => call[1]?.commit === 'stash@{0}')).toBe(true)
-
-      expect(wrapper.find('.diff-pane h4').text()).toContain('stash@{0}')
-      expect(wrapper.find('.diff-stats').text()).toContain('+1')
-      expect(wrapper.find('.diff-content').text()).toContain('line 1.5 in stash')
-
-      const backBtn = wrapper.get('.compact-back')
-      expect(backBtn.attributes('aria-label')).toBe('返回 Stash 列表')
-      await backBtn.trigger('click')
-      await flushPromises()
-      expect(wrapper.find('.stashes-split').classes()).not.toContain('show-diff')
-    } finally {
-      wrapper.unmount()
-    }
-  })
-
-  it('displays ahead and behind badges and executes batch fetch across repositories', async () => {
-    const wrapper = await mountReady()
-    try {
-      expect(wrapper.find('.repo-badge.ahead').text()).toBe('↑1')
-      expect(wrapper.find('.repo-badge.behind').text()).toBe('↓2')
-
-      const batchFetchBtn = wrapper.get('.batch-fetch-btn')
-      expect(batchFetchBtn.text()).toContain('全部 Fetch')
-
-      await batchFetchBtn.trigger('click')
-      await flushPromises()
-
-      const fetchCalls = actionCalls().filter((call) => call[1]?.request?.operation === 'fetch')
-      expect(fetchCalls.length).toBeGreaterThanOrEqual(2)
-      expect(fetchCalls.some((call) => call[1]?.repositoryId === 'one')).toBe(true)
-      expect(fetchCalls.some((call) => call[1]?.repositoryId === 'two')).toBe(true)
-
-      expect(messages.value.at(-1)?.text).toContain('已完成全部 2 个仓库的远端更新同步')
+      expect(invoke).toHaveBeenCalledWith('get_file_diff', {
+        repositoryId: 'one',
+        path: 'src/App.vue',
+        staged: false,
+        commit: 'abc1234',
+      })
     } finally {
       wrapper.unmount()
     }

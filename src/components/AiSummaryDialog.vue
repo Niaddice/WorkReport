@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import dayjs from 'dayjs'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
@@ -11,7 +11,9 @@ import {
   PhFileText,
   PhCopy,
   PhCheck,
+  PhListChecks,
   PhSparkle,
+  PhFileText as PhMergeDoc,
   PhMicrosoftExcelLogo,
   PhX,
 } from '@phosphor-icons/vue'
@@ -20,6 +22,9 @@ import type { FileFormat } from '../lib/workspace'
 import { createDialogMotion } from '../lib/dialogMotion'
 import type { SummaryMode } from '../lib/ai'
 import type { ExcelExportResult, ExcelPreview } from '../lib/useExcel'
+import { MODULE_CONTEXT } from '../modules/context'
+import { useRegisterPanelTools, type PanelToolItem } from '../modules/panelTools'
+import { watchToast } from '../lib/messages'
 import ExcelPreviewDialog from './ExcelPreviewDialog.vue'
 
 const props = defineProps<{
@@ -49,10 +54,16 @@ const props = defineProps<{
   excelResult: ExcelExportResult | null
   excelPreview: ExcelPreview | null
   excelError: string
+  canDirectOrganize?: boolean
+  canSwitchMerged?: boolean
+  /** 合并到总结标题栏和浮动下拉中的附加操作。 */
+  additionalTools?: PanelToolItem[]
 }>()
 const emit = defineEmits<{
   close: []
   ai: []
+  directOrganize: []
+  switchMerged: []
   configureAi: []
   export: [format: FileFormat]
   excel: []
@@ -108,10 +119,15 @@ const elapsedLabel = computed(() => {
   return seconds < 60 ? `${seconds} 秒` : `${Math.floor(seconds / 60)} 分 ${String(seconds % 60).padStart(2, '0')} 秒`
 })
 watch(
-  [() => props.visible, dialog],
-  ([visible]) => {
+  () => props.visible,
+  (visible) => {
     activeMenu.value = null
     if (!visible) cancelExcelConfirmation()
+  },
+)
+watch(
+  [() => props.visible, dialog],
+  ([visible]) => {
     if (props.inline) return
     if (visible) dialogMotion.open()
     else void dialogMotion.close()
@@ -129,7 +145,7 @@ watch(
   },
 )
 watch(exportDisabled, (disabled) => {
-  if (disabled && exportMenuOpen.value) closeMenu()
+  if (disabled && !props.additionalTools?.length && exportMenuOpen.value) closeMenu()
 })
 function closeMenu(focus = false) {
   const button = exportButton.value
@@ -140,7 +156,7 @@ function menuItems() {
   return [...(exportMenu.value?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)') ?? [])]
 }
 async function showMenu(kind: MenuKind, last = false) {
-  if (exportDisabled.value) return
+  if (exportDisabled.value && !props.additionalTools?.length) return
   activeMenu.value = kind
   await nextTick()
   if (activeMenu.value !== kind) return
@@ -214,6 +230,51 @@ async function confirmExcel() {
   if (!(await excelConfirmationMotion.close()) || !props.visible || props.outputExporting || excelBusy.value) return
   emit('excel')
 }
+const moduleContext = inject(MODULE_CONTEXT, null)
+const moduleToolsMode = computed(() =>
+  props.inline ? (moduleContext?.moduleToolsMode?.value ?? 'header') : 'floating',
+)
+
+watchToast(
+  () => (props.visible ? props.prepareError || '' : ''),
+  (text) => ({ tone: 'error', text }),
+  {
+    immediate: true,
+    dismissOnClear: true,
+  },
+)
+watchToast(
+  () => (props.visible ? props.error : ''),
+  (text) => ({ tone: 'error', text }),
+  {
+    immediate: true,
+    dismissOnClear: true,
+  },
+)
+watchToast(
+  () => (props.visible ? props.outputError : ''),
+  (text) => ({ tone: 'error', text }),
+  {
+    immediate: true,
+    dismissOnClear: true,
+  },
+)
+watchToast(
+  () => (props.visible ? props.excelError : ''),
+  (text) => ({ tone: 'error', text }),
+  {
+    immediate: true,
+    dismissOnClear: true,
+  },
+)
+
+function runAdditionalTool(item: PanelToolItem) {
+  if (item.disabled) return
+  const anchor = exportButton.value
+  closeMenu()
+  item.onClick(anchor)
+}
+
 async function copySummary() {
   try {
     if (isTauri()) await api.copy(props.result)
@@ -222,6 +283,68 @@ async function copySummary() {
   } catch {
     /* The dialog stays usable if the clipboard is unavailable. */
   }
+}
+
+if (props.inline) {
+  useRegisterPanelTools(() => {
+    const items: PanelToolItem[] = [
+      {
+        id: 'summary-ai',
+        label: 'AI 总结',
+        icon: PhSparkle,
+        disabled: summaryActionDisabled.value,
+        hasPopup: 'dialog',
+        onClick: () => requestAiSummary(),
+      },
+    ]
+    if (props.canDirectOrganize) {
+      items.push({
+        id: 'summary-direct',
+        label: '直接总结（自动归纳）',
+        icon: PhListChecks,
+        disabled: summaryActionDisabled.value,
+        onClick: () => emit('directOrganize'),
+      })
+    }
+    if (props.canSwitchMerged) {
+      items.push({
+        id: 'summary-merged',
+        label: '当前日报合并',
+        icon: PhMergeDoc,
+        disabled: summaryActionDisabled.value,
+        onClick: () => emit('switchMerged'),
+      })
+    }
+    if (props.result) {
+      items.push(
+        {
+          id: 'summary-copy',
+          label: copied.value ? '已复制' : '复制总结',
+          icon: copied.value ? PhCheck : PhCopy,
+          active: copied.value,
+          onClick: () => void copySummary(),
+        },
+        {
+          id: 'summary-export-md',
+          label: '导出为 Markdown (.md)',
+          icon: PhDownloadSimple,
+          loading: props.outputExporting,
+          disabled: exportDisabled.value,
+          separatorBefore: true,
+          onClick: () => exportAs('md'),
+        },
+        {
+          id: 'summary-export-txt',
+          label: '导出为 TXT (.txt)',
+          icon: PhDownloadSimple,
+          loading: props.outputExporting,
+          disabled: exportDisabled.value,
+          onClick: () => exportAs('txt'),
+        },
+      )
+    }
+    return [...items, ...(props.additionalTools ?? [])]
+  })
 }
 </script>
 
@@ -244,7 +367,12 @@ async function copySummary() {
         <p id="summary-dialog-description" class="ai-dialog-description">
           {{ rangeLabel }}<span v-if="prepared && dates.length"> · {{ countLabel }}</span>
         </p>
-        <div class="summary-result-actions" role="group" aria-label="总结操作">
+        <div
+          v-if="!(inline && moduleToolsMode === 'header')"
+          class="summary-result-actions"
+          role="group"
+          aria-label="总结操作"
+        >
           <button
             v-if="result"
             type="button"
@@ -257,14 +385,19 @@ async function copySummary() {
               ><PhCheck v-if="copied" key="copied" :size="14" /><PhCopy v-else key="copy" :size="14"
             /></Transition>
           </button>
-          <div v-if="result" ref="exportControl" class="summary-export" @keydown="onMenuKeydown('export', $event)">
+          <div
+            v-if="result || additionalTools?.length"
+            ref="exportControl"
+            class="summary-export"
+            @keydown="onMenuKeydown('export', $event)"
+          >
             <button
               ref="exportButton"
               type="button"
               class="summary-result-icon summary-export-icon"
-              :disabled="exportDisabled"
-              :title="outputExporting ? '正在导出' : '导出总结'"
-              :aria-label="outputExporting ? '正在导出' : '导出总结'"
+              :disabled="!additionalTools?.length && exportDisabled"
+              :title="additionalTools?.length ? '总结操作' : outputExporting ? '正在导出' : '导出总结'"
+              :aria-label="additionalTools?.length ? '总结操作' : outputExporting ? '正在导出' : '导出总结'"
               aria-haspopup="menu"
               :aria-expanded="exportMenuOpen"
               aria-controls="summary-export-menu"
@@ -283,16 +416,46 @@ async function copySummary() {
                 ref="exportMenu"
                 class="summary-export-menu"
                 role="menu"
-                aria-label="选择总结导出格式"
+                :aria-label="additionalTools?.length ? '总结操作' : '选择总结导出格式'"
               >
-                <button type="button" role="menuitem" @click="exportAs('md')">
+                <button v-if="result" type="button" role="menuitem" :disabled="exportDisabled" @click="exportAs('md')">
                   <PhFileText :size="16" aria-hidden="true" /><span>Markdown <small>.md</small></span></button
-                ><button type="button" role="menuitem" @click="exportAs('txt')">
+                ><button
+                  v-if="result"
+                  type="button"
+                  role="menuitem"
+                  :disabled="exportDisabled"
+                  @click="exportAs('txt')"
+                >
                   <PhFileText :size="16" aria-hidden="true" /><span>TXT <small>.txt</small></span>
+                </button>
+                <button
+                  v-for="item in additionalTools"
+                  :key="item.id"
+                  type="button"
+                  role="menuitem"
+                  :data-tool-id="item.id"
+                  :disabled="item.disabled"
+                  :aria-haspopup="item.hasPopup"
+                  @click="runAdditionalTool(item)"
+                >
+                  <PhCircleNotch v-if="item.loading" class="spin" :size="16" aria-hidden="true" />
+                  <component :is="item.icon" v-else :size="16" aria-hidden="true" />
+                  <span>{{ item.label }}</span>
                 </button>
               </div></Transition
             >
           </div>
+          <button
+            v-if="canDirectOrganize"
+            type="button"
+            class="summary-direct-button"
+            :disabled="summaryActionDisabled"
+            title="不调用 AI，根据内容自动归纳整理"
+            @click="emit('directOrganize')"
+          >
+            <PhListChecks :size="14" aria-hidden="true" /><span>直接总结</span>
+          </button>
           <button
             type="button"
             class="summary-run-button"
@@ -349,19 +512,14 @@ async function copySummary() {
           </div>
           <pre v-else-if="result && mode === 'direct'" key="direct" class="summary-plain">{{ result }}</pre>
           <div v-else-if="result" key="result" class="summary-markdown" v-html="rendered"></div>
-          <div v-else-if="error" key="error" class="summary-empty summary-error" role="alert">{{ error }}</div>
-          <div v-else-if="!prepared" key="prepare" class="summary-empty" :class="{ 'summary-error': !!prepareError }">
-            <template v-if="prepareError">{{ prepareError }}</template>
-            <template v-else-if="preparing">正在读取所选日报原文…</template>
+          <div v-else-if="!prepared" key="prepare" class="summary-empty">
+            <template v-if="preparing">正在读取所选日报原文…</template>
           </div>
           <div v-else key="empty" class="summary-empty">
             <span>暂无总结内容<br />点击右上角「总结」按钮由 AI 生成</span>
           </div>
         </Transition>
       </div>
-      <Transition name="status-fade" mode="out-in">
-        <p v-if="outputError" key="error" class="summary-export-feedback error-text" role="alert">{{ outputError }}</p>
-      </Transition>
       <section v-if="excelEnabled" id="summary-excel-status" class="summary-excel-feedback" aria-live="polite">
         <p v-if="excelPreparing">
           <PhCircleNotch class="spin" :size="14" aria-hidden="true" /><span>正在调用默认 AI，生成 Excel 填充预览…</span
@@ -370,7 +528,6 @@ async function copySummary() {
         <p v-else-if="excelExporting">
           <PhCircleNotch class="spin" :size="14" aria-hidden="true" /><span>正在保存已确认的 Excel…</span>
         </p>
-        <p v-else-if="excelError" class="error-text" role="alert">{{ excelError }}</p>
         <p v-else-if="excelResult" class="settings-success">
           <span :title="excelResult.path">Excel 已输出：{{ excelResult.filename }}</span
           ><button type="button" class="text-action" @click="emit('openExcelDirectory')">
@@ -395,6 +552,7 @@ async function copySummary() {
       </footer>
     </dialog>
     <dialog
+      v-if="excelEnabled"
       ref="excelConfirmation"
       tabindex="-1"
       role="alertdialog"
@@ -424,6 +582,7 @@ async function copySummary() {
     </dialog>
   </Teleport>
   <ExcelPreviewDialog
+    v-if="excelEnabled"
     :visible="visible && !!excelPreview"
     :preview="excelPreview"
     :exporting="excelExporting"

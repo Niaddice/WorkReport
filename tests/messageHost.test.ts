@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import MessageHost from '../src/components/MessageHost.vue'
 import { clearMessages, messages, pushMessage } from '../src/lib/messages'
@@ -66,5 +66,56 @@ describe('message host', () => {
     await wrapper.find('.app-message-close').trigger('click')
     expect(messages.value).toHaveLength(0)
     wrapper.unmount()
+  })
+
+  it('uses manual top-layer popover and re-promotes when new toasts appear', async () => {
+    let open = false
+    const showPopover = vi.fn(() => {
+      open = true
+    })
+    const hidePopover = vi.fn(() => {
+      open = false
+    })
+    const proto = HTMLElement.prototype as {
+      showPopover?: () => void
+      hidePopover?: () => void
+      matches: typeof HTMLElement.prototype.matches
+    }
+    const hasShowPopover = Object.prototype.hasOwnProperty.call(proto, 'showPopover')
+    const hasHidePopover = Object.prototype.hasOwnProperty.call(proto, 'hidePopover')
+    const origShow = proto.showPopover
+    const origHide = proto.hidePopover
+    const origMatches = proto.matches
+    proto.showPopover = showPopover
+    proto.hidePopover = hidePopover
+    proto.matches = function matches(selector: string) {
+      if (selector === ':popover-open') return open
+      return origMatches.call(this, selector)
+    }
+    const dialog = document.createElement('dialog')
+    dialog.setAttribute('open', '')
+    document.body.appendChild(dialog)
+    try {
+      const wrapper = await mountHost()
+      expect(wrapper.find('.message-host').attributes('popover')).toBe('manual')
+      pushMessage({ tone: 'info', text: '顶层通知' })
+      await flushPromises()
+      expect(showPopover).toHaveBeenCalledTimes(1)
+      pushMessage({ tone: 'warning', text: '第二条通知' })
+      await flushPromises()
+      expect(hidePopover).toHaveBeenCalledTimes(1)
+      expect(showPopover).toHaveBeenCalledTimes(2)
+      clearMessages()
+      await flushPromises()
+      expect(hidePopover).toHaveBeenCalledTimes(2)
+      wrapper.unmount()
+    } finally {
+      dialog.remove()
+      proto.matches = origMatches
+      if (hasShowPopover) proto.showPopover = origShow
+      else Reflect.deleteProperty(proto, 'showPopover')
+      if (hasHidePopover) proto.hidePopover = origHide
+      else Reflect.deleteProperty(proto, 'hidePopover')
+    }
   })
 })

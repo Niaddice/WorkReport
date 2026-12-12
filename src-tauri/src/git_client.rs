@@ -9,7 +9,7 @@ use std::{
 use tokio::io::AsyncReadExt;
 
 const PAGE_SIZE: usize = 100;
-const DIFF_LIMIT: usize = 512 * 1024;
+pub(crate) const DIFF_LIMIT: usize = 512 * 1024;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -78,6 +78,27 @@ pub struct Diff {
     pub truncated: bool,
 }
 
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitFile {
+    pub path: String,
+    pub original_path: Option<String>,
+    pub status: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UncommittedSource {
+    pub repository_id: String,
+    pub repository_name: String,
+    pub branch: String,
+    pub detached: bool,
+    pub files: Vec<FileStatus>,
+    pub diff: String,
+    pub truncated: bool,
+    pub noise_reduced: bool,
+}
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Action {
@@ -90,23 +111,34 @@ pub struct Action {
     pub reference: String,
     #[serde(default)]
     pub patch: String,
-    #[serde(default)]
-    pub credentials: Option<crate::git_auth::Credentials>,
 }
 
-fn args(values: &[&str]) -> Vec<String> {
+pub(crate) fn args(values: &[&str]) -> Vec<String> {
     values.iter().map(|value| (*value).into()).collect()
 }
 
-async fn command(
+pub(crate) async fn command(
     settings: &Settings,
     root: &Path,
     values: &[String],
 ) -> Result<std::process::Output, String> {
-    command_with_credentials(settings, root, values, &[]).await
+    let mut arguments = args(&[
+        "--no-literal-pathspecs",
+        "-c", "core.quotepath=false",
+        "-c", "color.ui=false",
+    ]);
+    // stash internally cleans with the magic pathspec :/. Enabling literal
+    // pathspecs globally prevents untracked files from being removed by stash.
+    if values.first().is_some_and(|value| {
+        matches!(value.as_str(), "diff" | "show" | "add" | "restore" | "rm" | "log")
+    }) {
+        arguments.push("--literal-pathspecs".into());
+    }
+    arguments.extend_from_slice(values);
+    git::run(settings, root, &arguments).await
 }
 
-async fn command_with_stdin(
+pub(crate) async fn command_with_stdin(
     settings: &Settings,
     root: &Path,
     values: &[String],
@@ -121,29 +153,7 @@ async fn command_with_stdin(
     git::run_with_stdin(settings, root, &arguments, input).await
 }
 
-async fn command_with_credentials(
-    settings: &Settings,
-    root: &Path,
-    values: &[String],
-    credentials: &[&crate::git_auth::Credentials],
-) -> Result<std::process::Output, String> {
-    let mut arguments = args(&[
-        "--no-literal-pathspecs",
-        "-c", "core.quotepath=false",
-        "-c", "color.ui=false",
-    ]);
-    // stash internally cleans with the magic pathspec :/. Enabling literal
-    // pathspecs globally prevents untracked files from being removed by stash.
-    if values.first().is_some_and(|value| {
-        matches!(value.as_str(), "diff" | "show" | "add" | "restore" | "rm")
-    }) {
-        arguments.push("--literal-pathspecs".into());
-    }
-    arguments.extend_from_slice(values);
-    git::run_with_credential_set(settings, root, &arguments, credentials).await
-}
-
-fn checked(output: std::process::Output) -> Result<Vec<u8>, String> {
+pub(crate) fn checked(output: std::process::Output) -> Result<Vec<u8>, String> {
     if !output.status.success() {
         let detail: String = String::from_utf8_lossy(&output.stderr)
             .trim()
@@ -155,15 +165,15 @@ fn checked(output: std::process::Output) -> Result<Vec<u8>, String> {
     Ok(output.stdout)
 }
 
-async fn read(settings: &Settings, root: &Path, values: &[&str]) -> Result<Vec<u8>, String> {
+pub(crate) async fn read(settings: &Settings, root: &Path, values: &[&str]) -> Result<Vec<u8>, String> {
     checked(command(settings, root, &args(values)).await?)
 }
 
-fn utf8(bytes: Vec<u8>) -> Result<String, String> {
+pub(crate) fn utf8(bytes: Vec<u8>) -> Result<String, String> {
     String::from_utf8(bytes).map_err(|_| "Git 返回了无法显示的非 UTF-8 文件名或内容".into())
 }
 
-async fn root(settings: &Settings, id: &str) -> Result<PathBuf, String> {
+pub(crate) async fn root(settings: &Settings, id: &str) -> Result<PathBuf, String> {
     git::validate(settings)?;
     let repository = settings.repositories.iter()
         .find(|repository| repository.id == id)
@@ -220,21 +230,21 @@ fn parse_status(bytes: &[u8]) -> Result<Vec<FileStatus>, String> {
     Ok(files)
 }
 
-async fn files(settings: &Settings, root: &Path) -> Result<Vec<FileStatus>, String> {
+pub(crate) async fn files(settings: &Settings, root: &Path) -> Result<Vec<FileStatus>, String> {
     let output = read(settings, root, &[
         "status", "--porcelain=v1", "-z", "--untracked-files=all",
     ]).await?;
     parse_status(&output)
 }
 
-async fn has_head(settings: &Settings, root: &Path) -> Result<bool, String> {
+pub(crate) async fn has_head(settings: &Settings, root: &Path) -> Result<bool, String> {
     let output = command(settings, root, &args(&[
         "rev-parse", "--verify", "--quiet", "HEAD^{commit}",
     ])).await?;
     Ok(output.status.success())
 }
 
-async fn upstream(settings: &Settings, root: &Path) -> Result<Option<String>, String> {
+pub(crate) async fn upstream(settings: &Settings, root: &Path) -> Result<Option<String>, String> {
     let output = command(settings, root, &args(&[
         "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}",
     ])).await?;
@@ -315,7 +325,7 @@ pub async fn repository(settings: &Settings, id: &str) -> Result<Repository, Str
     })
 }
 
-fn validate_reference(value: &str) -> Result<(), String> {
+pub(crate) fn validate_reference(value: &str) -> Result<(), String> {
     if value.is_empty()
         || value.len() > 500
         || value.starts_with('-')
@@ -326,7 +336,7 @@ fn validate_reference(value: &str) -> Result<(), String> {
     Ok(())
 }
 
-async fn resolve(settings: &Settings, root: &Path, value: &str) -> Result<String, String> {
+pub(crate) async fn resolve(settings: &Settings, root: &Path, value: &str) -> Result<String, String> {
     validate_reference(value)?;
     let revision = format!("{value}^{{commit}}");
     let hash = utf8(read(settings, root, &[
@@ -391,7 +401,7 @@ pub async fn history(
     Ok(History { commits, has_more })
 }
 
-fn validate_path(path: &str) -> Result<(), String> {
+pub(crate) fn validate_path(path: &str) -> Result<(), String> {
     let candidate = Path::new(path);
     if path.is_empty()
         || path.contains('\0')
@@ -479,7 +489,63 @@ pub async fn diff(
     Ok(diff_result(&checked(command(settings, &root, &values).await?)?))
 }
 
-fn valid_stash(reference: &str) -> bool {
+fn parse_commit_files(bytes: &[u8]) -> Result<Vec<CommitFile>, String> {
+    let text = std::str::from_utf8(bytes)
+        .map_err(|_| "提交包含非 UTF-8 文件名，无法安全显示")?;
+    let mut tokens = text.split('\0').filter(|value| !value.is_empty());
+    let mut files = Vec::new();
+    while let Some(raw_status) = tokens.next() {
+        let code = raw_status.chars().next().ok_or("Git 提交文件状态无效")?.to_string();
+        if code == "R" || code == "C" {
+            let original = tokens.next().ok_or("Git 提交重命名文件格式无效")?;
+            let path = tokens.next().ok_or("Git 提交重命名文件格式无效")?;
+            files.push(CommitFile {
+                path: path.into(),
+                original_path: Some(original.into()),
+                status: code,
+            });
+        } else {
+            let path = tokens.next().ok_or("Git 提交文件格式无效")?;
+            files.push(CommitFile {
+                path: path.into(),
+                original_path: None,
+                status: code,
+            });
+        }
+    }
+    Ok(files)
+}
+
+pub async fn commit_files(
+    settings: &Settings,
+    id: &str,
+    commit: &str,
+) -> Result<Vec<CommitFile>, String> {
+    let root = root(settings, id).await?;
+    let hash = resolve(settings, &root, commit).await?;
+    let output = checked(
+        command(
+            settings,
+            &root,
+            &args(&[
+                "show",
+                "--name-status",
+                "--root",
+                "--first-parent",
+                "--format=",
+                "-z",
+                "-M",
+                "--no-ext-diff",
+                "--no-textconv",
+                &hash,
+            ]),
+        )
+        .await?,
+    )?;
+    parse_commit_files(&output)
+}
+
+pub(crate) fn valid_stash(reference: &str) -> bool {
     reference.strip_prefix("stash@{")
         .and_then(|value| value.strip_suffix('}'))
         .is_some_and(|value| !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
@@ -589,7 +655,105 @@ pub async fn commit_source(settings: &Settings, id: &str) -> Result<CommitSource
     Ok(CommitSource { content, revision: before })
 }
 
-async fn local_branch(settings: &Settings, root: &Path, reference: &str) -> Result<(), String> {
+fn truncate_utf8_bytes(text: &str, max_bytes: usize) -> (&str, bool) {
+    if text.len() <= max_bytes {
+        return (text, false);
+    }
+    let mut end = max_bytes;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    (&text[..end], true)
+}
+
+/// Capture all uncommitted changes (staged, unstaged, and untracked) on the current branch for daily report generation.
+pub async fn uncommitted_source(settings: &Settings, id: &str) -> Result<UncommittedSource, String> {
+    const REPORT_DIFF_LIMIT: usize = 120_000;
+    let state = repository(settings, id).await?;
+    let repository_name = settings
+        .repositories
+        .iter()
+        .find(|repo| repo.id == id)
+        .map(|repo| repo.name.clone())
+        .unwrap_or_default();
+    if state.files.is_empty() {
+        return Ok(UncommittedSource {
+            repository_id: id.into(),
+            repository_name,
+            branch: state.branch,
+            detached: state.detached,
+            files: state.files,
+            diff: String::new(),
+            truncated: false,
+            noise_reduced: false,
+        });
+    }
+
+    let mut sections = Vec::new();
+    let mut raw_truncated = false;
+    let has_staged = state
+        .files
+        .iter()
+        .any(|file| !file.conflicted && !matches!(file.index_status.as_str(), " " | "?" | "!"));
+    let has_unstaged = state
+        .files
+        .iter()
+        .any(|file| !file.conflicted && !matches!(file.worktree_status.as_str(), " " | "?" | "!"));
+
+    if has_staged {
+        let patch = diff(settings, id, "", true, "").await?;
+        raw_truncated |= patch.truncated;
+        if !patch.text.trim().is_empty() {
+            sections.push(format!("### 已暂存更改\n{}", patch.text.trim_end()));
+        }
+    }
+    if has_unstaged {
+        let patch = diff(settings, id, "", false, "").await?;
+        raw_truncated |= patch.truncated;
+        if !patch.text.trim().is_empty() {
+            sections.push(format!("### 未暂存更改\n{}", patch.text.trim_end()));
+        }
+    }
+    let mut untracked_sections = Vec::new();
+    let mut collected_untracked_bytes = 0usize;
+    for file in state
+        .files
+        .iter()
+        .filter(|file| file.index_status == "?" && file.worktree_status == "?")
+    {
+        if collected_untracked_bytes >= REPORT_DIFF_LIMIT {
+            raw_truncated = true;
+            break;
+        }
+        if let Ok(patch) = diff(settings, id, &file.path, false, "").await {
+            if !patch.text.trim().is_empty() {
+                collected_untracked_bytes += patch.text.len();
+                raw_truncated |= patch.truncated;
+                untracked_sections.push(patch.text.trim_end().to_string());
+            }
+        }
+    }
+    if !untracked_sections.is_empty() {
+        sections.push(format!("### 未跟踪新文件\n{}", untracked_sections.join("\n\n")));
+    }
+
+    let combined = sections.join("\n\n");
+    let (sanitized, noise_reduced) = sanitize_diff_for_ai(&combined);
+    let (capped, capped_truncated) = truncate_utf8_bytes(&sanitized, REPORT_DIFF_LIMIT);
+
+    Ok(UncommittedSource {
+        repository_id: id.into(),
+        repository_name,
+        branch: state.branch,
+        detached: state.detached,
+        files: state.files,
+        diff: capped.to_string(),
+        truncated: raw_truncated || capped_truncated,
+        noise_reduced,
+    })
+}
+
+pub(crate) async fn local_branch(settings: &Settings, root: &Path, reference: &str) -> Result<(), String> {
     validate_reference(reference)?;
     read(settings, root, &[
         "show-ref", "--verify", &format!("refs/heads/{reference}"),
@@ -597,12 +761,7 @@ async fn local_branch(settings: &Settings, root: &Path, reference: &str) -> Resu
     Ok(())
 }
 
-#[cfg(test)]
-pub async fn action(settings: &Settings, id: &str, request: Action) -> Result<String, String> {
-    action_with_credentials(settings, id, request, &[]).await
-}
-
-async fn tracking_target(settings: &Settings, root: &Path) -> Result<(String, String), String> {
+pub(crate) async fn tracking_target(settings: &Settings, root: &Path) -> Result<(String, String), String> {
     let branch_ref = utf8(read(settings, root, &["symbolic-ref", "--quiet", "HEAD"]).await?)?.trim().to_string();
     let tracking = utf8(read(settings, root, &[
         "for-each-ref", "--format=%(upstream:remotename)%00%(upstream:remoteref)", &branch_ref,
@@ -617,35 +776,7 @@ async fn tracking_target(settings: &Settings, root: &Path) -> Result<(String, St
     Ok((remote.into(), remote_ref.into()))
 }
 
-/// Resolve Git's effective URLs (including insteadOf and pushurl) locally before
-/// any network operation, and return public HTTP origins only.
-pub async fn authentication_origins(settings: &Settings, id: &str, operation: &str) -> Result<Vec<String>, String> {
-    if !matches!(operation, "fetch" | "pull" | "push") { return Ok(Vec::new()); }
-    let root = root(settings, id).await?;
-    let remotes = if operation == "fetch" {
-        utf8(read(settings, &root, &["remote"]).await?)?.lines().map(str::to_owned).collect::<Vec<_>>()
-    } else { vec![tracking_target(settings, &root).await?.0] };
-    let mut origins = Vec::new();
-    for remote in remotes {
-        if remote == "." { continue; }
-        let values = if operation == "push" { vec!["remote", "get-url", "--push", "--all", &remote] }
-            else { vec!["remote", "get-url", &remote] };
-        for address in utf8(read(settings, &root, &values).await?)?.lines() {
-            if let Ok(url) = reqwest::Url::parse(address) {
-                if matches!(url.scheme(), "http" | "https") {
-                    let origin = url.origin().ascii_serialization();
-                    if !origins.contains(&origin) { origins.push(origin); }
-                }
-            }
-        }
-    }
-    Ok(origins)
-}
-
-pub async fn action_with_credentials(settings: &Settings, id: &str, request: Action, saved: &[crate::git_auth::Credentials]) -> Result<String, String> {
-    if request.credentials.is_some() && !matches!(request.operation.as_str(), "fetch" | "pull" | "push") {
-        return Err("只有 Fetch / Pull / Push 可以使用远程认证".into());
-    }
+pub async fn action(settings: &Settings, id: &str, request: Action) -> Result<String, String> {
     let root = root(settings, id).await?;
     if request.message.len() > 20000 || request.message.contains('\0') || request.paths.len() > 10000 {
         return Err("Git 操作参数过长或无效".into());
@@ -864,10 +995,7 @@ pub async fn action_with_credentials(settings: &Settings, id: &str, request: Act
         }
         _ => return Err("不支持的 Git 操作".into()),
     }
-    let credentials = request.credentials.iter().chain(saved.iter().filter(|value| {
-        request.credentials.as_ref().is_none_or(|explicit| explicit.url != value.url)
-    })).collect::<Vec<_>>();
-    let output = command_with_credentials(settings, &root, &values, &credentials).await?;
+    let output = command(settings, &root, &values).await?;
     if !output.status.success() {
         return checked(output).map(|_| String::new());
     }
@@ -923,7 +1051,6 @@ mod tests {
             message: message.into(),
             reference: reference.into(),
             patch: String::new(),
-            credentials: None,
         }
     }
     async fn act(settings: &Settings, operation: &str, paths: &[&str],
@@ -936,24 +1063,6 @@ mod tests {
         std::fs::write(dir.join("file.txt"), "initial\n").unwrap();
         act(settings, "stage", &["file.txt"], "", "").await;
         act(settings, "commit", &[], "initial", "").await;
-    }
-    #[tokio::test]
-    async fn authentication_uses_effective_fetch_urls_and_all_push_urls_for_the_current_upstream() {
-        let (dir, settings) = setup();
-        first_commit(dir.path(), &settings).await;
-        git(dir.path(), &["remote", "add", "origin", "fetch-alias:team/repo.git"]);
-        git(dir.path(), &["remote", "add", "mirror", "http://fetch.example.test:13000/other.git"]);
-        git(dir.path(), &["remote", "add", "ssh-only", "git@example.test:team/repo.git"]);
-        git(dir.path(), &["config", "url.http://fetch.example.test:13000/.insteadOf", "fetch-alias:"]);
-        git(dir.path(), &["config", "remote.origin.pushurl", "push-alias:team/repo.git"]);
-        git(dir.path(), &["config", "url.https://push.example.test:8443/.insteadOf", "push-alias:"]);
-        git(dir.path(), &["config", "--add", "remote.origin.pushurl", "https://username:password@backup.example.test/repo.git"]);
-        git(dir.path(), &["config", "branch.main.remote", "origin"]);
-        git(dir.path(), &["config", "branch.main.merge", "refs/heads/main"]);
-        assert_eq!(authentication_origins(&settings, "repo", "fetch").await.unwrap(), ["http://fetch.example.test:13000"]);
-        assert_eq!(authentication_origins(&settings, "repo", "pull").await.unwrap(), ["http://fetch.example.test:13000"]);
-        assert_eq!(authentication_origins(&settings, "repo", "push").await.unwrap(), ["https://push.example.test:8443", "https://backup.example.test"]);
-        assert!(authentication_origins(&settings, "missing", "commit").await.unwrap().is_empty());
     }
     #[tokio::test]
     async fn unborn_repository_status_stage_diff_unstage_and_commit() {
@@ -1342,5 +1451,63 @@ mod tests {
         let unstaged_diff_after_discard = diff(&settings, "repo", "file.txt", false, "").await.unwrap();
         assert!(!unstaged_diff_after_discard.text.contains("line 2 modified"));
         assert!(unstaged_diff_after_discard.text.contains("line 16 modified"));
+    }
+
+    #[tokio::test]
+    async fn uncommitted_source_collects_staged_unstaged_and_untracked_changes_on_current_branch() {
+        let (dir, settings) = setup();
+        first_commit(dir.path(), &settings).await;
+        act(&settings, "createBranch", &[], "", "feat-report").await;
+
+        std::fs::write(dir.path().join("staged.txt"), "staged line\n").unwrap();
+        act(&settings, "stage", &["staged.txt"], "", "").await;
+        std::fs::write(dir.path().join("file.txt"), "initial\nunstaged line\n").unwrap();
+        std::fs::write(dir.path().join("new_note.txt"), "untracked line\n").unwrap();
+
+        let source = uncommitted_source(&settings, "repo").await.unwrap();
+        assert_eq!(source.branch, "feat-report");
+        assert!(!source.detached);
+        assert_eq!(source.files.len(), 3);
+        assert!(source.diff.contains("staged line"));
+        assert!(source.diff.contains("unstaged line"));
+        assert!(source.diff.contains("新文件：new_note.txt"));
+        assert!(source.diff.contains("+untracked line"));
+    }
+
+    #[tokio::test]
+    async fn commit_files_lists_added_modified_and_renamed_paths() {
+        let (dir, settings) = setup();
+        first_commit(dir.path(), &settings).await;
+        let first_hash = git(dir.path(), &["rev-parse", "HEAD"]);
+        let initial_files = commit_files(&settings, "repo", &first_hash).await.unwrap();
+        assert_eq!(
+            initial_files,
+            vec![CommitFile {
+                path: "file.txt".into(),
+                original_path: None,
+                status: "A".into(),
+            }]
+        );
+
+        std::fs::write(dir.path().join("file.txt"), "updated\n").unwrap();
+        std::fs::write(dir.path().join("extra.txt"), "extra\n").unwrap();
+        act(&settings, "stage", &["file.txt", "extra.txt"], "", "").await;
+        act(&settings, "commit", &[], "update and add", "").await;
+        let second_hash = git(dir.path(), &["rev-parse", "HEAD"]);
+        let second_files = commit_files(&settings, "repo", &second_hash).await.unwrap();
+        assert_eq!(second_files.len(), 2);
+
+        git(dir.path(), &["mv", "extra.txt", "renamed.txt"]);
+        act(&settings, "commit", &[], "rename extra", "").await;
+        let third_hash = git(dir.path(), &["rev-parse", "HEAD"]);
+        let third_files = commit_files(&settings, "repo", &third_hash).await.unwrap();
+        assert_eq!(
+            third_files,
+            vec![CommitFile {
+                path: "renamed.txt".into(),
+                original_path: Some("extra.txt".into()),
+                status: "R".into(),
+            }]
+        );
     }
 }

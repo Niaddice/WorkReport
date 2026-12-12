@@ -1,6 +1,5 @@
 import { inject, type ComputedRef, type InjectionKey, type Ref } from 'vue'
-import type { Workspace } from '../lib/workspace'
-import type { WorkspaceSettings } from '../lib/settingsDraft'
+import type { AppSettings } from '../lib/settingsDraft'
 import type { HolidayState } from '../lib/holidays'
 import type { GlobalSettingsSection } from '../lib/settingsSections'
 
@@ -8,13 +7,11 @@ import type { GlobalSettingsSection } from '../lib/settingsSections'
  * 模块设置内容组件的注入契约。
  *
  * 内容组件只声明「这个模块有哪些设置、如何校验」，不关心弹窗外壳、保存按钮和
- * 未保存确认；草稿、工作空间与跨模块动作统一由 ModuleSettingsDialog 提供。
+ * 未保存确认；草稿与跨模块动作统一由 ModuleSettingsDialog 提供。
  */
 export interface ModuleSettingsContext {
-  /** 本次打开弹窗时复制的工作空间设置草稿；组件直接编辑对应字段。 */
-  draft: Ref<WorkspaceSettings>
-  /** 当前工作空间；未选择工作空间时为空。 */
-  workspace: ComputedRef<Workspace | null>
+  /** 本次打开弹窗时复制的应用设置草稿；组件直接编辑对应字段。 */
+  draft: Ref<AppSettings>
   /** 弹窗整体忙碌状态：读取设置、保存设置、数据库操作等。 */
   busy: ComputedRef<boolean>
   /** 默认 AI 是否已完整配置，供 Excel 等模块判断前置条件。 */

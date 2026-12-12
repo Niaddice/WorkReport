@@ -22,7 +22,6 @@ function commit(hash: string, committedAt = '2026-11-01T10:00:00+08:00'): GitHis
   }
 }
 function setup() {
-  const workspacePath = ref('/workspace')
   const repositories = ref([
     { id: 'one', name: '项目一', path: '/projects/one', author: '', branch: '' },
     { id: 'two', name: '项目二', path: '/projects/two', author: '', branch: '' },
@@ -30,11 +29,8 @@ function setup() {
   const scope = effectScope()
   scopes.push(scope)
   return {
-    workspacePath,
     repositories,
-    ...scope.run(() =>
-      useGitCommitSelection(() => ({ workspacePath: workspacePath.value, repositories: repositories.value })),
-    )!,
+    ...scope.run(() => useGitCommitSelection(() => ({ repositories: repositories.value })))!,
   }
 }
 
@@ -72,12 +68,10 @@ describe('cross-repository commit selection', () => {
     expect(selection.entries.value).toHaveLength(0)
   })
 
-  it('clears selections when switching workspaces even if the repositories have the same IDs', () => {
+  it('rejects selections for unknown repositories', () => {
     const selection = setup()
-    selection.set('one', [commit('old')], true)
-    selection.workspacePath.value = '/other-workspace'
-    expect(selection.entries.value).toHaveLength(0)
     expect(selection.set('missing', [commit('invalid')], true)).toBe(false)
+    expect(selection.entries.value).toHaveLength(0)
   })
 
   it('bounds bulk selection without partially adding an oversized batch', () => {

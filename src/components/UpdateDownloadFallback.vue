@@ -1,8 +1,14 @@
 <script setup lang="ts">
 import { PhArrowSquareOut } from '@phosphor-icons/vue'
+import { watchToast } from '../lib/messages'
 import type { AppUpdater } from '../lib/useUpdater'
 
-defineProps<{ updater: AppUpdater }>()
+const props = defineProps<{ updater: AppUpdater }>()
+watchToast(
+  () => props.updater?.manualDownloadError?.value ?? '',
+  (text) => ({ tone: 'error', text: `${text}${props.updater?.manualDownloadUrl?.value ?? ''}`, duration: 0 }),
+  { immediate: true, dismissOnClear: true },
+)
 </script>
 
 <template>
@@ -21,9 +27,6 @@ defineProps<{ updater: AppUpdater }>()
     </a>
     <span class="update-manual-url">{{ updater.manualDownloadUrl.value }}</span>
     <p>手动安装前，请先保存并退出当前应用。</p>
-    <p v-if="updater.manualDownloadError.value" class="update-manual-error" role="alert">
-      {{ updater.manualDownloadError.value }}
-    </p>
   </div>
 </template>
 
@@ -54,8 +57,5 @@ defineProps<{ updater: AppUpdater }>()
   overflow-wrap: anywhere;
   user-select: all;
   font-size: var(--text-small);
-}
-.update-manual-download .update-manual-error {
-  color: #b34232;
 }
 </style>

@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { DOMWrapper, flushPromises, mount } from '@vue/test-utils'
+import { ref } from 'vue'
+import { flushPromises, mount } from '@vue/test-utils'
 import dayjs from 'dayjs'
 
 const { nativeRuntime, ipcInvoke } = vi.hoisted(() => ({
@@ -31,7 +32,6 @@ import App from '../src/App.vue'
 import AppRail from '../src/components/AppRail.vue'
 import CalendarPane from '../src/components/CalendarPane.vue'
 import JournalEditor from '../src/components/JournalEditor.vue'
-import RichMarkdownEditor from '../src/components/RichMarkdownEditor.vue'
 import ConfirmDialog from '../src/components/ConfirmDialog.vue'
 import { installHolidayData } from '../src/lib/chinaHolidays'
 import { emptyHolidayState } from '../src/lib/holidays'
@@ -39,6 +39,7 @@ import { DEFAULT_UI_PREFERENCES, normalizeUiPreferences } from '../src/lib/uiPre
 import SkinDialog from '../src/components/SkinDialog.vue'
 import { SKINS } from '../src/lib/skins'
 import { DEFAULT_DATABASE_SETTINGS } from '../src/lib/database'
+import { MODULE_CONTEXT } from '../src/modules/context'
 
 beforeAll(() => {
   HTMLDialogElement.prototype.showModal = function showModal(this: HTMLDialogElement) {
@@ -93,7 +94,7 @@ describe('journal history routing', () => {
         case 'load_summary_settings':
           return { outputDirectory: 'summary' }
         case 'load_database_settings':
-          return { ...DEFAULT_DATABASE_SETTINGS, defaultFormat: 'md' }
+          return { ...DEFAULT_DATABASE_SETTINGS }
         case 'load_ui_preferences':
           return {
             skin: 'default',
@@ -109,8 +110,8 @@ describe('journal history routing', () => {
         case 'save_entry':
           return {
             date: args!.date,
-            filename: `${args!.date}.md`,
-            format: 'md',
+            filename: `${args!.date}.txt`,
+            format: 'txt',
             content: args!.content,
             revision: 'saved',
           }
@@ -121,13 +122,9 @@ describe('journal history routing', () => {
     const wrapper = mount(App, { attachTo: document.body })
     await flushPromises()
     expect(wrapper.find('dialog.summary-dialog.is-inline[open]').exists()).toBe(true)
-    const richEditor = wrapper.getComponent(RichMarkdownEditor)
-    richEditor.vm.focus()
-    richEditor.vm.getEditableElement()!.focus()
-    richEditor.vm.selectAll()
-    richEditor.vm.replaceSelection('本次编辑')
-    await flushPromises()
-    const input = wrapper.get<HTMLElement>('.markdown-editor')
+    const input = wrapper.get<HTMLTextAreaElement>('textarea.markdown-editor')
+    input.element.focus()
+    await input.setValue('本次编辑')
     return { wrapper, input }
   }
 
@@ -136,12 +133,12 @@ describe('journal history routing', () => {
     const { wrapper, input } = await mountHistoryApp()
     try {
       await input.trigger('keydown', { key: 'z', ctrlKey: true })
-      expect(input.text()).toBe('')
+      expect(input.element.value).toBe('')
       await input.trigger('keydown', { key: 'z', ctrlKey: true, shiftKey: true })
-      expect(input.text()).toBe('本次编辑')
+      expect(input.element.value).toBe('本次编辑')
       await input.trigger('keydown', { key: 'z', ctrlKey: true })
       await input.trigger('keydown', { key: 'y', ctrlKey: true })
-      expect(input.text()).toBe('本次编辑')
+      expect(input.element.value).toBe('本次编辑')
     } finally {
       wrapper.unmount()
       platform.mockRestore()
@@ -169,21 +166,20 @@ describe('journal history routing', () => {
         return invoke(command, args)
       })
       await new Promise((resolve) => requestAnimationFrame(resolve))
-      const rich = wrapper.getComponent(RichMarkdownEditor)
-      rich.vm.getEditableElement()!.focus()
-      rich.vm.selectAll()
-      const selection = rich.vm.getSelection()
+      input.element.focus()
+      input.element.setSelectionRange(1, 3)
+      const selection = { start: input.element.selectionStart, end: input.element.selectionEnd }
       window.dispatchEvent(new Event('focus'))
       await flushPromises()
-      expect(input.attributes('contenteditable')).toBe('false')
+      expect(input.element.disabled).toBe(true)
       input.element.blur()
       deferReads = false
       finishReads.forEach((finish) => finish())
       await flushPromises()
       await new Promise((resolve) => requestAnimationFrame(resolve))
-      expect(input.attributes('contenteditable')).toBe('true')
+      expect(input.element.disabled).toBe(false)
       expect(document.activeElement === input.element).toBe(true)
-      expect(rich.vm.getSelection()).toEqual(selection)
+      expect({ start: input.element.selectionStart, end: input.element.selectionEnd }).toEqual(selection)
     } finally {
       wrapper.unmount()
     }
@@ -197,10 +193,10 @@ describe('journal history routing', () => {
       expect(historyAction).toBeTypeOf('function')
       historyAction({ payload: 'undo' })
       await flushPromises()
-      expect(input.text()).toBe('')
+      expect(input.element.value).toBe('')
       historyAction({ payload: 'redo' })
       await flushPromises()
-      expect(input.text()).toBe('本次编辑')
+      expect(input.element.value).toBe('本次编辑')
     } finally {
       wrapper.unmount()
       platform.mockRestore()
@@ -212,20 +208,18 @@ describe('journal history routing', () => {
     const { wrapper, input } = await mountHistoryApp()
     try {
       expect(nativeRuntime.listeners.get('history-action')).toBeTypeOf('function')
-      const editor = wrapper.getComponent(RichMarkdownEditor)
-      editor.vm.selectAll()
-      editor.vm.replaceSelection('第二次编辑')
+      wrapper.getComponent(JournalEditor).vm.$emit('edit', '第二次编辑', true)
       await flushPromises()
-      expect(input.text()).toBe('第二次编辑')
+      expect(input.element.value).toBe('第二次编辑')
 
       await input.trigger('keydown', { key: 'z', metaKey: true })
-      expect(input.text()).toBe('本次编辑')
+      expect(input.element.value).toBe('本次编辑')
       await input.trigger('keydown', { key: 'z', metaKey: true, shiftKey: true })
-      expect(input.text()).toBe('第二次编辑')
+      expect(input.element.value).toBe('第二次编辑')
 
       nativeRuntime.listeners.get('history-action')!({ payload: 'undo' })
       await flushPromises()
-      expect(input.text()).toBe('本次编辑')
+      expect(input.element.value).toBe('本次编辑')
     } finally {
       wrapper.unmount()
       platform.mockRestore()
@@ -243,7 +237,7 @@ describe('journal history routing', () => {
       field.dispatchEvent(event)
       await flushPromises()
       expect(event.defaultPrevented).toBe(false)
-      expect(input.text()).toBe('本次编辑')
+      expect(input.element.value).toBe('本次编辑')
     } finally {
       field.remove()
       wrapper.unmount()
@@ -265,7 +259,7 @@ describe('journal history routing', () => {
       if (kind === 'handled') event.preventDefault()
       input.element.dispatchEvent(event)
       await flushPromises()
-      expect(input.text()).toBe('本次编辑')
+      expect(input.element.value).toBe('本次编辑')
     } finally {
       wrapper.unmount()
       platform.mockRestore()
@@ -276,16 +270,16 @@ describe('journal history routing', () => {
     const platform = vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Win32')
     const { wrapper, input } = await mountHistoryApp()
     try {
-      const dialog = wrapper.get<HTMLDialogElement>('.layout-dialog')
+      const dialog = wrapper.get<HTMLDialogElement>('.skin-dialog')
       dialog.element.showModal()
       await input.trigger('keydown', { key: 'z', ctrlKey: true })
-      expect(input.text()).toBe('本次编辑')
+      expect(input.element.value).toBe('本次编辑')
       nativeRuntime.listeners.get('history-action')!({ payload: 'undo' })
       await flushPromises()
-      expect(input.text()).toBe('本次编辑')
+      expect(input.element.value).toBe('本次编辑')
       dialog.element.close()
       await input.trigger('keydown', { key: 'z', ctrlKey: true })
-      expect(input.text()).toBe('')
+      expect(input.element.value).toBe('')
     } finally {
       wrapper.unmount()
       platform.mockRestore()
@@ -294,39 +288,36 @@ describe('journal history routing', () => {
 })
 
 describe('app shell', () => {
-  it('renders the greeting toolbar and the workspace gate before a workspace is chosen', async () => {
+  it('renders the greeting toolbar and launches directly into the home layout', async () => {
     const wrapper = mount(App)
     await flushPromises()
 
     expect(wrapper.find('.app-toolbar').exists()).toBe(true)
     expect(wrapper.find('.home-greeting').text()).toContain('今天是')
-    expect(wrapper.find('.workspace-gate').exists()).toBe(true)
-    expect(wrapper.find('.home').exists()).toBe(false)
+    expect(wrapper.find('.workspace-gate').exists()).toBe(false)
+    expect(wrapper.find('.home').exists()).toBe(true)
 
     wrapper.unmount()
   })
 
-  it('reports that choosing a workspace needs the desktop app', async () => {
+  it('shows database-backed editor and calendar modules on initial load', async () => {
     const wrapper = mount(App)
     await flushPromises()
 
-    await wrapper.find('.workspace-gate md-filled-button').trigger('click')
-    await flushPromises()
-
-    expect(wrapper.find('.app-message').text()).toContain('Tauri 桌面应用')
+    expect(wrapper.find('[data-module-id="calendar"]').exists()).toBe(true)
+    expect(wrapper.find('[data-module-id="editor"]').exists()).toBe(true)
 
     wrapper.unmount()
   })
 
-  it('moves the workspace actions out of the toolbar into the rail', async () => {
+  it('keeps app actions out of the toolbar and inside the rail', async () => {
     const wrapper = mount(App)
     await flushPromises()
 
     const labels = wrapper.findAll('.app-toolbar button').map((button) => button.attributes('aria-label'))
     expect(labels).not.toContain('设置')
     expect(labels).not.toContain('刷新')
-    // 没有工作空间时功能栏不出现。
-    expect(wrapper.find('.app-rail').exists()).toBe(false)
+    expect(wrapper.find('.app-rail').exists()).toBe(true)
 
     wrapper.unmount()
   })
@@ -418,31 +409,27 @@ describe('calendar month cells', () => {
 })
 
 describe('function rail', () => {
-  it('offers the workspace actions including the module layout entry', async () => {
+  it('offers the workspace actions without the removed refresh and layout entries', async () => {
     const wrapper = mount(AppRail, { props: { disabled: false, active: [] } })
     const buttons = wrapper.findAll('.rail-button')
     expect(buttons.map((button) => button.attributes('aria-label'))).toEqual([
       '日历',
       '编辑',
       '数据概览',
-      '历史记录',
-      'Excel报告',
       '总结',
-      '工作空间目录',
       'Git',
-      '布局',
       '切换皮肤',
-      '刷新',
       '设置',
     ])
+    expect(wrapper.find('[aria-label="工作空间目录"]').exists()).toBe(false)
+    expect(wrapper.find('[aria-label="布局"]').exists()).toBe(false)
+    expect(wrapper.find('[aria-label="刷新"]').exists()).toBe(false)
 
-    for (const label of ['日历', '数据概览', '布局', '切换皮肤', '刷新', '设置']) {
+    for (const label of ['日历', '数据概览', '切换皮肤', '设置']) {
       await wrapper.get(`[aria-label="${label}"]`).trigger('click')
     }
     expect(wrapper.emitted('module')).toEqual([['calendar'], ['overview']])
-    expect(wrapper.emitted('layout')).toHaveLength(1)
     expect(wrapper.emitted('skin')).toHaveLength(1)
-    expect(wrapper.emitted('refresh')).toHaveLength(1)
     expect(wrapper.emitted('settings')).toHaveLength(1)
     // 设置固定在侧边栏最下方。
     expect(wrapper.find('.rail-bottom .rail-button').attributes('aria-label')).toBe('设置')
@@ -458,42 +445,26 @@ describe('function rail', () => {
     wrapper.unmount()
   })
 
-  it('opens the module menu from the keyboard and restores focus when dismissed', async () => {
+  it('toggles module open/close directly on click without context menus or hold rings', async () => {
     const wrapper = mount(AppRail, {
-      props: { disabled: false, active: ['calendar', 'editor'] },
+      props: { disabled: false, active: ['calendar'] },
       attachTo: document.body,
     })
     try {
       const calendar = wrapper.get<HTMLButtonElement>('[aria-label="日历"]')
-      calendar.element.focus()
+      const editor = wrapper.get<HTMLButtonElement>('[aria-label="编辑"]')
+      expect(calendar.attributes('aria-pressed')).toBe('true')
+      expect(editor.attributes('aria-pressed')).toBe('false')
+
+      await calendar.trigger('contextmenu')
       await calendar.trigger('keydown', { key: 'F10', shiftKey: true })
-      await flushPromises()
-      const menu = new DOMWrapper(document.body.querySelector<HTMLElement>('.module-context-menu')!)
-      expect(menu.attributes('aria-label')).toBe('模块操作')
-      expect(document.activeElement).toBe(menu.get('button').element)
-      expect(calendar.attributes('aria-expanded')).toBe('true')
-      await wrapper.setProps({ active: ['calendar', 'editor'] })
-      expect(document.querySelector('.module-context-menu')).toBe(menu.element)
-      await menu.trigger('keydown', { key: 'Escape' })
       expect(document.querySelector('.module-context-menu')).toBeNull()
-      expect(document.activeElement).toBe(calendar.element)
-      expect(wrapper.emitted('module')).toBeUndefined()
-      expect(wrapper.emitted('remove')).toBeUndefined()
+      expect(document.querySelector('.rail-hold-progress')).toBeNull()
 
-      await wrapper.setProps({ active: ['calendar'] })
-      await calendar.trigger('keydown', { key: 'ContextMenu' })
-      await flushPromises()
-      const lastModuleMenu = new DOMWrapper(document.body.querySelector<HTMLElement>('.module-context-menu')!)
-      expect(lastModuleMenu.get('button').attributes('disabled')).toBeUndefined()
-      expect(document.activeElement).toBe(lastModuleMenu.get('button').element)
-      await lastModuleMenu.trigger('keydown', { key: 'Escape' })
-      expect(document.activeElement).toBe(calendar.element)
-
-      await calendar.trigger('contextmenu')
-      await wrapper.setProps({ disabled: true })
-      expect(document.querySelector('.module-context-menu')).toBeNull()
-      await calendar.trigger('contextmenu')
-      expect(document.querySelector('.module-context-menu')).toBeNull()
+      await calendar.trigger('click')
+      await editor.trigger('click')
+      expect(wrapper.emitted('remove')).toEqual([['calendar']])
+      expect(wrapper.emitted('module')).toEqual([['editor']])
     } finally {
       wrapper.unmount()
     }
@@ -512,7 +483,6 @@ describe('layout preferences', () => {
     expect(normalizeUiPreferences({ layout: tree, skin: 'default' })).toEqual({
       layout: tree,
       skin: 'default',
-      savedLayouts: [],
     })
     // 旧 schema 会迁移成树，不再以 columns/modules 出现在运行时模型中。
     const migrated = normalizeUiPreferences({
@@ -560,6 +530,11 @@ describe('skin dialog', () => {
 describe('journal editor actions', () => {
   function mountEditor(content: string, format: 'md' | 'txt' = 'md') {
     return mount(JournalEditor, {
+      global: {
+        provide: {
+          [MODULE_CONTEXT as symbol]: { moduleToolsMode: ref('floating') },
+        },
+      },
       props: {
         date: '20261024',
         document: { date: '20261024', filename: `20261024.${format}`, format, content, revision: '1' },
@@ -598,7 +573,7 @@ describe('journal editor actions', () => {
     wrapper.unmount()
   })
 
-  it('shows format, preview and copy icon buttons in the editor corner once there is content', () => {
+  it('shows the copy action without Markdown format or preview controls', () => {
     const wrapper = mountEditor('今天完成了接口联调')
 
     expect(wrapper.find('.editor-body .copy-icon').exists()).toBe(true)
@@ -606,20 +581,21 @@ describe('journal editor actions', () => {
 
     const tools = wrapper.find('.editor-body-tools')
     expect(tools.exists()).toBe(true)
-    expect(tools.find('.format-toggle').text()).toBe('MD')
-    expect(tools.find('.journal-split-toggle').exists()).toBe(true)
+    expect(tools.find('.format-toggle').exists()).toBe(false)
+    expect(tools.find('.journal-split-toggle').exists()).toBe(false)
     expect(tools.find('.copy-icon').exists()).toBe(true)
+    expect(tools.find('.journal-template-trigger').exists()).toBe(false)
     expect(wrapper.find('.editor-toolbar-actions').exists()).toBe(false)
     expect(wrapper.find('.ai-toggle').exists()).toBe(false)
 
     wrapper.unmount()
   })
 
-  it('keeps plain-text editing available with a preview toggle', () => {
+  it('keeps plain-text content without format or split preview buttons', () => {
     const wrapper = mountEditor('纯文本内容', 'txt')
 
-    expect(wrapper.find('.journal-split-toggle').exists()).toBe(true)
-    expect(wrapper.find('.format-toggle').text()).toBe('TXT')
+    expect(wrapper.find('.journal-split-toggle').exists()).toBe(false)
+    expect(wrapper.find('.format-toggle').exists()).toBe(false)
     expect(wrapper.find('.copy-icon').exists()).toBe(true)
 
     wrapper.unmount()
@@ -630,10 +606,7 @@ describe('confirm dialog', () => {
   it('opens a native modal and closes through the exposed handle', async () => {
     const wrapper = mount(ConfirmDialog, {
       props: {
-        kind: 'format',
-        targetFormat: 'txt',
-        filename: '20261023.md',
-        date: '20261023',
+        kind: 'reload',
         storageMode: 'files',
         error: '',
         busy: false,
@@ -647,7 +620,7 @@ describe('confirm dialog', () => {
     ;(wrapper.vm as unknown as { open: () => void }).open()
     await flushPromises()
     expect(dialog.attributes('open')).toBeDefined()
-    expect(dialog.text()).toContain('20261023.txt')
+    expect(dialog.text()).toContain('重新载入数据库内容')
 
     await (wrapper.vm as unknown as { close: () => Promise<boolean> }).close()
     expect(dialog.attributes('open')).toBeUndefined()

@@ -1,12 +1,15 @@
 // @vitest-environment happy-dom
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { DOMWrapper, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import GitDraftPopover from '../src/components/GitDraftPopover.vue'
+import { clearMessages, messages } from '../src/lib/messages'
 
 const wrappers: VueWrapper[] = []
 
+beforeEach(() => clearMessages())
 afterEach(() => {
   wrappers.splice(0).forEach((wrapper) => wrapper.unmount())
+  clearMessages()
   document.body.innerHTML = ''
 })
 
@@ -151,10 +154,13 @@ describe('GitDraftPopover', () => {
 
     const p = popover()
     expect(p.text()).toContain('AI 正在生成…')
+    const directBtn = p.find<HTMLButtonElement>('.popover-btn-direct')
     const confirmBtn = p.find<HTMLButtonElement>('.popover-btn-primary')
+    expect(directBtn.element.disabled).toBe(true)
     expect(confirmBtn.element.disabled).toBe(true)
 
-    // Clicking primary button while generating does nothing
+    // Clicking action buttons while generating does nothing
+    await directBtn.trigger('click')
     await confirmBtn.trigger('click')
     expect(wrapper.emitted('confirm')).toBeUndefined()
 
@@ -172,5 +178,135 @@ describe('GitDraftPopover', () => {
     await flushPromises()
 
     expect(wrapper.emitted('close')).toHaveLength(1)
+  })
+
+  it('allows multi-selecting configured git repositories from dropdown and toggling all', async () => {
+    const repositories = [
+      { id: 'repo-1', name: '前端仓库', path: '/code/frontend', author: '', branch: 'main' },
+      { id: 'repo-2', name: '后端仓库', path: '/code/backend', author: '', branch: 'dev' },
+      { id: 'repo-3', name: '移动端仓库', path: '/code/mobile', author: '', branch: '' },
+    ]
+    const { wrapper } = setup({ repositories })
+    await flushPromises()
+
+    const p = popover()
+    expect(p.text()).toContain('选择 Git 仓库（3/3）')
+    const dropdownTrigger = p.find<HTMLButtonElement>('.repo-dropdown-trigger')
+    expect(dropdownTrigger.text()).toContain('全部仓库（3）')
+    expect(document.querySelector('.repo-dropdown-menu')).toBeNull()
+
+    await dropdownTrigger.trigger('click')
+    await flushPromises()
+
+    const menuEl = document.querySelector<HTMLElement>('.repo-dropdown-menu')!
+    expect(menuEl).not.toBeNull()
+    const menu = new DOMWrapper(menuEl)
+    const checkboxes = menu.findAll<HTMLInputElement>('.repo-option-label input[type="checkbox"]')
+    expect(checkboxes).toHaveLength(3)
+    expect(checkboxes.every((cb) => cb.element.checked)).toBe(true)
+
+    // Uncheck the second repository
+    await checkboxes[1]!.setValue(false)
+    expect(p.text()).toContain('选择 Git 仓库（2/3）')
+    expect(dropdownTrigger.text()).toContain('已选 2 个：前端仓库、移动端仓库')
+
+    // Escape closes only the repo dropdown first, keeping the outer popover open
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await flushPromises()
+    expect(document.querySelector('.repo-dropdown-menu')).toBeNull()
+    expect(document.querySelector('.git-draft-popover')).not.toBeNull()
+
+    const confirmBtn = p.find<HTMLButtonElement>('.popover-btn-primary')
+    expect(confirmBtn.element.disabled).toBe(false)
+    await confirmBtn.trigger('click')
+
+    expect(wrapper.emitted('confirm')).toEqual([
+      [{ mode: 'replace', customPrompt: undefined, repositoryIds: ['repo-1', 'repo-3'] }],
+    ])
+  })
+
+  it('disables confirmation when all configured repositories are unchecked and allows re-selecting all', async () => {
+    const repositories = [
+      { id: 'repo-1', name: '前端仓库', path: '/code/frontend', author: '', branch: 'main' },
+      { id: 'repo-2', name: '后端仓库', path: '/code/backend', author: '', branch: 'dev' },
+    ]
+    const { wrapper } = setup({ repositories })
+    await flushPromises()
+
+    const p = popover()
+    await p.find('.repo-dropdown-trigger').trigger('click')
+    await flushPromises()
+
+    const menu = new DOMWrapper(document.querySelector<HTMLElement>('.repo-dropdown-menu')!)
+    const toggleAllBtn = menu.find('.repo-select-toggle-all')
+    await toggleAllBtn.trigger('click')
+
+    expect(p.text()).toContain('选择 Git 仓库（0/2）')
+    expect(messages.value.some((m) => m.tone === 'warning' && m.text.includes('请至少选择一个 Git 仓库'))).toBe(true)
+    const confirmBtn = p.find<HTMLButtonElement>('.popover-btn-primary')
+    expect(confirmBtn.element.disabled).toBe(true)
+
+    await toggleAllBtn.trigger('click')
+    expect(p.text()).toContain('选择 Git 仓库（2/2）')
+    expect(messages.value.some((m) => m.text.includes('请至少选择一个 Git 仓库'))).toBe(false)
+    expect(confirmBtn.element.disabled).toBe(false)
+
+    await confirmBtn.trigger('click')
+    expect(wrapper.emitted('confirm')).toEqual([
+      [{ mode: 'replace', customPrompt: undefined, repositoryIds: ['repo-1', 'repo-2'] }],
+    ])
+  })
+
+  it('shows empty repository hint when an empty repository list is provided', async () => {
+    setup({ repositories: [] })
+    await flushPromises()
+
+    expect(popover().text()).toContain('当前尚未配置 Git 仓库')
+  })
+
+  it('renders footer action buttons in order: 取消, 直接生成, AI生成 and triggers direct generation', async () => {
+    const repositories = [{ id: 'repo-1', name: '前端仓库', path: '/code/frontend', author: '', branch: 'main' }]
+    const { wrapper } = setup({ repositories, hasContent: true, aiAvailable: true })
+    await flushPromises()
+
+    const p = popover()
+    const footerButtons = p.findAll('.footer-actions button')
+    expect(footerButtons.map((btn) => btn.text())).toEqual(['取消', '直接生成', 'AI生成'])
+
+    await p.find('.prompt-toggle-btn').trigger('click')
+    await p.find('.custom-prompt-input').setValue('会被直接生成忽略的提示词')
+
+    await p.find('.popover-btn-direct').trigger('click')
+    expect(wrapper.emitted('confirm')).toEqual([
+      [
+        {
+          mode: 'append',
+          customPrompt: undefined,
+          repositoryIds: ['repo-1'],
+          generationMode: 'direct',
+        },
+      ],
+    ])
+  })
+
+  it('defaults Cmd/Ctrl+Enter to direct generation when no default AI provider is configured', async () => {
+    const repositories = [{ id: 'repo-1', name: '前端仓库', path: '/code/frontend', author: '', branch: 'main' }]
+    const { wrapper } = setup({ repositories, aiAvailable: false })
+    await flushPromises()
+
+    const p = popover()
+    expect(p.find('.popover-btn-primary').attributes('title')).toContain('未配置默认 AI')
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true }))
+    expect(wrapper.emitted('confirm')).toEqual([
+      [
+        {
+          mode: 'replace',
+          customPrompt: undefined,
+          repositoryIds: ['repo-1'],
+          generationMode: 'direct',
+        },
+      ],
+    ])
   })
 })

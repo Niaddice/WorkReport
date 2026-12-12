@@ -4,7 +4,7 @@ import type { Document } from './workspace'
 import type { MarkdownScrollPosition } from './markdownScroll'
 
 export function useJournalPreview(
-  journal: Pick<ReturnType<typeof useJournal>, 'workspace' | 'document' | 'selectedDate' | 'draft'>,
+  journal: Pick<ReturnType<typeof useJournal>, 'ready' | 'document' | 'selectedDate' | 'draft'>,
   selection: { dates: Ref<string[]>; documents: Ref<Document[]>; loading: Ref<boolean>; error: Ref<string> },
 ) {
   const visible = ref(false)
@@ -17,17 +17,14 @@ export function useJournalPreview(
         ? [{ ...journal.document.value, content: journal.draft.value }]
         : [],
   )
-  const sourceKey = computed(
-    () =>
-      `${journal.workspace.value?.path ?? ''}\0${
-        isRange.value ? [...selection.dates.value].sort().join(',') : journal.selectedDate.value
-      }`,
+  const sourceKey = computed(() =>
+    isRange.value ? [...selection.dates.value].sort().join(',') : journal.selectedDate.value,
   )
   const loading = computed(() => isRange.value && selection.loading.value)
   const error = computed(() => (isRange.value ? selection.error.value : ''))
   const available = computed(
     () =>
-      !!journal.workspace.value &&
+      journal.ready.value &&
       !loading.value &&
       !error.value &&
       documents.value.length > 0 &&
@@ -53,7 +50,13 @@ export function useJournalPreview(
     },
     { flush: 'sync' },
   )
-  watch(() => journal.workspace.value?.path, close, { flush: 'sync' })
+  watch(
+    () => journal.ready.value,
+    (ready) => {
+      if (!ready) close()
+    },
+    { flush: 'sync' },
+  )
   watch(
     () =>
       !loading.value &&

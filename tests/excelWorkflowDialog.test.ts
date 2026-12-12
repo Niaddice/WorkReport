@@ -52,13 +52,17 @@ describe('Excel two-step generation dialog', () => {
   })
 
   it('requires nonempty confirmed content and keeps failed filling editable in one place', async () => {
+    const { clearMessages, messages } = await import('../src/lib/messages')
+    clearMessages()
     const wrapper = dialog({ configuring: false, reviewingContent: true, content: '  ' })
     expect(wrapper.get('.excel-confirm-content').attributes('disabled')).toBeDefined()
-    expect(wrapper.get('[role="alert"]').text()).toContain('请保留需要填入 Excel 的报告内容')
+    expect(messages.value.some((m) => m.tone === 'error' && m.text.includes('请保留需要填入 Excel 的报告内容'))).toBe(
+      true,
+    )
     await wrapper.setProps({ content: '项目 A：完成验收。', error: '模板填充失败，请重试' })
-    expect(wrapper.findAll('[role="alert"]')).toHaveLength(1)
-    expect(wrapper.get('[role="alert"]').text()).toBe('模板填充失败，请重试')
+    expect(messages.value.filter((m) => m.tone === 'error').map((m) => m.text)).toEqual(['模板填充失败，请重试'])
     expect(wrapper.find('.excel-generation-progress').exists()).toBe(false)
+    clearMessages()
     expect(wrapper.get<HTMLTextAreaElement>('#excel-confirmed-content').element.value).toBe('项目 A：完成验收。')
     expect(wrapper.get('.excel-confirm-content').attributes('disabled')).not.toBe('true')
     await wrapper.get('.excel-confirm-content').trigger('click')
@@ -90,5 +94,50 @@ describe('Excel two-step generation dialog', () => {
     expect(wrapper.emitted('regenerate')).toHaveLength(1)
     expect(wrapper.emitted('generate')).toBeUndefined()
     expect(wrapper.emitted('fill')).toBeUndefined()
+  })
+
+  it('supports quick AI/template selection, template file picking and settings actions in both workflow steps', async () => {
+    const wrapper = dialog({
+      providerId: 'ai-1',
+      providers: [
+        { value: 'ai-1', label: '本机 Codex', detail: 'gpt-5' },
+        { value: 'ai-2', label: '云端模型', detail: 'claude-4' },
+      ],
+      templatePath: '/templates/weekly.xlsx',
+      templates: [
+        { value: '/templates/weekly.xlsx', label: 'weekly.xlsx', detail: '/templates/weekly.xlsx' },
+        { value: '/templates/monthly.xlsx', label: 'monthly.xlsx', detail: '/templates/monthly.xlsx' },
+      ],
+    })
+    await wrapper.get('#excel-session-provider').trigger('click')
+    await wrapper.findAll('.app-select-option')[1]!.trigger('click')
+    expect(wrapper.emitted('update:providerId')).toEqual([['ai-2']])
+
+    await wrapper.get('#excel-session-template').trigger('click')
+    await wrapper.findAll('.app-select-option')[1]!.trigger('click')
+    expect(wrapper.emitted('update:templatePath')).toEqual([['/templates/monthly.xlsx']])
+
+    await wrapper.get('.excel-configure-ai').trigger('click')
+    expect(wrapper.emitted('configure-ai')).toHaveLength(1)
+    await wrapper.get('.excel-pick-template').trigger('click')
+    expect(wrapper.emitted('pick-template')).toHaveLength(1)
+    await wrapper.get('.excel-configure-excel').trigger('click')
+    expect(wrapper.emitted('configure')).toHaveLength(1)
+
+    await wrapper.setProps({ configuring: false, reviewingContent: true, content: '已完成接口联调。' })
+    await wrapper.get('#excel-fill-template-select').trigger('click')
+    await wrapper.findAll('.app-select-option')[1]!.trigger('click')
+    expect(wrapper.emitted('update:templatePath')).toEqual([['/templates/monthly.xlsx'], ['/templates/monthly.xlsx']])
+
+    await wrapper.get('#excel-fill-provider-select').trigger('click')
+    await wrapper.findAll('.app-select-option')[1]!.trigger('click')
+    expect(wrapper.emitted('update:providerId')).toEqual([['ai-2'], ['ai-2']])
+
+    await wrapper.get('.excel-fill-template .excel-overview-action[aria-label="选择 Excel 模板文件"]').trigger('click')
+    expect(wrapper.emitted('pick-template')).toHaveLength(2)
+    await wrapper.get('.excel-fill-template .excel-overview-action[aria-label="打开 Excel 设置"]').trigger('click')
+    expect(wrapper.emitted('configure')).toHaveLength(2)
+    await wrapper.get('.excel-fill-template .excel-overview-action[aria-label="打开 AI 设置"]').trigger('click')
+    expect(wrapper.emitted('configure-ai')).toHaveLength(2)
   })
 })

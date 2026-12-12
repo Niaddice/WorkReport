@@ -4,14 +4,23 @@ import dayjs from 'dayjs'
 import { dateKey, rangeDateKeys } from '../lib/calendar'
 import { heatmapGrid, type HeatmapGrid } from '../lib/heatmapLayout'
 import { api, type Entry } from '../lib/workspace'
+import { watchToast } from '../lib/messages'
 import { buttonTooltipPosition } from '../lib/tooltipPosition'
 
-const props = defineProps<{ today: string; entries: Entry[]; workspacePath: string }>()
+const props = defineProps<{ today: string; entries: Entry[] }>()
 const scroller = ref<HTMLElement>()
 const viewport = ref({ width: 0, height: 0, boxWidth: 0, boxHeight: 0 })
 const counts = shallowRef(new Map<string, number | null>())
 const loading = ref(false)
 const error = ref(false)
+watchToast(
+  () => (error.value ? '字数暂不可用，仍显示记录日期' : ''),
+  (text) => ({ tone: 'warning', text }),
+  {
+    immediate: true,
+    dismissOnClear: true,
+  },
+)
 const tooltipId = `heatmap-tooltip-${useId()}`
 const hoveredDate = ref('')
 const tooltipElement = ref<HTMLElement>()
@@ -22,7 +31,8 @@ const end = computed(() => dayjs(props.today).startOf('day'))
 const start = computed(() => end.value.subtract(364, 'day'))
 const dates = computed(() => rangeDateKeys(dateKey(start.value), dateKey(end.value)))
 const recorded = computed(() => new Set(props.entries.map((entry) => dateKey(entry.date))))
-const layouts = computed(() => [365, 90, 30, 7, 1].map((days) => heatmapGrid(dateKey(end.value), days)))
+const layouts = computed(() => [365, 270, 180, 90, 30, 7, 1].map((days) => heatmapGrid(dateKey(end.value), days)))
+const MAX_COL_GAP = 20
 const cellGap = computed(() => {
   // Use the allocated box so appearing scrollbars cannot toggle density breakpoints.
   const { boxWidth: width, boxHeight: height } = viewport.value
@@ -43,6 +53,21 @@ function fittingCellSize(grid: HeatmapGrid) {
 }
 const grid = computed(() => layouts.value.find((layout) => fittingCellSize(layout) >= 10) ?? layouts.value.at(-1)!)
 const cellSize = computed(() => Math.max(8, Math.min(16, fittingCellSize(grid.value))))
+const colGap = computed(() => {
+  const { width } = viewport.value
+  const gap = cellGap.value
+  if (width <= 0) return gap
+  const current = grid.value
+  const columns = current.columns.length
+  const labels = current.rowLabels ? 18 : 0
+  const gapCount = columns + (current.rowLabels ? 2 : 1)
+  const avail = Math.max(0, width - 2)
+  const contentWidth = columns * cellSize.value + labels
+  const slack = avail - contentWidth
+  if (slack <= gap * gapCount) return gap
+  const expanded = Math.floor((slack / gapCount) * 10) / 10
+  return Math.max(gap, Math.min(MAX_COL_GAP, expanded))
+})
 const monthHeight = computed(() => (grid.value.days === 1 ? 0 : headingHeight.value))
 const visibleDates = computed(() => grid.value.rows.flatMap((row) => row.days.filter((date): date is string => !!date)))
 const recordedCount = computed(() => visibleDates.value.filter((date) => recorded.value.has(date)).length)
@@ -144,26 +169,22 @@ onBeforeUnmount(() => {
 })
 
 watch(
-  [() => props.workspacePath, () => props.entries, dates],
-  async ([path, , visibleDates], previous, onCleanup) => {
+  [() => props.entries, dates],
+  async ([, visibleDates], _previous, onCleanup) => {
     let active = true
     onCleanup(() => {
       active = false
     })
-    if (path !== previous?.[0]) {
-      counts.value = new Map()
-      hideDayTooltip()
-    }
     error.value = false
     const requested = visibleDates.filter((date) => recorded.value.has(date))
-    if (!path || !requested.length) {
+    if (!requested.length) {
       counts.value = new Map()
       loading.value = false
       return
     }
     loading.value = true
     try {
-      const activity = await api.dailyActivity(path, requested)
+      const activity = await api.dailyActivity(requested)
       if (active) counts.value = new Map(activity.map((day) => [day.date, day.wordCount]))
     } catch {
       if (active) {
@@ -212,6 +233,7 @@ watch(
           '--heatmap-edge-gaps': grid.rowLabels ? 2 : 1,
           '--heatmap-cell-size': `${cellSize}px`,
           '--heatmap-gap': `${cellGap}px`,
+          '--heatmap-col-gap': `${colGap}px`,
           '--heatmap-month-height': `${monthHeight}px`,
         }"
       >
@@ -251,7 +273,6 @@ watch(
     </div>
     <div class="heatmap-footer">
       <span v-if="loading" role="status">正在统计字数…</span>
-      <span v-else-if="error" role="status">字数暂不可用，仍显示记录日期</span>
       <span v-else>按日报字数</span>
       <div class="heatmap-legend" aria-label="颜色由浅到深：未记录、少于200字、200至499字、500至999字、1000字及以上">
         <span>少</span>

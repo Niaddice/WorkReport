@@ -2,7 +2,7 @@ import type { Component } from 'vue'
 import type { SkinId } from '../lib/skins'
 
 /** 内置模块 id；新增模块只需在 registry 中登记，并在持久化层保持字符串兼容。 */
-export type ModuleType = 'calendar' | 'editor' | 'overview' | 'history' | 'summary' | 'excel' | 'directory' | 'git'
+export type ModuleType = 'calendar' | 'editor' | 'overview' | 'history' | 'summary' | 'excel' | 'git'
 
 /** 保留旧独立日报预览的 id 类型供迁移读取；当前布局统一使用模块类型 id。 */
 export type ModuleId = ModuleType | `editor-${number}`
@@ -38,6 +38,8 @@ export interface ModuleDefinition {
   help: readonly string[]
   /** 新工作空间的默认布局是否启用。 */
   defaultEnabled: boolean
+  /** 隐藏模块：不提供独立展示入口，可保留设置定义与旧布局迁移标识。 */
+  hidden?: boolean
 }
 
 /** 分栏方向：row = 左右分栏，column = 上下分栏。 */
@@ -103,19 +105,11 @@ export interface LayoutMetrics {
   gap: number
 }
 
-/** 用户保存的布局快照：名字 + 布局树。 */
-export interface SavedLayout {
-  name: string
-  layout: Layout
-}
-
 /** 与 Rust 侧 ui::Preferences 对应的工作空间界面偏好。 */
 export interface UiPreferences {
   /** 模块板的分栏布局树。 */
   layout: Layout
   skin: SkinId
-  /** 用户保存的布局快照，随界面偏好一起持久化。 */
-  savedLayouts: SavedLayout[]
 }
 
 export const MAX_MODULES = 12
@@ -128,13 +122,15 @@ export const MODULE_IDS: readonly ModuleType[] = [
   'history',
   'summary',
   'excel',
-  'directory',
   'git',
 ]
+
+export const HIDDEN_MODULE_IDS: readonly ModuleType[] = ['history', 'excel']
 
 export function isModuleId(value: unknown): value is ModuleId {
   return (
     typeof value === 'string' &&
+    !(HIDDEN_MODULE_IDS as readonly string[]).includes(value) &&
     ((MODULE_IDS as readonly string[]).includes(value) || /^editor-[1-9]\d{0,8}$/.test(value))
   )
 }

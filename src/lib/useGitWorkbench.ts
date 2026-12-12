@@ -1,8 +1,19 @@
 import { Channel, invoke, isTauri } from '@tauri-apps/api/core'
 import { ref } from 'vue'
-import { gitAuthenticationOrigin, gitErrorMessage, isGithubHttpsOrigin, type GitCredentials } from './gitAuthentication'
+import {
+  gitApi,
+  type CommitResult,
+  type FileDiffPayload,
+  type GitBranchItem,
+  type GitCommitDetail,
+  type GitCommitDetailFile,
+  type GitLogCommit,
+  type GitLogQuery,
+  type GitStatusResult,
+  type GitStashEntry,
+} from './gitApi'
 
-export interface GitFileChange {
+export interface GitFileStatus {
   path: string
   originalPath: string | null
   indexStatus: string
@@ -15,28 +26,45 @@ export interface GitBranch {
   remote: boolean
   current: boolean
   upstream: string | null
+  ahead?: number
+  behind?: number
+  lastCommitHash?: string
+  lastCommitSubject?: string
+}
+
+export interface GitStash {
+  reference: string
+  message: string
+  branch?: string
+  timestamp?: number
 }
 
 export interface GitRepositoryState {
   root: string
   branch: string
   detached: boolean
-  upstream: string | null
-  ahead: number
-  behind: number
-  files: GitFileChange[]
+  upstream?: string | null
+  ahead?: number
+  behind?: number
+  files?: GitFileStatus[]
+  status?: GitStatusResult
   branches: GitBranch[]
-  stashes: { reference: string; message: string }[]
-  remotes: string[]
+  tags?: string[]
+  stashes?: GitStash[]
+  remotes?: string[]
 }
 
 export interface GitHistoryCommit {
   hash: string
+  shortHash?: string
   parents: string[]
   author: string
   email: string
+  timestamp?: number
   committedAt: string
   message: string
+  subject?: string
+  body?: string
   refs: string
 }
 
@@ -48,150 +76,160 @@ export interface GitHistoryResult {
 export interface GitDiffResult {
   text: string
   truncated: boolean
+  payload?: FileDiffPayload
 }
 
-export type GitOperation =
-  | 'stage'
-  | 'unstage'
-  | 'discard'
-  | 'stageHunk'
-  | 'unstageHunk'
-  | 'discardHunk'
-  | 'commit'
-  | 'commitAmend'
-  | 'undoCommit'
-  | 'createBranch'
-  | 'switchBranch'
-  | 'deleteBranch'
-  | 'mergeBranch'
-  | 'stash'
-  | 'applyStash'
-  | 'popStash'
-  | 'dropStash'
-  | 'fetch'
-  | 'pull'
-  | 'push'
-
-export interface GitActionRequest {
-  operation: GitOperation
-  paths: string[]
-  message: string
-  reference: string
-  patch?: string
-  credentials?: GitCredentials
+export interface GitCommitFile {
+  path: string
+  originalPath: string | null
+  status: string
+  additions?: number
+  deletions?: number
+  binary?: boolean
 }
 
 export interface GitWorkbenchScope {
-  workspacePath: string
   repositoryId: string
 }
 
-export function isGitStaged(file: GitFileChange): boolean {
-  return !file.conflicted && ![' ', '?', '!'].includes(file.indexStatus)
+function toLegacyFiles(status: GitStatusResult): GitFileStatus[] {
+  const result: GitFileStatus[] = []
+  const byPath = new Map<string, GitFileStatus>()
+
+  for (const item of status.conflicted) {
+    byPath.set(item.path, {
+      path: item.path,
+      originalPath: item.originalPath,
+      indexStatus: 'U',
+      worktreeStatus: 'U',
+      conflicted: true,
+    })
+  }
+  for (const item of status.staged) {
+    byPath.set(item.path, {
+      path: item.path,
+      originalPath: item.originalPath,
+      indexStatus: item.status,
+      worktreeStatus: ' ',
+      conflicted: false,
+    })
+  }
+  for (const item of status.unstaged) {
+    const existing = byPath.get(item.path)
+    if (existing) {
+      existing.worktreeStatus = item.status
+    } else {
+      byPath.set(item.path, {
+        path: item.path,
+        originalPath: item.originalPath,
+        indexStatus: ' ',
+        worktreeStatus: item.status,
+        conflicted: false,
+      })
+    }
+  }
+  for (const item of status.untracked) {
+    byPath.set(item.path, {
+      path: item.path,
+      originalPath: item.originalPath,
+      indexStatus: '?',
+      worktreeStatus: '?',
+      conflicted: false,
+    })
+  }
+  for (const entry of byPath.values()) {
+    result.push(entry)
+  }
+  return result
 }
 
-export function isGitUntracked(file: GitFileChange): boolean {
-  return file.indexStatus === '?' && file.worktreeStatus === '?'
-}
-
-export function isGitUnstaged(file: GitFileChange): boolean {
-  return !file.conflicted && !isGitUntracked(file) && ![' ', '!'].includes(file.worktreeStatus)
+function logCommitToHistoryCommit(commit: GitLogCommit): GitHistoryCommit {
+  return {
+    hash: commit.hash,
+    shortHash: commit.shortHash,
+    parents: commit.parents,
+    author: commit.author,
+    email: commit.email,
+    timestamp: commit.timestamp,
+    committedAt: commit.committedAt,
+    message: commit.body ? `${commit.subject}\n\n${commit.body}` : commit.subject,
+    subject: commit.subject,
+    body: commit.body,
+    refs: commit.rawRefs,
+  }
 }
 
 /** Each view has its own revision; late responses never replace a newer selection. */
 export function useGitWorkbench(scope: () => GitWorkbenchScope) {
   const repository = ref<GitRepositoryState | null>(null)
+  const status = ref<GitStatusResult | null>(null)
   const history = ref<GitHistoryResult | null>(null)
   const diff = ref<GitDiffResult | null>(null)
+  const commitDetail = ref<GitCommitDetail | null>(null)
+  const commitFiles = ref<GitCommitFile[]>([])
+  const recentMessages = ref<string[]>([])
   const loading = ref(false)
   const historyLoading = ref(false)
   const diffLoading = ref(false)
-  const busy = ref(false)
+  const commitFilesLoading = ref(false)
+  const actionLoading = ref(false)
+  const actionProgressLabel = ref('')
+  const generatingCommitMessage = ref(false)
   const error = ref('')
-  const notice = ref('')
-  const authentication = ref<{ url: string; operation: GitOperation } | null>(null)
-  const generatingMessage = ref(false)
-  let messageRequestId = ''
   let scopeRevision = 0
   let repositoryRevision = 0
   let historyRevision = 0
   let diffRevision = 0
-  let actionRevision = 0
+  let commitFilesRevision = 0
+  let commitMessageRevision = 0
+  let activeCommitMessageRequestId = ''
 
   function context() {
     const value = { ...scope() }
     const revision = scopeRevision
     return {
       value,
-      valid: () =>
-        revision === scopeRevision &&
-        value.workspacePath === scope().workspacePath &&
-        value.repositoryId === scope().repositoryId,
+      valid: () => revision === scopeRevision && value.repositoryId === scope().repositoryId,
     }
   }
 
   function assertDesktop(value: GitWorkbenchScope) {
     if (!isTauri()) throw new Error('请在桌面应用中管理本地 Git 仓库。')
-    if (!value.workspacePath || !value.repositoryId) throw new Error('请先选择工作空间和 Git 仓库。')
+    if (!value.repositoryId) throw new Error('请先选择 Git 仓库。')
   }
 
   function clear() {
-    cancelCommitMessage()
     scopeRevision++
     repositoryRevision++
     historyRevision++
     diffRevision++
-    actionRevision++
+    commitFilesRevision++
+    commitMessageRevision++
+    if (activeCommitMessageRequestId) {
+      const requestId = activeCommitMessageRequestId
+      activeCommitMessageRequestId = ''
+      if (isTauri()) void invoke('cancel_git_commit_message', { requestId }).catch(() => {})
+    }
     repository.value = null
+    status.value = null
     history.value = null
     diff.value = null
+    commitDetail.value = null
+    commitFiles.value = []
     loading.value = false
     historyLoading.value = false
     diffLoading.value = false
-    busy.value = false
+    commitFilesLoading.value = false
+    actionLoading.value = false
+    actionProgressLabel.value = ''
+    generatingCommitMessage.value = false
     error.value = ''
-    notice.value = ''
-    authentication.value = null
   }
 
-  function cancelCommitMessage() {
-    const id = messageRequestId
-    messageRequestId = ''
-    generatingMessage.value = false
-    if (id && isTauri()) void invoke('cancel_git_commit_message', { requestId: id }).catch(() => {})
-  }
-
-  async function generateCommitMessage(onChunkCallback?: (chunk: string) => void): Promise<string | null> {
-    if (generatingMessage.value || busy.value || loading.value) return null
-    const target = context()
-    const id = crypto.randomUUID()
-    messageRequestId = id
-    generatingMessage.value = true
-    error.value = ''
-    notice.value = ''
-    const onChunk = new Channel<string>()
-    if (onChunkCallback) {
-      onChunk.onmessage = onChunkCallback
-    }
-    try {
-      assertDesktop(target.value)
-      const message = await invoke<string>('generate_git_commit_message', {
-        ...target.value,
-        requestId: id,
-        onChunk,
-      })
-      if (!target.valid() || messageRequestId !== id) return null
-      if (!message?.trim()) throw new Error('AI 未返回提交说明，请重试。')
-      return message.trim()
-    } catch (cause) {
-      if (target.valid() && messageRequestId === id) error.value = `生成提交说明失败：${String(cause)}`
-      return null
-    } finally {
-      if (messageRequestId === id) {
-        messageRequestId = ''
-        generatingMessage.value = false
-      }
-    }
+  function recordCommitMessage(message: string) {
+    const trimmed = message.trim()
+    if (!trimmed) return
+    recentMessages.value = [trimmed, ...recentMessages.value.filter((item) => item !== trimmed)].slice(0, 12)
   }
 
   async function refresh(): Promise<boolean> {
@@ -201,8 +239,52 @@ export function useGitWorkbench(scope: () => GitWorkbenchScope) {
     error.value = ''
     try {
       assertDesktop(target.value)
+      const [statusRes, branchesRes, stashesRes] = await Promise.all([
+        gitApi.getStatus(target.value.repositoryId).catch(() => undefined),
+        gitApi.listBranches(target.value.repositoryId).catch(() => undefined),
+        gitApi.stashList(target.value.repositoryId).catch(() => undefined),
+      ])
+      if (!target.valid() || revision !== repositoryRevision) return false
+
+      if (statusRes) {
+        status.value = statusRes
+        const branches: GitBranch[] = (branchesRes?.branches ?? []).map((b: GitBranchItem) => ({
+          name: b.name,
+          remote: b.remote,
+          current: b.current,
+          upstream: b.upstream,
+          ahead: b.ahead,
+          behind: b.behind,
+          lastCommitHash: b.lastCommitHash,
+          lastCommitSubject: b.lastCommitSubject,
+        }))
+        const stashes: GitStash[] = (stashesRes ?? []).map((s: GitStashEntry) => ({
+          reference: s.reference,
+          message: s.message,
+          branch: s.branch,
+          timestamp: s.timestamp,
+        }))
+        repository.value = {
+          root: statusRes.root,
+          branch: statusRes.branch,
+          detached: statusRes.detached,
+          upstream: statusRes.upstream,
+          ahead: statusRes.ahead,
+          behind: statusRes.behind,
+          files: toLegacyFiles(statusRes),
+          status: statusRes,
+          branches,
+          tags: branchesRes?.tags ?? [],
+          stashes,
+          remotes: statusRes.remotes,
+        }
+        return true
+      }
+
+      // Fallback for legacy mocks / compatibility
       const value = await invoke<GitRepositoryState>('read_git_repository', target.value)
       if (!target.valid() || revision !== repositoryRevision) return false
+      status.value = null
       repository.value = value
       return true
     } catch (cause) {
@@ -213,7 +295,9 @@ export function useGitWorkbench(scope: () => GitWorkbenchScope) {
     }
   }
 
-  async function loadHistory(options: { query: string; reference: string; skip: number }): Promise<boolean> {
+  async function loadHistory(
+    options: { query: string; reference: string; skip: number } & Partial<GitLogQuery>,
+  ): Promise<boolean> {
     const target = context()
     const revision = ++historyRevision
     historyLoading.value = true
@@ -221,7 +305,33 @@ export function useGitWorkbench(scope: () => GitWorkbenchScope) {
     if (!options.skip) history.value = null
     try {
       assertDesktop(target.value)
-      const value = await invoke<GitHistoryResult>('read_git_history', { ...target.value, ...options })
+      const logQuery: GitLogQuery = {
+        branch: options.branch ?? options.reference,
+        author: options.author,
+        query: options.query,
+        path: options.path,
+        since: options.since,
+        until: options.until,
+        skip: options.skip,
+        limit: options.limit,
+      }
+      const page = await gitApi.getLog(target.value.repositoryId, logQuery).catch(() => undefined)
+      if (!target.valid() || revision !== historyRevision) return false
+
+      if (page) {
+        const mapped = page.commits.map(logCommitToHistoryCommit)
+        history.value = options.skip
+          ? { commits: [...(history.value?.commits ?? []), ...mapped], hasMore: page.hasMore }
+          : { commits: mapped, hasMore: page.hasMore }
+        return true
+      }
+
+      const value = await invoke<GitHistoryResult>('read_git_history', {
+        repositoryId: target.value.repositoryId,
+        query: options.query,
+        reference: options.reference,
+        skip: options.skip,
+      })
       if (!target.valid() || revision !== historyRevision) return false
       history.value = options.skip
         ? { commits: [...(history.value?.commits ?? []), ...value.commits], hasMore: value.hasMore }
@@ -235,7 +345,7 @@ export function useGitWorkbench(scope: () => GitWorkbenchScope) {
     }
   }
 
-  async function showDiff(options: { path: string; staged: boolean; commit: string }): Promise<boolean> {
+  async function showDiff(options: { commit?: string; path?: string; staged?: boolean }): Promise<boolean> {
     const target = context()
     const revision = ++diffRevision
     diff.value = null
@@ -243,7 +353,27 @@ export function useGitWorkbench(scope: () => GitWorkbenchScope) {
     error.value = ''
     try {
       assertDesktop(target.value)
-      const value = await invoke<GitDiffResult>('read_git_diff', { ...target.value, ...options })
+      if (options.path) {
+        const payload = await gitApi
+          .getFileDiff(target.value.repositoryId, options.path, !!options.staged, options.commit || undefined)
+          .catch(() => undefined)
+        if (!target.valid() || revision !== diffRevision) return false
+        if (payload) {
+          diff.value = {
+            text: payload.rawDiff,
+            truncated: payload.truncated,
+            payload,
+          }
+          return true
+        }
+      }
+
+      const value = await invoke<GitDiffResult>('read_git_diff', {
+        ...target.value,
+        path: options.path ?? '',
+        staged: !!options.staged,
+        commit: options.commit ?? '',
+      })
       if (!target.valid() || revision !== diffRevision) return false
       diff.value = value
       return true
@@ -255,81 +385,182 @@ export function useGitWorkbench(scope: () => GitWorkbenchScope) {
     }
   }
 
-  function clearDiff() {
-    diffRevision++
-    diff.value = null
-    diffLoading.value = false
-  }
-
-  async function runAction(request: Partial<GitActionRequest> & { operation: GitOperation }): Promise<boolean> {
-    if (busy.value || loading.value || generatingMessage.value) return false
+  async function loadCommitDetail(commit: string): Promise<GitCommitFile[]> {
     const target = context()
-    const revision = ++actionRevision
-    const valid = () => target.valid() && revision === actionRevision
-    busy.value = true
-    error.value = ''
-    notice.value = ''
-    authentication.value = null
-    repositoryRevision++
-    historyRevision++
-    historyLoading.value = false
-    clearDiff()
+    const revision = ++commitFilesRevision
+    commitDetail.value = null
+    commitFiles.value = []
+    commitFilesLoading.value = true
     try {
       assertDesktop(target.value)
-      const output = await invoke<string>('git_repository_action', {
-        ...target.value,
-        request: { paths: [], message: '', reference: '', patch: '', ...request },
-      })
-      if (!valid()) return false
-      // A successful mutation is still successful if the subsequent status refresh fails.
-      notice.value = output?.trim() || 'Git 操作已完成。'
-      history.value = null
-      await refresh()
-      return valid()
-    } catch (cause) {
-      if (!valid()) return false
-      const origin = ['fetch', 'pull', 'push'].includes(request.operation) ? gitAuthenticationOrigin(cause) : null
-      const detail = gitErrorMessage(cause)
-      const message = origin
-        ? isGithubHttpsOrigin(origin)
-          ? detail.includes('已保存的凭据认证失败')
-            ? '已保存的 GitHub 授权未通过认证，请重新使用浏览器登录，或填写访问令牌。'
-            : 'GitHub 需要认证，请使用浏览器登录 GitHub，或填写用户名和访问令牌后重试。'
-          : detail.includes('已保存的凭据认证失败')
-            ? '已保存的账号密码未通过认证，请重新填写用户名和密码或访问令牌后重试。'
-            : '远程仓库需要认证，请填写用户名和密码或访问令牌后重试。'
-        : `Git 操作失败：${request.credentials?.password ? detail.split(request.credentials.password).join('[已隐藏]') : detail}`
-      // Merge, pull and stash application can leave conflicts even when Git exits with an error.
-      await refresh()
-      if (valid()) {
-        error.value = message
-        if (origin) authentication.value = { url: origin, operation: request.operation }
+      const detail = await gitApi.getCommitDetail(target.value.repositoryId, commit).catch(() => undefined)
+      if (!target.valid() || revision !== commitFilesRevision) return []
+      if (detail) {
+        commitDetail.value = detail
+        commitFiles.value = detail.files.map((file: GitCommitDetailFile) => ({
+          path: file.path,
+          originalPath: file.originalPath,
+          status: file.status,
+          additions: file.additions,
+          deletions: file.deletions,
+          binary: file.binary,
+        }))
+        return commitFiles.value
       }
-      return false
+
+      const files = await invoke<GitCommitFile[] | undefined>('read_git_commit_files', {
+        ...target.value,
+        commit,
+      }).catch(() => undefined)
+      if (!target.valid() || revision !== commitFilesRevision) return []
+      commitFiles.value = Array.isArray(files) ? files : []
+      return commitFiles.value
+    } catch {
+      if (target.valid() && revision === commitFilesRevision) {
+        commitDetail.value = null
+        commitFiles.value = []
+      }
+      return []
     } finally {
-      if (valid()) busy.value = false
+      if (target.valid() && revision === commitFilesRevision) commitFilesLoading.value = false
     }
+  }
+
+  async function executeOp<T>(label: string, fn: (repositoryId: string) => Promise<T>): Promise<T | null> {
+    const target = context()
+    actionLoading.value = true
+    actionProgressLabel.value = label
+    error.value = ''
+    try {
+      assertDesktop(target.value)
+      const result = await fn(target.value.repositoryId)
+      if (!target.valid()) return null
+      return result
+    } catch (cause) {
+      if (target.valid()) error.value = String(cause)
+      return null
+    } finally {
+      if (target.valid()) {
+        actionLoading.value = false
+        actionProgressLabel.value = ''
+      }
+    }
+  }
+
+  async function commitWithOptions(options: {
+    message: string
+    amend?: boolean
+    noVerify?: boolean
+    push?: boolean
+    forceWithLease?: boolean
+  }): Promise<CommitResult | null> {
+    recordCommitMessage(options.message)
+    return executeOp(options.push ? '正在提交并推送…' : '正在提交更改…', async (repoId) => {
+      const result = await gitApi.commitChanges(repoId, {
+        message: options.message,
+        amend: options.amend,
+        noVerify: options.noVerify,
+        push: options.push && !options.forceWithLease,
+      })
+      if (options.push && options.forceWithLease) {
+        try {
+          await gitApi.push(repoId, { forceWithLease: true })
+          return { ...result, pushed: true, pushError: null }
+        } catch (err) {
+          return { ...result, pushed: false, pushError: String(err) }
+        }
+      }
+      return result
+    })
+  }
+
+  async function generateCommitMessage(onChunk?: (partial: string) => void): Promise<string | null> {
+    const target = context()
+    if (generatingCommitMessage.value) return null
+    const revision = ++commitMessageRevision
+    const requestId =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `git-msg-${Date.now()}`
+    activeCommitMessageRequestId = requestId
+    generatingCommitMessage.value = true
+    error.value = ''
+    let accumulated = ''
+    try {
+      assertDesktop(target.value)
+      const onChunkChannel = new Channel<string>()
+      onChunkChannel.onmessage = (chunk) => {
+        if (!target.valid() || revision !== commitMessageRevision || activeCommitMessageRequestId !== requestId) return
+        accumulated += chunk
+        onChunk?.(accumulated)
+      }
+      const message = await invoke<string>('generate_git_commit_message', {
+        ...target.value,
+        requestId,
+        onChunk: onChunkChannel,
+      })
+      if (!target.valid() || revision !== commitMessageRevision || activeCommitMessageRequestId !== requestId) {
+        return null
+      }
+      return message
+    } catch (cause) {
+      if (target.valid() && revision === commitMessageRevision && activeCommitMessageRequestId === requestId) {
+        error.value = `生成提交说明失败：${String(cause)}`
+      }
+      return null
+    } finally {
+      if (activeCommitMessageRequestId === requestId) {
+        activeCommitMessageRequestId = ''
+        generatingCommitMessage.value = false
+      }
+    }
+  }
+
+  function cancelCommitMessage() {
+    const requestId = activeCommitMessageRequestId
+    commitMessageRevision++
+    activeCommitMessageRequestId = ''
+    generatingCommitMessage.value = false
+    if (requestId && isTauri()) {
+      void invoke('cancel_git_commit_message', { requestId }).catch(() => {})
+    }
+  }
+
+  function clearDiff() {
+    diffRevision++
+    commitFilesRevision++
+    diff.value = null
+    commitDetail.value = null
+    commitFiles.value = []
+    diffLoading.value = false
+    commitFilesLoading.value = false
   }
 
   return {
     repository,
+    status,
     history,
     diff,
+    commitDetail,
+    commitFiles,
+    recentMessages,
     loading,
     historyLoading,
     diffLoading,
-    busy,
+    commitFilesLoading,
+    actionLoading,
+    actionProgressLabel,
+    generatingCommitMessage,
     error,
-    notice,
-    authentication,
-    generatingMessage,
-    generateCommitMessage,
-    cancelCommitMessage,
     refresh,
     loadHistory,
     showDiff,
+    loadCommitDetail,
+    executeOp,
+    commitWithOptions,
+    generateCommitMessage,
+    cancelCommitMessage,
     clearDiff,
-    runAction,
     clear,
   }
 }

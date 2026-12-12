@@ -6,6 +6,7 @@ import dayjs from 'dayjs'
 import DailyHeatmap from '../src/components/DailyHeatmap.vue'
 import OverviewModule from '../src/components/modules/OverviewModule.vue'
 import { api, type DailyActivity, type Entry } from '../src/lib/workspace'
+import { clearMessages, messages } from '../src/lib/messages'
 import { MODULE_CONTEXT, type ModuleContext } from '../src/modules/context'
 
 vi.mock('../src/lib/workspace', () => ({ api: { dailyActivity: vi.fn() } }))
@@ -14,15 +15,17 @@ const entry = (date: string): Entry => ({ date, filename: `${date}.md`, format: 
 
 beforeEach(() => {
   vi.mocked(api.dailyActivity).mockReset().mockResolvedValue([])
+  clearMessages()
 })
 afterEach(() => {
   wrappers.splice(0).forEach((wrapper) => wrapper.unmount())
+  clearMessages()
   vi.unstubAllGlobals()
 })
 
 function heatmap(entries: Entry[] = [], today = '20261101') {
   const wrapper = mount(DailyHeatmap, {
-    props: { today, entries, workspacePath: '/tmp/activity' },
+    props: { today, entries },
   })
   wrappers.push(wrapper)
   return wrapper
@@ -172,10 +175,7 @@ describe('daily report heatmap', () => {
     const wrapper = heatmap(entries)
     await flushPromises()
 
-    expect(api.dailyActivity).toHaveBeenCalledWith(
-      '/tmp/activity',
-      activity.map((day) => day.date),
-    )
+    expect(api.dailyActivity).toHaveBeenCalledWith(activity.map((day) => day.date))
     expect(wrapper.get('.heatmap-heading').text()).toContain('已记录 6 天')
     for (const [date, level] of [
       ['20261025', '1'],
@@ -222,7 +222,7 @@ describe('daily report heatmap', () => {
     expect(document.body.querySelector('.heatmap-tooltip')).toBeNull()
   })
 
-  it('refreshes after a report is saved and does not let a previous workspace overwrite current results', async () => {
+  it('refreshes after a report is saved and discards stale responses', async () => {
     let finishOld!: (value: DailyActivity[]) => void
     vi.mocked(api.dailyActivity)
       .mockImplementationOnce(
@@ -234,7 +234,7 @@ describe('daily report heatmap', () => {
       .mockResolvedValueOnce([{ date: '20261101', wordCount: 200 }])
       .mockResolvedValueOnce([{ date: '20261101', wordCount: 1500 }])
     const wrapper = heatmap([entry('20261101')])
-    await wrapper.setProps({ workspacePath: '/tmp/new-workspace' })
+    await wrapper.setProps({ entries: [entry('20261101')] })
     await flushPromises()
     expect(cell(wrapper, '20261101').attributes('data-level')).toBe('2')
 
@@ -245,14 +245,14 @@ describe('daily report heatmap', () => {
     await wrapper.setProps({ entries: [entry('20261101')] })
     await flushPromises()
     expect(cell(wrapper, '20261101').attributes('data-level')).toBe('4')
-    expect(api.dailyActivity).toHaveBeenLastCalledWith('/tmp/new-workspace', ['20261101'])
+    expect(api.dailyActivity).toHaveBeenLastCalledWith(['20261101'])
   })
 
   it('keeps recording dates visible if counts cannot be loaded and updates the window at midnight', async () => {
     vi.mocked(api.dailyActivity).mockRejectedValue(new Error('统计不可用'))
     const wrapper = heatmap([entry('20261101')])
     await flushPromises()
-    expect(wrapper.get('[role="status"]').text()).toContain('仍显示记录日期')
+    expect(messages.value.some((m) => m.tone === 'warning' && m.text.includes('仍显示记录日期'))).toBe(true)
     expect(cell(wrapper, '20261101').attributes('aria-label')).toContain('已记录，字数暂不可用')
     await wrapper.setProps({ today: '20261102' })
     await flushPromises()
@@ -278,5 +278,49 @@ describe('daily report heatmap', () => {
     expect(wrapper.get('.overview-empty').text()).toContain('第一篇日报')
     expect(wrapper.findAll('.heatmap-table [data-date]')).toHaveLength(365)
     expect(wrapper.findAll('button')).toHaveLength(0)
+  })
+
+  it('fills available horizontal space across medium widths without leaving wide right-hand gaps', async () => {
+    let resize!: () => void
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(callback: () => void) {
+          resize = callback
+        }
+        observe() {}
+        disconnect() {}
+      },
+    )
+    const wrapper = heatmap([entry('20261101')])
+    await flushPromises()
+    const scroller = wrapper.get<HTMLElement>('.heatmap-scroller').element
+    const table = wrapper.get<HTMLElement>('.heatmap-table').element
+    let width = 550
+    const height = 190
+    Object.defineProperties(scroller, {
+      clientWidth: { get: () => width },
+      clientHeight: { get: () => height },
+      offsetWidth: { get: () => width },
+      offsetHeight: { get: () => height },
+    })
+
+    for (const [nextWidth, expectedDays] of [
+      [550, 270],
+      [420, 180],
+    ]) {
+      width = nextWidth!
+      resize()
+      await flushPromises()
+      expect(wrapper.findAll('.heatmap-table [data-date]')).toHaveLength(expectedDays!)
+      const cols = Number.parseInt(table.style.getPropertyValue('--heatmap-columns'))
+      const cell = Number.parseFloat(table.style.getPropertyValue('--heatmap-cell-size'))
+      const colGap = Number.parseFloat(table.style.getPropertyValue('--heatmap-col-gap'))
+      const labelWidth = Number.parseFloat(table.style.getPropertyValue('--heatmap-row-label-width'))
+      const edgeGaps = Number.parseInt(table.style.getPropertyValue('--heatmap-edge-gaps'))
+      const renderedWidth = cols * cell + labelWidth + (cols + edgeGaps) * colGap
+      expect(renderedWidth).toBeLessThanOrEqual(width - 2)
+      expect(renderedWidth).toBeGreaterThan(width * 0.9)
+    }
   })
 })

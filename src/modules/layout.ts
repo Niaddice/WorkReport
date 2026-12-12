@@ -14,7 +14,6 @@ import {
   type ModuleId,
   type ModulePlacement,
   type Rect,
-  type SavedLayout,
   type SplitDirection,
   type UiPreferences,
 } from './types'
@@ -31,9 +30,6 @@ const MAX_SPLIT_RATIO = 0.99
 const DEFAULT_SPLIT_RATIO = 0.5
 /** 归一化新布局时的递归深度上限；合法布局最多 MAX_MODULES 个叶子，远达不到该深度。 */
 const MAX_LAYOUT_DEPTH = MAX_MODULES
-/** 保存布局的数量上限与名称长度上限（按字符数），与 Rust 侧保持一致。 */
-export const MAX_SAVED_LAYOUTS = 20
-export const MAX_LAYOUT_NAME_CHARS = 50
 
 /** 新工作空间默认左右分栏：日历在左、日报在右。 */
 export const DEFAULT_UI_PREFERENCES: UiPreferences = {
@@ -45,7 +41,6 @@ export const DEFAULT_UI_PREFERENCES: UiPreferences = {
     second: { type: 'leaf', id: 'editor' },
   },
   skin: DEFAULT_SKIN,
-  savedLayouts: [],
 }
 
 /** 统一夹紧分栏比例，保证拖动、迁移与持久化后的比例始终可用。 */
@@ -70,12 +65,11 @@ function cloneLayout(layout: Layout): Layout {
   return createSplit(layout.direction, layout.ratio, cloneLayout(layout.first), cloneLayout(layout.second))
 }
 
-/** 深拷贝界面偏好；布局树与保存的布局快照逐层复制，调用方修改结果不会污染默认值或原对象。 */
+/** 深拷贝界面偏好；布局树逐层复制，调用方修改结果不会污染默认值或原对象。 */
 export function cloneUiPreferences(value: UiPreferences): UiPreferences {
   return {
     layout: cloneLayout(value.layout),
     skin: value.skin,
-    savedLayouts: value.savedLayouts.map((saved) => ({ name: saved.name, layout: cloneLayout(saved.layout) })),
   }
 }
 
@@ -95,19 +89,19 @@ function layoutLeafCount(layout: Layout): number {
   return layoutLeafCount(layout.first) + layoutLeafCount(layout.second)
 }
 
-/** 迁移旧预览模块时，优先保留原有日报的位置。 */
-function hasEditor(value: unknown, depth = 0): boolean {
+/** 迁移合并后的模块时，优先保留原有目标模块的位置。 */
+function hasModule(value: unknown, id: ModuleId, depth = 0): boolean {
   if (depth > MAX_LAYOUT_DEPTH || !value || typeof value !== 'object') return false
   const node = value as Record<string, unknown>
-  if (node.type === 'leaf') return node.id === 'editor'
-  return node.type === 'split' && (hasEditor(node.first, depth + 1) || hasEditor(node.second, depth + 1))
+  if (node.type === 'leaf') return node.id === id
+  return node.type === 'split' && (hasModule(node.first, id, depth + 1) || hasModule(node.second, id, depth + 1))
 }
 
 /**
  * 布局树归一化：递归校验新 schema 的布局树。
  *
  * - 只接受 type 为 leaf/split 的节点，叶子 id 必须已注册；
- * - 同一模块只保留第一次出现；旧独立预览合并到日报，总数不超过 MAX_MODULES；
+ * - 同一模块只保留第一次出现；旧独立预览合并到日报，Excel 合并到总结，总数不超过 MAX_MODULES；
  * - split 的 ratio 夹紧到安全区间，direction 非法时回退 row；
  * - 非法子树直接丢弃，只剩一个合法子节点时用该子节点替代 split。
  */
@@ -115,22 +109,25 @@ function normalizeLayoutNode(
   value: unknown,
   seen: Set<string>,
   depth: number,
-  keepEditor = hasEditor(value),
+  keepEditor = hasModule(value, 'editor'),
+  keepSummary = hasModule(value, 'summary'),
 ): LayoutNode | null {
   if (depth > MAX_LAYOUT_DEPTH || !value || typeof value !== 'object') return null
   const candidate = value as Record<string, unknown>
   if (candidate.type === 'leaf') {
-    if (!isModuleId(candidate.id) || seen.size >= MAX_MODULES) return null
-    const legacyPreview = candidate.id.startsWith('editor-')
+    if (candidate.id === 'excel' && keepSummary) return null
+    const candidateId = candidate.id === 'excel' ? 'summary' : candidate.id
+    if (!isModuleId(candidateId) || seen.size >= MAX_MODULES) return null
+    const legacyPreview = candidateId.startsWith('editor-')
     if (legacyPreview && keepEditor) return null
-    const id = legacyPreview ? 'editor' : candidate.id
+    const id = legacyPreview ? 'editor' : candidateId
     if (seen.has(id)) return null
     seen.add(id)
     return createLeaf(id)
   }
   if (candidate.type !== 'split') return null
-  const first = normalizeLayoutNode(candidate.first, seen, depth + 1, keepEditor)
-  const second = normalizeLayoutNode(candidate.second, seen, depth + 1, keepEditor)
+  const first = normalizeLayoutNode(candidate.first, seen, depth + 1, keepEditor, keepSummary)
+  const second = normalizeLayoutNode(candidate.second, seen, depth + 1, keepEditor, keepSummary)
   if (!first || !second) return first ?? second
   const direction: SplitDirection = candidate.direction === 'column' ? 'column' : 'row'
   const ratio = typeof candidate.ratio === 'number' ? clampSplitRatio(candidate.ratio) : DEFAULT_SPLIT_RATIO
@@ -148,8 +145,11 @@ function collectModuleIds(value: unknown): ModuleId[] {
   const seen = new Set<string>()
   if (!Array.isArray(value)) return ids
   const keepEditor = value.some((item) => (item && typeof item === 'object' ? item.id : item) === 'editor')
+  const keepSummary = value.some((item) => (item && typeof item === 'object' ? item.id : item) === 'summary')
   for (const item of value) {
-    const candidate = item && typeof item === 'object' ? (item as { id?: unknown }).id : item
+    const rawId = item && typeof item === 'object' ? (item as { id?: unknown }).id : item
+    if (rawId === 'excel' && keepSummary) continue
+    const candidate = rawId === 'excel' ? 'summary' : rawId
     if (!isModuleId(candidate)) continue
     const legacyPreview = candidate.startsWith('editor-')
     if (legacyPreview && keepEditor) continue
@@ -202,32 +202,12 @@ function buildLegacyLayout(ids: ModuleId[], columns: 1 | 2): LayoutNode {
 export function normalizeUiPreferences(value: unknown): UiPreferences {
   const raw = value && typeof value === 'object' ? (value as Record<string, unknown>) : {}
   const skin = normalizeSkin(raw.skin)
-  const savedLayouts = normalizeSavedLayouts(raw.savedLayouts)
   const layout = normalizeLayout(raw.layout)
-  if (layout) return { layout, skin, savedLayouts }
+  if (layout) return { layout, skin }
   const modules = collectModuleIds(raw.modules)
   const legacyIds = modules.length ? modules : collectModuleIds(raw.order)
-  if (!legacyIds.length) return { layout: cloneLayout(DEFAULT_UI_PREFERENCES.layout), skin, savedLayouts }
-  return { layout: buildLegacyLayout(legacyIds, legacyColumns(raw)), skin, savedLayouts }
-}
-
-/** 归一化保存的布局快照：过滤空名、超长名、重复名与非法布局树。 */
-function normalizeSavedLayouts(value: unknown): SavedLayout[] {
-  if (!Array.isArray(value)) return []
-  const result: SavedLayout[] = []
-  const seen = new Set<string>()
-  for (const item of value) {
-    if (!item || typeof item !== 'object') continue
-    const candidate = item as { name?: unknown; layout?: unknown }
-    const name = typeof candidate.name === 'string' ? candidate.name.trim() : ''
-    if (!name || [...name].length > MAX_LAYOUT_NAME_CHARS || seen.has(name)) continue
-    const layout = normalizeLayout(candidate.layout)
-    if (!layout) continue
-    seen.add(name)
-    result.push({ name, layout })
-    if (result.length >= MAX_SAVED_LAYOUTS) break
-  }
-  return result
+  if (!legacyIds.length) return { layout: cloneLayout(DEFAULT_UI_PREFERENCES.layout), skin }
+  return { layout: buildLegacyLayout(legacyIds, legacyColumns(raw)), skin }
 }
 
 /** 按视觉顺序（先 first 再 second）展平布局树，得到模块板上的模块顺序。 */

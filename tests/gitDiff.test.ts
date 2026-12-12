@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseGitDiff } from '../src/lib/gitDiff'
+import { buildSideBySideRows, parseGitDiff } from '../src/lib/gitDiff'
 
 describe('unified Git diff display', () => {
   it('numbers old and new hunks independently and excludes file metadata from statistics', () => {
@@ -88,5 +88,50 @@ describe('unified Git diff display', () => {
     })
     expect(parseGitDiff('+fragment').lines[0]).toMatchObject({ kind: 'add', oldLine: null, newLine: null })
     expect(parseGitDiff('').lines).toEqual([])
+  })
+
+  it('aligns structured hunks into side-by-side pairs', () => {
+    const rows = buildSideBySideRows({
+      hunks: [
+        {
+          header: '@@ -1,3 +1,4 @@',
+          oldStart: 1,
+          oldLines: 3,
+          newStart: 1,
+          newLines: 4,
+          patch:
+            'diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1,3 +1,4 @@\n line1\n-old\n+new1\n+new2\n line3\n',
+          lines: [
+            { kind: 'context', oldLine: 1, newLine: 1, content: 'line1' },
+            { kind: 'remove', oldLine: 2, newLine: null, content: 'old' },
+            { kind: 'add', oldLine: null, newLine: 2, content: 'new1' },
+            { kind: 'add', oldLine: null, newLine: 3, content: 'new2' },
+            { kind: 'context', oldLine: 3, newLine: 4, content: 'line3' },
+          ],
+        },
+      ],
+      rawDiff: '',
+      originalContent: 'line1\nold\nline3\n',
+      modifiedContent: 'line1\nnew1\nnew2\nline3\n',
+    })
+    expect(rows).toHaveLength(5)
+    expect(rows[0]).toMatchObject({ kind: 'hunk', header: '@@ -1,3 +1,4 @@' })
+    expect(rows[2]).toMatchObject({
+      kind: 'pair',
+      leftLine: 2,
+      leftText: 'old',
+      leftKind: 'remove',
+      rightLine: 2,
+      rightText: 'new1',
+      rightKind: 'add',
+    })
+    expect(rows[3]).toMatchObject({
+      kind: 'pair',
+      leftLine: null,
+      leftKind: 'empty',
+      rightLine: 3,
+      rightText: 'new2',
+      rightKind: 'add',
+    })
   })
 })

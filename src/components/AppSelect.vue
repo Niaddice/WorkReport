@@ -26,6 +26,7 @@ const fieldId = computed(() => props.id || generatedId)
 const listId = computed(() => `${fieldId.value}-options`)
 const trigger = ref<HTMLButtonElement | null>(null)
 const menu = ref<HTMLDivElement | null>(null)
+const hostDialog = ref<HTMLElement | null>(null)
 const opened = ref(false)
 const positioned = ref(false)
 const activeIndex = ref(-1)
@@ -51,7 +52,7 @@ function positionMenu() {
   if (!opened.value || !trigger.value || !menu.value) return
   const anchor = trigger.value.getBoundingClientRect()
   const viewport = { width: document.documentElement.clientWidth, height: window.innerHeight }
-  if (anchor.bottom <= 0 || anchor.top >= viewport.height) {
+  if ((anchor.height > 0 || anchor.width > 0) && (anchor.bottom <= 0 || anchor.top >= viewport.height)) {
     close()
     return
   }
@@ -238,6 +239,7 @@ watch(
 )
 
 onMounted(() => {
+  hostDialog.value = trigger.value?.closest('dialog') ?? null
   document.addEventListener('pointerdown', onOutsidePointer, true)
   document.addEventListener('focusin', onOutsideFocus, true)
   window.addEventListener('resize', schedulePosition, { passive: true })
@@ -282,7 +284,7 @@ onBeforeUnmount(() => {
       >
       <PhCaretDown class="app-select-chevron" :size="15" weight="bold" aria-hidden="true" />
     </button>
-    <Teleport to="body">
+    <Teleport :to="hostDialog ?? 'body'">
       <Transition name="select-popover">
         <div
           v-if="opened"

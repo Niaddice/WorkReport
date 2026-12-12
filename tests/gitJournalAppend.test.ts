@@ -4,23 +4,19 @@ import { useJournal } from '../src/lib/useJournal'
 
 vi.mock('../src/lib/workspace', () => ({
   api: {
-    backupWarning: vi.fn(),
-    retryBackup: vi.fn(),
-    open: vi.fn(),
     list: vi.fn(),
     previews: vi.fn(),
     read: vi.fn(),
     create: vi.fn(),
     save: vi.fn(),
-    switchFormat: vi.fn(),
     appendGitReports: vi.fn(),
   },
 }))
 
 const original: Document = {
   date: '20261028',
-  filename: '20261028.md',
-  format: 'md',
+  filename: '20261028.txt',
+  format: 'txt',
   content: '已有工作记录',
   revision: 'v1',
 }
@@ -37,13 +33,12 @@ function deferred<T>() {
 }
 
 async function setup() {
-  vi.mocked(api.open).mockResolvedValue({ path: '/workspace', name: 'workspace' })
   vi.mocked(api.list).mockResolvedValue([{ date: original.date, filename: original.filename, format: original.format }])
   vi.mocked(api.previews).mockResolvedValue([])
   vi.mocked(api.read).mockResolvedValue({ ...original })
   const journal = useJournal()
   journal.selectedDate.value = original.date
-  await journal.open('/workspace')
+  await journal.init()
   return journal
 }
 
@@ -64,9 +59,9 @@ describe('Git journal batch append', () => {
     })
     journal.edit('未保存的用户修改')
     try {
-      expect(await journal.appendGitReports('/workspace', reports)).toEqual({ ...outcome, documents: [combined] })
+      expect(await journal.appendGitReports(reports)).toEqual({ ...outcome, documents: [combined] })
       expect(events).toEqual(['save draft', 'append reports'])
-      expect(api.appendGitReports).toHaveBeenCalledExactlyOnceWith('/workspace', reports)
+      expect(api.appendGitReports).toHaveBeenCalledExactlyOnceWith(reports)
       expect(journal.selectedDate.value).toBe(original.date)
       expect(journal.draft.value).toBe(combined.content)
       expect(journal.document.value?.revision).toBe(combined.revision)
@@ -82,13 +77,12 @@ describe('Git journal batch append', () => {
     const journal = await setup()
     const pending = deferred<GitAppendResult>()
     vi.mocked(api.appendGitReports).mockReturnValueOnce(pending.promise)
-    const running = journal.appendGitReports('/workspace', reports)
+    const running = journal.appendGitReports(reports)
     await vi.waitFor(() => expect(api.appendGitReports).toHaveBeenCalledTimes(1))
     try {
       expect(journal.busy.value).toBe(true)
       expect(await journal.select('20261029')).toBe(false)
-      expect(await journal.open('/other-workspace')).toBe(false)
-      expect(await journal.appendGitReports('/workspace', reports)).toBeNull()
+      expect(await journal.appendGitReports(reports)).toBeNull()
       journal.edit('不应覆盖待保存内容')
       expect(journal.draft.value).toBe(original.content)
       expect(api.appendGitReports).toHaveBeenCalledTimes(1)
@@ -106,7 +100,7 @@ describe('Git journal batch append', () => {
     vi.mocked(api.save).mockRejectedValue(new Error('外部修改冲突'))
     journal.edit('保留当前草稿')
     try {
-      expect(await journal.appendGitReports('/workspace', reports)).toBeNull()
+      expect(await journal.appendGitReports(reports)).toBeNull()
       expect(api.appendGitReports).not.toHaveBeenCalled()
       expect(journal.draft.value).toBe('保留当前草稿')
       expect(journal.error.value).toContain('外部修改冲突')
@@ -121,7 +115,7 @@ describe('Git journal batch append', () => {
     vi.mocked(api.appendGitReports).mockResolvedValue(outcome)
     vi.mocked(api.list).mockRejectedValueOnce(new Error('索引刷新失败'))
     try {
-      expect(await journal.appendGitReports('/workspace', reports)).toEqual(outcome)
+      expect(await journal.appendGitReports(reports)).toEqual(outcome)
       expect(journal.draft.value).toBe(written.content)
       expect(journal.error.value).toContain('刷新')
       expect(journal.busy.value).toBe(false)
@@ -136,7 +130,7 @@ describe('Git journal batch append', () => {
     vi.mocked(api.appendGitReports).mockResolvedValue(outcome)
     vi.mocked(api.previews).mockRejectedValueOnce(new Error('日历预览读取失败'))
     try {
-      expect(await journal.appendGitReports('/workspace', reports, { afterSave })).toEqual(outcome)
+      expect(await journal.appendGitReports(reports, { afterSave })).toEqual(outcome)
       expect(afterSave).toHaveBeenCalledOnce()
       expect(journal.draft.value).toBe(written.content)
       expect(journal.error.value).toBe('')
@@ -145,11 +139,10 @@ describe('Git journal batch append', () => {
     }
   })
 
-  it('does not invoke append for another workspace or an invalidated calendar scope', async () => {
+  it('does not invoke append for an invalidated calendar scope', async () => {
     const journal = await setup()
     try {
-      expect(await journal.appendGitReports('/other-workspace', reports)).toBeNull()
-      expect(await journal.appendGitReports('/workspace', reports, { isCurrent: () => false })).toBeNull()
+      expect(await journal.appendGitReports(reports, { isCurrent: () => false })).toBeNull()
       expect(api.appendGitReports).not.toHaveBeenCalled()
       expect(journal.draft.value).toBe(original.content)
     } finally {

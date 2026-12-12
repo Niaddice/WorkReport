@@ -24,7 +24,7 @@ describe('ui preferences persistence', () => {
   it.each(SKINS)('restores the $id skin after a browser-preview save', async ({ id }) => {
     vi.mocked(isTauri).mockReturnValue(false)
     const preferences = normalizeUiPreferences({ skin: id })
-    await uiPreferencesApi.save(preferences, '/tmp/preview-workspace')
+    await uiPreferencesApi.save(preferences)
     expect((await uiPreferencesApi.load()).skin).toBe(id)
     expect(invoke).not.toHaveBeenCalled()
   })
@@ -32,9 +32,8 @@ describe('ui preferences persistence', () => {
   it.each(SKINS)('preserves the $id skin through desktop persistence', async ({ id }) => {
     vi.mocked(isTauri).mockReturnValue(true)
     const preferences = normalizeUiPreferences({ skin: id })
-    await uiPreferencesApi.save(preferences, '/tmp/demo-workspace')
+    await uiPreferencesApi.save(preferences)
     expect(invoke).toHaveBeenLastCalledWith('save_ui_preferences', {
-      workspacePath: '/tmp/demo-workspace',
       preferences,
     })
     vi.mocked(invoke).mockResolvedValueOnce(preferences)
@@ -45,12 +44,11 @@ describe('ui preferences persistence', () => {
     vi.mocked(isTauri).mockReturnValue(false)
     storage.set(
       UI_PREFERENCES_STORAGE_KEY,
-      JSON.stringify({ columns: 1, modules: [{ id: 'history', span: 'full' }], skin: 'default' }),
+      JSON.stringify({ columns: 1, modules: [{ id: 'summary', span: 'full' }], skin: 'default' }),
     )
     const loaded = await uiPreferencesApi.load()
-    // 旧缓存会迁移成布局树；只有一个模块时就是单叶子，不再补核心模块。
-    expect(flattenLayout(loaded.layout).map((item) => item.id)).toEqual(['history'])
-    expect(loaded.layout).toEqual({ type: 'leaf', id: 'history' })
+    expect(flattenLayout(loaded.layout).map((item) => item.id)).toEqual(['summary'])
+    expect(loaded.layout).toEqual({ type: 'leaf', id: 'summary' })
     expect(invoke).not.toHaveBeenCalled()
   })
 
@@ -68,7 +66,7 @@ describe('ui preferences persistence', () => {
       modules: [{ id: 'overview' }],
       skin: 'default',
     }).layout
-    await uiPreferencesApi.save({ layout, skin: 'default', savedLayouts: [] }, '/tmp/preview-workspace')
+    await uiPreferencesApi.save({ layout, skin: 'default' })
     const saved = JSON.parse(storage.get(UI_PREFERENCES_STORAGE_KEY) ?? '{}')
     expect(flattenLayout(saved.layout).map((item: { id: string }) => item.id)).toEqual(['overview'])
     expect(saved.skin).toBe('default')
@@ -90,14 +88,13 @@ describe('ui preferences persistence', () => {
       layout: { type: 'leaf', id: 'calendar' },
       skin: 'default',
     }).layout
-    await uiPreferencesApi.save({ layout, skin: 'default', savedLayouts: [] }, '/tmp/demo-workspace')
+    await uiPreferencesApi.save({ layout, skin: 'default' })
     expect(vi.mocked(invoke)).toHaveBeenCalledOnce()
     const [command, payload] = vi.mocked(invoke).mock.calls[0] as unknown as [
       string,
-      { workspacePath: string; preferences: { layout: unknown; skin: string } },
+      { preferences: { layout: unknown; skin: string } },
     ]
     expect(command).toBe('save_ui_preferences')
-    expect(payload.workspacePath).toBe('/tmp/demo-workspace')
     expect(payload.preferences.skin).toBe('default')
     expect(JSON.stringify(payload.preferences.layout)).toContain('"id":"calendar"')
   })

@@ -165,24 +165,6 @@ pub(super) async fn run(
     path: &Path,
     args: &[String],
 ) -> Result<std::process::Output, String> {
-    run_with_credentials(settings, path, args, None).await
-}
-
-pub(super) async fn run_with_credentials(
-    settings: &Settings,
-    path: &Path,
-    args: &[String],
-    credentials: Option<&crate::git_auth::Credentials>,
-) -> Result<std::process::Output, String> {
-    run_with_credential_set(settings, path, args, &credentials.into_iter().collect::<Vec<_>>()).await
-}
-
-pub(super) async fn run_with_credential_set(
-    settings: &Settings,
-    path: &Path,
-    args: &[String],
-    credentials: &[&crate::git_auth::Credentials],
-) -> Result<std::process::Output, String> {
     let mut command = Command::new(settings.executable.trim());
     crate::network::current()?.command(&mut command, true)?;
     command
@@ -194,7 +176,6 @@ pub(super) async fn run_with_credential_set(
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_PAGER", "cat")
         .kill_on_drop(true);
-    crate::git_auth::configure_credentials(&mut command, credentials)?;
     command.args(args);
     // GUI apps may inherit a minimal PATH. Preserve the user's search order.
     let mut paths: Vec<_> =
@@ -220,7 +201,7 @@ pub(super) async fn run_with_credential_set(
         .map_err(|error| format!("无法启动 Git，请检查 Git 程序和仓库目录：{error}"))?;
     let stdout = child.stdout.take().ok_or("无法读取 Git 输出")?;
     let stderr = child.stderr.take().ok_or("无法读取 Git 错误信息")?;
-    let (mut stdout, mut stderr, status) = timeout(Duration::from_secs(30), async {
+    let (stdout, stderr, status) = timeout(Duration::from_secs(30), async {
         tokio::try_join!(read_limited(stdout), read_limited(stderr), async {
             child
                 .wait()
@@ -230,10 +211,6 @@ pub(super) async fn run_with_credential_set(
     })
     .await
     .map_err(|_| "读取 Git 超时，请检查仓库后重试".to_string())??;
-    for value in credentials {
-        value.redact(&mut stdout);
-        value.redact_error(&mut stderr);
-    }
     Ok(std::process::Output {
         stdout,
         stderr,

@@ -55,7 +55,6 @@ describe('default preferences and cloning', () => {
     expect(DEFAULT_UI_PREFERENCES).toEqual({
       layout: split('row', 0.5, leaf('calendar'), leaf('editor')),
       skin: 'default',
-      savedLayouts: [],
     })
   })
 
@@ -84,20 +83,18 @@ describe('normalizeUiPreferences', () => {
     const layout = split('column', 0.3, split('row', 0.7, leaf('calendar'), leaf('overview')), leaf('editor'))
     const before = snapshot(layout)
     const normalized = normalizeUiPreferences({ layout, skin: 'default' })
-    expect(normalized).toEqual({ layout, skin: 'default', savedLayouts: [] })
+    expect(normalized).toEqual({ layout, skin: 'default' })
     expect(normalized.layout).not.toBe(layout)
     expect(snapshot(layout)).toBe(before)
   })
-  it('preserves explicit empty roots and named snapshots without using the legacy defaults', () => {
+  it('preserves explicit empty roots without using the legacy defaults', () => {
     const empty = { type: 'empty' } as const
     const preferences = normalizeUiPreferences({
       layout: empty,
       modules: [{ id: 'calendar' }],
-      skin: 'jade',
-      savedLayouts: [{ name: '空白', layout: empty }],
+      skin: 'nebula-aura',
     })
     expect(preferences.layout).toEqual(empty)
-    expect(preferences.savedLayouts).toEqual([{ name: '空白', layout: empty }])
     const clone = cloneUiPreferences(preferences)
     expect(clone).toEqual(preferences)
     expect(clone.layout).not.toBe(preferences.layout)
@@ -145,18 +142,34 @@ describe('normalizeUiPreferences', () => {
     expect(normalized.layout).toEqual(split('row', 0.5, leaf('calendar'), leaf('overview')))
   })
 
+  it('migrates the standalone Excel panel into summary in the current layout', () => {
+    const layout = split('row', 0.4, leaf('calendar'), leaf('excel'))
+    const normalized = normalizeUiPreferences({ layout })
+    const expected = split('row', 0.4, leaf('calendar'), leaf('summary'))
+    expect(normalized.layout).toEqual(expected)
+    expect(normalizeUiPreferences({ layout: leaf('excel') }).layout).toEqual(leaf('summary'))
+  })
+
+  it('preserves the existing summary position when removing the merged Excel panel', () => {
+    const layout = split('row', 0.4, leaf('excel'), split('column', 0.6, leaf('editor'), leaf('summary')))
+    expect(normalizeUiPreferences({ layout }).layout).toEqual(split('column', 0.6, leaf('editor'), leaf('summary')))
+    expect(normalizeUiPreferences({ order: ['excel', 'editor', 'summary'], axis: 'column' }).layout).toEqual(
+      split('column', 0.5, leaf('editor'), leaf('summary')),
+    )
+    expect(normalizeUiPreferences({ modules: [{ id: 'excel' }] }).layout).toEqual(leaf('summary'))
+  })
+
   it('merges legacy preview modules into the journal and preserves the original editor position', () => {
     const layout = split(
       'row',
       0.4,
       leaf('editor'),
-      split('column', 0.5, leaf('editor-7'), split('row', 0.5, leaf('history'), leaf('editor-9'))),
+      split('column', 0.5, leaf('editor-7'), split('row', 0.5, leaf('git'), leaf('editor-9'))),
     )
-    const normalized = normalizeUiPreferences({ layout, savedLayouts: [{ name: '旧布局', layout }] })
-    const expected = split('row', 0.4, leaf('editor'), leaf('history'))
+    const normalized = normalizeUiPreferences({ layout })
+    const expected = split('row', 0.4, leaf('editor'), leaf('git'))
     expect(normalized.layout).toEqual(expected)
-    expect(normalized.savedLayouts[0]!.layout).toEqual(expected)
-    expect(ids(layout)).toEqual(['editor', 'editor-7', 'history', 'editor-9'])
+    expect(ids(layout)).toEqual(['editor', 'editor-7', 'git', 'editor-9'])
     const legacy = normalizeUiPreferences({
       columns: 1,
       modules: [{ id: 'editor' }, { id: 'editor-9' }, { id: 'calendar' }, { id: 'editor-7' }],
@@ -173,32 +186,11 @@ describe('normalizeUiPreferences', () => {
     const normalized = normalizeUiPreferences({
       layout: leaf('overview'),
       columns: 1,
-      modules: [{ id: 'history' }],
+      modules: [{ id: 'git' }],
       skin: 'neon',
     })
     expect(normalized.skin).toBe('default')
     expect(ids(normalized.layout)).toEqual(['overview'])
-  })
-
-  it('keeps valid saved layouts and filters damaged, empty or duplicate names', () => {
-    const normalized = normalizeUiPreferences({
-      layout: leaf('calendar'),
-      skin: 'default',
-      savedLayouts: [
-        { name: '工作布局', layout: leaf('overview') },
-        { name: '  每日  ', layout: split('row', 0.5, leaf('calendar'), leaf('editor')) },
-        { name: '空布局', layout: null },
-        { name: '重复', layout: leaf('history') },
-        { name: '重复', layout: leaf('summary') },
-        { name: '   ', layout: leaf('excel') },
-        { name: '非法布局', layout: rawLeaf('bogus') },
-      ],
-    })
-    expect(normalized.savedLayouts).toEqual([
-      { name: '工作布局', layout: leaf('overview') },
-      { name: '每日', layout: split('row', 0.5, leaf('calendar'), leaf('editor')) },
-      { name: '重复', layout: leaf('history') },
-    ])
   })
 })
 
@@ -212,7 +204,6 @@ describe('legacy layout migration', () => {
     expect(normalized).toEqual({
       layout: split('column', 0.5, split('row', 0.5, leaf('calendar'), leaf('editor')), leaf('overview')),
       skin: 'default',
-      savedLayouts: [],
     })
   })
 
@@ -231,21 +222,22 @@ describe('legacy layout migration', () => {
     expect(normalizeUiPreferences({ axis: 'row', order: ['editor', 'calendar'], skin: 'default' })).toEqual({
       layout: split('row', 0.5, leaf('editor'), leaf('calendar')),
       skin: 'default',
-      savedLayouts: [],
     })
     expect(normalizeUiPreferences({ axis: 'column', order: ['editor', 'calendar'], skin: 'default' })).toEqual({
       layout: split('column', 0.5, leaf('editor'), leaf('calendar')),
       skin: 'default',
-      savedLayouts: [],
     })
   })
 
-  it('keeps a single migrated module without adding other modules', () => {
+  it('keeps a single migrated module without adding other modules and drops removed history module', () => {
     expect(normalizeUiPreferences({ axis: 'column', order: ['calendar'], skin: 'default' }).layout).toEqual(
       leaf('calendar'),
     )
-    const normalized = normalizeUiPreferences({ columns: 1, modules: [{ id: 'history', span: 'full' }] })
-    expect(ids(normalized.layout)).toEqual(['history'])
+    const normalized = normalizeUiPreferences({ columns: 1, modules: [{ id: 'summary', span: 'full' }] })
+    expect(ids(normalized.layout)).toEqual(['summary'])
+    expect(ids(normalizeUiPreferences({ columns: 1, modules: [{ id: 'history' }, { id: 'editor' }] }).layout)).toEqual([
+      'editor',
+    ])
   })
 
   it('keeps a valid layout with only one module', () => {
@@ -263,10 +255,10 @@ describe('legacy layout migration', () => {
   })
 
   it('keeps each module at most once and respects MAX_MODULES', () => {
-    const modules = ['calendar', 'editor', 'overview', 'history', 'summary', 'excel', 'calendar', 'editor'].map(
-      (id) => ({ id }),
-    )
-    expect(ids(normalizeUiPreferences({ columns: 1, modules }).layout)).toHaveLength(6)
+    const modules = ['calendar', 'editor', 'overview', 'git', 'summary', 'excel', 'calendar', 'editor'].map((id) => ({
+      id,
+    }))
+    expect(ids(normalizeUiPreferences({ columns: 1, modules }).layout)).toHaveLength(5)
   })
 
   it('removes the old embedded preview from saved layouts while preserving the editor', () => {
@@ -718,7 +710,7 @@ describe('resizeLayoutLocally at pixel dimensions', () => {
   ] as const)(
     'keeps non-adjacent modules fixed at the %s edge of a %s stack, requesting %s',
     (side, direction, ratio) => {
-      const stack = split('column', 0.4, leaf('editor'), leaf('history'))
+      const stack = split('column', 0.4, leaf('editor'), leaf('git'))
       const row =
         side === 'left'
           ? split('row', 0.3, leaf('calendar'), split('row', 0.6, stack, leaf('overview')))
@@ -734,7 +726,7 @@ describe('resizeLayoutLocally at pixel dimensions', () => {
       }
       const axis = direction === 'row' ? 'width' : 'height'
       const cross = direction === 'row' ? 'height' : 'width'
-      for (const id of ['editor', 'history'] as const) {
+      for (const id of ['editor', 'git'] as const) {
         expect(after.get(id)![axis]).not.toBeCloseTo(before.get(id)![axis])
         expect(after.get(id)![cross]).toBeCloseTo(before.get(id)![cross], 9)
       }

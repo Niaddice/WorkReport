@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <project version="4">
+  <component name="AgentCommitMessageProject"><![CDATA[{
+  "mode": "CUSTOM",
+  "instruction": "从 $GIT_BRANCH_NAME 中提取工单号\n使消息尽可能简短\n使用中文回答\n使用常规提交格式\n使用项目符号进行多项更改"
+}]]></component>
   <component name="VcsDirectoryMappings">
     <mapping directory="" vcs="Git" />
   </component>

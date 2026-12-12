@@ -60,7 +60,7 @@ const holidayLabel = computed(() => {
   return meta.kind === 'holiday' ? `${meta.name} · 放假` : `${meta.name} · 调休上班`
 })
 
-/** 工作空间索引尚未载入时先显示加载态，避免把空列表误报成“没有日报”。 */
+/** 日报索引尚未载入时先显示加载态，避免把空列表误报成“没有日报”。 */
 const loading = computed(() => journalBusy.value && !entries.value.length)
 </script>
 
@@ -82,12 +82,7 @@ const loading = computed(() => journalBusy.value && !entries.value.length)
           <span class="overview-metric-label">{{ metric.label }}</span>
         </div>
       </div>
-      <DailyHeatmap
-        v-if="!loading"
-        :today="context.today.value"
-        :entries="entries"
-        :workspace-path="journal.workspace.value?.path ?? ''"
-      />
+      <DailyHeatmap v-if="!loading" :today="context.today.value" :entries="entries" />
     </div>
   </div>
 </template>

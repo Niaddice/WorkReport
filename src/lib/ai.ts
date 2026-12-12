@@ -66,23 +66,35 @@ export const DEFAULT_SUMMARY_PROMPT =
 export const aiApi = {
   load: () => invoke<AiSettings>('load_ai_settings'),
   detect: () => invoke<DetectedCli[]>('detect_ai_clis'),
+  openClientApp: (target: string) => invoke<void>('open_ai_client_app', { target }),
   models: (baseUrl: string, apiKey: string, kind: ProviderKind) =>
     invoke<AiModel[]>('list_ai_models', { baseUrl, apiKey, kind }),
   cliModels: (kind: ProviderKind, executable: string) => invoke<AiModel[]>('list_cli_models', { kind, executable }),
   testProvider: (provider: AiProvider) => invoke<TestProviderResult>('test_ai_provider', { provider }),
-  summarize: (content: string, requestId: string, prompt?: string, onChunk?: Channel<string>) =>
-    invoke<string>('summarize_entries', {
+  summarize: (content: string, requestId: string, prompt?: string, onChunk?: Channel<string>, providerId?: string) => {
+    const requestedProviderId = providerId?.trim() || undefined
+    return invoke<string>('summarize_entries', {
       content,
       requestId,
       ...(prompt === undefined ? {} : { prompt }),
+      ...(requestedProviderId ? { providerId: requestedProviderId } : {}),
       onChunk: onChunk ?? new Channel<string>(),
-    }),
-  polish: (content: string, requestId: string, format = 'md', prompt?: string, onChunk?: Channel<string>) =>
+    })
+  },
+  polish: (
+    content: string,
+    requestId: string,
+    format = 'md',
+    prompt?: string,
+    onChunk?: Channel<string>,
+    providerId?: string,
+  ) =>
     invoke<string>('polish_entry', {
       content,
       format,
       requestId,
       ...(prompt === undefined ? {} : { prompt }),
+      ...(providerId ? { providerId } : {}),
       onChunk: onChunk ?? new Channel<string>(),
     }),
   cancel: (requestId: string) => invoke<void>('cancel_ai', { requestId }),
@@ -111,6 +123,7 @@ export function useAi() {
   let summaryRequestId = ''
   let summaryContent = ''
   let summaryDirectContent = ''
+  let summaryOrganizedContent = ''
   let settingsScope = 0
   let pendingLoad: Promise<boolean> | undefined
   let summaryProgressTimer: ReturnType<typeof setInterval> | undefined
@@ -164,7 +177,7 @@ export function useAi() {
     settings.value = cloneAiSettings(value)
     error.value = ''
   }
-  async function generateSummary(prompt?: string) {
+  async function generateSummary(prompt?: string, providerId?: string) {
     if (summaryGenerating.value || !summaryVisible.value) return
     if (prompt !== undefined && (!prompt.trim() || prompt.length > 2000)) {
       summaryError.value = '请填写本次总结提示词，长度不能超过 2000 字。'
@@ -195,9 +208,12 @@ export function useAi() {
       }
     }
     try {
-      const text = await (prompt === undefined
-        ? aiApi.summarize(summaryContent, id, undefined, onChunk)
-        : aiApi.summarize(summaryContent, id, prompt, onChunk))
+      const requestedProviderId = providerId?.trim() || undefined
+      const text = await (requestedProviderId
+        ? aiApi.summarize(summaryContent, id, prompt, onChunk, requestedProviderId)
+        : prompt === undefined
+          ? aiApi.summarize(summaryContent, id, undefined, onChunk)
+          : aiApi.summarize(summaryContent, id, prompt, onChunk))
       if (summaryRequestId === id && summaryVisible.value) summaryResult.value = text
     } catch (cause) {
       if (summaryRequestId === id && summaryVisible.value) summaryError.value = String(cause)
@@ -261,10 +277,27 @@ export function useAi() {
     summaryError.value = ''
     summaryResult.value = summaryDirectContent
   }
-  function openSummary(contents: { ai: string; direct: string }, dates: string[], scopeDates: string[] = dates) {
+  function organizedDirectSummary() {
+    if (!summaryVisible.value || summaryGenerating.value) return
+    const content = summaryOrganizedContent.trim() ? summaryOrganizedContent : summaryDirectContent
+    if (!content.trim()) {
+      summaryMode.value = 'direct'
+      summaryError.value = '所选日期没有可归纳整理的日报内容'
+      return
+    }
+    summaryMode.value = 'direct'
+    summaryError.value = ''
+    summaryResult.value = content
+  }
+  function openSummary(
+    contents: { ai: string; direct: string; organized?: string },
+    dates: string[],
+    scopeDates: string[] = dates,
+  ) {
     cancelSummary()
     summaryContent = contents.ai
     summaryDirectContent = contents.direct
+    summaryOrganizedContent = contents.organized ?? contents.direct
     summaryDates.value = [...dates].sort()
     summaryScopeDates.value = [...new Set(scopeDates)].sort()
     summaryResult.value = ''
@@ -303,6 +336,7 @@ export function useAi() {
     acceptSaved,
     generateSummary,
     directSummary,
+    organizedDirectSummary,
     openSummary,
     closeSummary,
     cancelSummary,

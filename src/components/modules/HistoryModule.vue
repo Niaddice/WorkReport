@@ -2,12 +2,13 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import dayjs from 'dayjs'
 import { isTauri } from '@tauri-apps/api/core'
-import { PhArrowClockwise, PhCheck, PhCircleNotch, PhCopy, PhGitDiff, PhX } from '@phosphor-icons/vue'
+import { save } from '@tauri-apps/plugin-dialog'
+import { PhArrowClockwise, PhCheck, PhCircleNotch, PhCopy, PhDownloadSimple, PhGitDiff, PhX } from '@phosphor-icons/vue'
 import ContextMenu from '../ContextMenu.vue'
 import HistoryDiffDialog from '../HistoryDiffDialog.vue'
 import type { ContextMenuItem } from '../../lib/contextMenus'
 import { historyApi, type HistoryVersion } from '../../lib/history'
-import { pushMessage } from '../../lib/messages'
+import { pushMessage, watchToast } from '../../lib/messages'
 import { api, type FileFormat } from '../../lib/workspace'
 import { useModuleContext } from '../../modules/context'
 
@@ -20,6 +21,15 @@ const listLoading = ref(false)
 const listError = ref('')
 const refresher = ref(0)
 let listRevision = 0
+watchToast(
+  () => listError.value,
+  (text) => ({
+    tone: 'error',
+    text,
+    actions: [{ label: '重试', run: () => void load() }],
+  }),
+  { immediate: true, dismissOnClear: true },
+)
 
 /** 框选了日期范围时按日期分组；单击单个日期时只显示这一天。 */
 const rangeMode = computed(() => rangeDates.value.length > 0)
@@ -59,7 +69,6 @@ const menu = ref<{
   anchor: HTMLElement
   x: number
   y: number
-  workspacePath: string
   datesKey: string
 } | null>(null)
 let restoringMenuFocus = false
@@ -68,7 +77,6 @@ interface TooltipState {
   version: HistoryVersion
   content: string
   loading: boolean
-  error: string
   pinned: boolean
 }
 const tooltipId = `history-version-tooltip-${useId()}`
@@ -165,8 +173,6 @@ function openMenu(event: MouseEvent | KeyboardEvent, version: HistoryVersion | n
   if (event instanceof KeyboardEvent && event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return
   event.preventDefault()
   event.stopPropagation()
-  const workspacePath = journal.workspace.value?.path
-  if (!workspacePath) return
   hideTooltip()
   const row = event.currentTarget as HTMLElement
   const anchor = version
@@ -181,8 +187,28 @@ function openMenu(event: MouseEvent | KeyboardEvent, version: HistoryVersion | n
     anchor,
     x: mouse ? event.clientX : rect.left,
     y: mouse ? event.clientY : rect.bottom,
-    workspacePath,
     datesKey: selectedDates.value.join(','),
+  }
+}
+async function exportVersion(version: HistoryVersion) {
+  if (!isTauri()) {
+    pushMessage({ tone: 'error', text: '请在桌面应用中导出历史版本。' })
+    return
+  }
+  const format = version.format === 'md' ? 'md' : 'txt'
+  try {
+    const content = await readContent(version)
+    const timeTag = dayjs(version.savedAt).format('HHmmss')
+    const targetPath = await save({
+      title: '导出历史版本',
+      defaultPath: `${version.date}_${timeTag}.${format}`,
+      filters: [{ name: format === 'md' ? 'Markdown 文件' : '纯文本文件', extensions: [format] }],
+    })
+    if (!targetPath) return
+    await api.exportFile(targetPath, content)
+    pushMessage({ tone: 'success', text: '历史版本已导出到本地文件。' })
+  } catch (cause) {
+    pushMessage({ tone: 'error', text: `导出历史版本失败：${String(cause)}` })
   }
 }
 const menuItems = computed<ContextMenuItem[]>(() => {
@@ -219,6 +245,12 @@ const menuItems = computed<ContextMenuItem[]>(() => {
         run: () => copyVersion(version),
       },
       {
+        id: 'export',
+        label: '导出此版本…',
+        disabled: listLoading.value,
+        run: () => exportVersion(version),
+      },
+      {
         id: 'open',
         label: '查看当日日报',
         disabled:
@@ -241,7 +273,7 @@ async function chooseMenu(id: string) {
   const session = menu.value
   const item = menuItems.value.find((item) => item.id === id)
   if (!session || !item || item.disabled) return
-  if (session.workspacePath !== journal.workspace.value?.path || session.datesKey !== selectedDates.value.join(',')) {
+  if (session.datesKey !== selectedDates.value.join(',')) {
     closeMenu()
     return
   }
@@ -249,9 +281,7 @@ async function chooseMenu(id: string) {
   try {
     await item.run()
   } catch (cause) {
-    if (session.workspacePath === journal.workspace.value?.path) {
-      pushMessage({ tone: 'error', text: `${item.label}失败：${String(cause)}` })
-    }
+    pushMessage({ tone: 'error', text: `${item.label}失败：${String(cause)}` })
   }
 }
 
@@ -380,19 +410,20 @@ function schedulePosition() {
 async function showTooltip(version: HistoryVersion, clientX: number, clientY: number, pinned = false) {
   latestPointer = { x: clientX, y: clientY }
   const task = ++hoverTask
-  tooltip.value = { version, content: '', loading: true, error: '', pinned }
+  tooltip.value = { version, content: '', loading: true, pinned }
   await nextTick()
   if (task !== hoverTask) return
   schedulePosition()
   try {
     const content = await readContent(version)
     if (task !== hoverTask) return
-    tooltip.value = { version, content, loading: false, error: '', pinned }
+    tooltip.value = { version, content, loading: false, pinned }
     await nextTick()
     schedulePosition()
   } catch (cause) {
     if (task !== hoverTask) return
-    tooltip.value = { version, content: '', loading: false, error: `读取版本内容失败：${String(cause)}`, pinned }
+    hideTooltip()
+    pushMessage({ tone: 'error', text: `读取版本内容失败：${String(cause)}` })
   }
 }
 
@@ -427,14 +458,7 @@ function resetAndReload() {
 }
 
 watch(
-  [
-    rangeMode,
-    selectedDates,
-    selectedDate,
-    waitingForRange,
-    () => journal.workspace.value?.path,
-    () => journal.entries?.value,
-  ],
+  [rangeMode, selectedDates, selectedDate, waitingForRange, () => journal.entries?.value],
   (values, previous) => {
     if (rangeMode.value && selectedDates.value.length === 0) return
     // 框选会先保存当前草稿，等合并范围准备完成再读取最新历史版本。
@@ -491,6 +515,17 @@ onBeforeUnmount(() => {
     <div class="history-module-toolbar">
       <span class="history-module-date" :title="rangeLabel">{{ rangeLabel }}</span>
       <button
+        v-if="versions.length"
+        type="button"
+        class="text-action history-module-refresh"
+        :disabled="listLoading"
+        aria-label="导出当前历史版本"
+        title="导出当前历史版本"
+        @click="versions[0] && exportVersion(versions[0])"
+      >
+        <PhDownloadSimple :size="14" aria-hidden="true" /><span class="history-module-refresh-label">导出最新</span>
+      </button>
+      <button
         type="button"
         class="text-action history-module-refresh"
         :disabled="listLoading"
@@ -506,8 +541,7 @@ onBeforeUnmount(() => {
       </button>
     </div>
 
-    <p v-if="listError" class="history-module-empty error-text" role="alert">{{ listError }}</p>
-    <p v-else-if="listLoading && !versions.length" class="history-module-empty" role="status">
+    <p v-if="listLoading && !versions.length" class="history-module-empty" role="status">
       <PhCircleNotch class="spin" :size="14" aria-hidden="true" />正在读取历史版本…
     </p>
     <p v-else-if="!groups.length" class="history-module-empty">
@@ -611,7 +645,6 @@ onBeforeUnmount(() => {
           </button>
         </div>
         <p v-if="tooltip.loading" class="history-tooltip-note">正在读取版本内容…</p>
-        <p v-else-if="tooltip.error" class="history-tooltip-note history-tooltip-error">{{ tooltip.error }}</p>
         <pre v-else class="history-tooltip-content">{{ tooltip.content || '（这个版本没有内容）' }}</pre>
       </div>
     </Teleport>

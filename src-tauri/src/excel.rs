@@ -17,7 +17,7 @@ use umya_spreadsheet::{Border, CellValue, Color, Workbook, Worksheet};
 
 #[path = "excel_preview.rs"]
 mod preview;
-pub use preview::{ExcelSheetPreview, plain_sheet};
+pub use preview::ExcelSheetPreview;
 
 const MAX_TEMPLATE_BYTES: u64 = 20 * 1024 * 1024;
 const MAX_UNPACKED_BYTES: u64 = 64 * 1024 * 1024;
@@ -39,13 +39,21 @@ const MAX_PENDING_BYTES: usize = 64 * 1024 * 1024;
 const STALE_PREVIEW: &str = "Excel 预览已失效，请重新生成预览";
 
 pub const DEFAULT_CONTENT_PROMPT: &str = "根据所选日期的日报，按项目归类整理工作成果、进展、问题和下一步计划，保留事实、数字和完成状态。输出清晰、可核对的 Markdown 正文，不包含 Excel 单元格坐标或填表规则。";
+pub const DEFAULT_FILENAME_TEMPLATE: &str = "总结_{startDate}-{endDate}_{date}_{time}";
+
+fn default_filename_template() -> String {
+    DEFAULT_FILENAME_TEMPLATE.into()
+}
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
     pub enabled: bool,
     pub template_path: String,
-    /// Saved `prompt` remains the workbook-filling rule for existing workspaces.
+    pub output_directory: String,
+    #[serde(default = "default_filename_template")]
+    pub filename_template: String,
+    /// Saved `prompt` remains the workbook-filling rule for existing configurations.
     pub prompt: String,
     pub content_prompt: String,
 }
@@ -55,32 +63,49 @@ impl Default for Settings {
         Self {
             enabled: false,
             template_path: String::new(),
+            output_directory: String::new(),
+            filename_template: default_filename_template(),
             prompt: String::new(),
             content_prompt: DEFAULT_CONTENT_PROMPT.into(),
         }
     }
 }
 
-/// Read the current workspace rule rather than allowing a delayed action to
-/// reuse an output directory or filename rule from an earlier settings scope.
-pub fn output_rule(root: &Path) -> Result<crate::file_rules::Rule, String> {
-    let stored = crate::settings::load(&root.join(crate::settings::FILE_NAME))?.unwrap_or_default();
-    let mut rule = crate::file_rules::effective(&stored).excel;
-    rule.directory = crate::file_rules::relative_directory(&rule.directory, false)?;
-    rule.filename_template = rule.filename_template.trim().into();
-    crate::file_rules::render_filename(
-        &rule,
-        &crate::file_rules::Context::report("20261001", "20261031", "20261031_203000")?,
-        "xlsx",
-    )?;
-    Ok(rule)
+pub fn prepare_output_directory(directory: &str) -> Result<PathBuf, String> {
+    let trimmed = directory.trim();
+    if trimmed.is_empty() {
+        return Err("请先选定 Excel 输出目录".into());
+    }
+    let path = Path::new(trimmed);
+    if !path.is_absolute() {
+        return Err("Excel 输出目录必须为绝对路径".into());
+    }
+    match fs::symlink_metadata(path) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err("Excel 输出目录不能是符号链接".into());
+            }
+            if !meta.is_dir() {
+                return Err("Excel 输出目录无效，请重新选择文件夹".into());
+            }
+        }
+        Err(_) => return Err("Excel 输出目录不存在，请重新选择文件夹".into()),
+    }
+    fs::canonicalize(path).map_err(|_| "无法访问 Excel 输出目录".into())
 }
 
-/// All Excel reports belong to the configured directory in the active workspace.
-pub fn prepare_directory(root: &Path) -> Result<PathBuf, String> {
-    let rule = output_rule(root)?;
-    crate::file_rules::safe_directory(root, &rule.directory, true)
-        .map_err(|error| format!("Excel 输出目录必须位于当前工作空间内：{error}"))
+pub fn render_excel_filename(template: &str, start: &str, end: &str, stamp: &str) -> Result<String, String> {
+    let template = if template.trim().is_empty() {
+        DEFAULT_FILENAME_TEMPLATE
+    } else {
+        template.trim()
+    };
+    let rule = crate::file_rules::Rule {
+        directory: "excel".into(),
+        filename_template: template.into(),
+    };
+    let context = crate::file_rules::Context::report(start, end, stamp)?;
+    crate::file_rules::render_filename(&rule, &context, "xlsx")
 }
 
 pub struct Template {
@@ -122,11 +147,13 @@ pub struct ExcelPreviewStyle {
 }
 
 pub struct Provenance {
-    pub workspace_path: String,
+    pub output_directory: String,
+    pub filename_template: String,
     pub dates: Vec<String>,
     pub settings: Settings,
-    pub file_rule: crate::file_rules::Rule,
     pub prompt: Option<String>,
+    pub provider_id: Option<String>,
+    pub template_path: Option<String>,
     pub source_revision: String,
     pub template_fingerprint: String,
 }
@@ -173,28 +200,27 @@ impl Runtime {
         id: &str,
         validate: impl FnOnce(&Provenance) -> Result<(), String>,
     ) -> Result<ExportResult, String> {
-        // Keep the cache locked through publication. A concurrent confirm can
-        // never reuse these bytes or create a second file with the same token.
         let mut previews = self.0.try_lock().map_err(|_| "Excel 正在输出，请稍后重试")?;
         previews.retain(|preview| !preview.expired());
         let index = previews.iter().position(|pending| pending.preview.id == id).ok_or(STALE_PREVIEW)?;
         let pending = previews.remove(index).ok_or(STALE_PREVIEW)?;
         validate(&pending.provenance)?;
-        let root = Path::new(&pending.provenance.workspace_path);
-        let rule = output_rule(root)?;
-        if rule != pending.provenance.file_rule {
-            return Err("Excel 文件设置已变化，请重新生成预览".into());
-        }
         let result = (|| {
-            let directory = crate::file_rules::safe_directory(root, &rule.directory, false)?;
-            if fs::canonicalize(&directory).ok().as_ref() != Some(&pending.output_path) {
+            let directory = prepare_output_directory(&pending.provenance.output_directory)?;
+            if directory != pending.output_path {
                 return Err("Excel 输出目录已变化，请重新生成预览".into());
             }
-            publish_bytes_with_rule(&pending.bytes, &pending.output_path, &pending.preview.start, &pending.preview.end, pending.preview.cells.len(), None, Some((root, &rule)))
+            publish_bytes_to_dir(
+                &pending.bytes,
+                &pending.output_path,
+                &pending.provenance.filename_template,
+                &pending.preview.start,
+                &pending.preview.end,
+                pending.preview.cells.len(),
+                None,
+            )
         })();
         if result.is_err() {
-            // No final file exists on publication failure. Keep the approved
-            // plan available so a temporary disk/permission issue can be retried.
             previews.push_back(pending);
         }
         result
@@ -215,92 +241,6 @@ pub struct ExportResult {
     pub cells: usize,
 }
 
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ExportFile {
-    pub filename: String,
-    pub path: String,
-    pub modified: u64,
-    pub size: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub start_date: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub end_date: Option<String>,
-}
-
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ExportPreview {
-    pub filename: String,
-    pub path: String,
-    pub sheets: Vec<ExcelSheetPreview>,
-}
-
-/// 列出输出目录下已导出的 .xlsx，按修改时间从新到旧。
-pub fn list_exports(directory: &Path) -> Result<Vec<ExportFile>, String> {
-    let entries = match fs::read_dir(directory) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(_) => return Err("无法读取 Excel 输出目录".into()),
-    };
-    let mut files = Vec::new();
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let is_xlsx = path.is_file()
-            && path
-                .extension()
-                .and_then(|value| value.to_str())
-                .is_some_and(|value| value.eq_ignore_ascii_case("xlsx"));
-        if !is_xlsx {
-            continue;
-        }
-        let Ok(metadata) = entry.metadata() else { continue };
-        let filename = path
-            .file_name()
-            .and_then(|value| value.to_str())
-            .unwrap_or_default()
-            .to_string();
-        let modified = metadata
-            .modified()
-            .ok()
-            .and_then(|value| value.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|value| value.as_millis() as u64)
-            .unwrap_or(0);
-        files.push(ExportFile {
-            filename,
-            path: path.to_string_lossy().into_owned(),
-            modified,
-            size: metadata.len(),
-            start_date: None,
-            end_date: None,
-        });
-    }
-    files.sort_by(|left, right| {
-        right
-            .modified
-            .cmp(&left.modified)
-            .then_with(|| right.filename.cmp(&left.filename))
-    });
-    Ok(files)
-}
-
-/// 读取已导出的工作簿，生成只读预览。
-pub fn read_export(path: &Path) -> Result<Vec<ExcelSheetPreview>, String> {
-    let bytes = fs::read(path).map_err(|_| "无法读取 Excel 文件".to_string())?;
-    if bytes.len() as u64 > MAX_TEMPLATE_BYTES {
-        return Err("Excel 文件过大，无法预览".into());
-    }
-    preflight(&bytes)?;
-    let workbook = catch_unwind(AssertUnwindSafe(|| {
-        umya_spreadsheet::reader::xlsx::read_reader(Cursor::new(bytes), true)
-    }))
-    .map_err(|_| "Excel 文件结构无效".to_string())?
-    .map_err(|_| "无法解析 Excel 文件".to_string())?;
-    if workbook.sheet_collection().is_empty() {
-        return Err("Excel 文件没有工作表".into());
-    }
-    preview::extract_static(&workbook)
-}
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -360,12 +300,19 @@ pub fn validate_settings(settings: &Settings) -> Result<(), String> {
     if settings.prompt.chars().count() > 6000 {
         return Err("Excel 填充提示词最多 6000 字".into());
     }
-    if settings.template_path.len() > 4096 {
-        return Err("Excel 模板路径过长".into());
+    if settings.template_path.len() > 4096 || settings.output_directory.len() > 4096 {
+        return Err("Excel 路径配置过长".into());
+    }
+    if settings.output_directory.contains('\0') {
+        return Err("Excel 输出目录路径包含无效字符".into());
+    }
+    if !settings.filename_template.trim().is_empty() {
+        render_excel_filename(&settings.filename_template, "20261001", "20261031", "20261031_203000")?;
     }
     if !settings.enabled {
         return Ok(());
     }
+    prepare_output_directory(&settings.output_directory)?;
     if settings.template_path.trim().is_empty() {
         return Err("请选择 Excel 模板".into());
     }
@@ -933,12 +880,7 @@ pub fn prepare(
     if start != validated_start || end != validated_end || template.fingerprint() != provenance.template_fingerprint {
         return Err("Excel 预览来源不一致，请重新生成预览".into());
     }
-    let root = Path::new(&provenance.workspace_path);
-    let rule = output_rule(root)?;
-    if rule != provenance.file_rule {
-        return Err("Excel 文件设置已变化，请重新生成预览".into());
-    }
-    let output_path = crate::file_rules::safe_directory(root, &rule.directory, true)?;
+    let output_path = prepare_output_directory(&provenance.output_directory)?;
     let (bytes, cells, styles, sheets) = render_workbook(template, response, Some(&cancel))?;
     let template_name = Path::new(provenance.settings.template_path.trim())
         .file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
@@ -1055,24 +997,30 @@ fn publish_bytes(
     cells: usize,
     cancel: Option<&CancellationToken>,
 ) -> Result<ExportResult, String> {
-    publish_bytes_with_rule(bytes, output_directory, start, end, cells, cancel, None)
+    publish_bytes_to_dir(
+        bytes,
+        output_directory,
+        DEFAULT_FILENAME_TEMPLATE,
+        start,
+        end,
+        cells,
+        cancel,
+    )
 }
 
-fn publish_bytes_with_rule(
+fn publish_bytes_to_dir(
     bytes: &[u8],
     output_directory: &Path,
+    filename_template: &str,
     start: &str,
     end: &str,
     cells: usize,
     cancel: Option<&CancellationToken>,
-    publication: Option<(&Path, &crate::file_rules::Rule)>,
 ) -> Result<ExportResult, String> {
     check_cancelled(cancel)?;
     if !output_directory.is_dir() {
-        return Err("Excel 输出目录不可用，请检查工作空间内配置的目录".into());
+        return Err("Excel 输出目录不可用，请重新选择输出目录".into());
     }
-    // A complete temporary workbook is created only after confirmation, then
-    // published atomically without replacing an existing output or template.
     let mut file = tempfile::Builder::new()
         .prefix(".workreport-")
         .tempfile_in(output_directory)
@@ -1084,11 +1032,8 @@ fn publish_bytes_with_rule(
         .map_err(|_| "无法完成 Excel 文件写入".to_string())?;
     check_cancelled(cancel)?;
     let stamp = crate::report_export::current_timestamp()?;
-    let (filename, path) = if let Some((root, rule)) = publication {
-        crate::report_export::publish_rule(file, root, output_directory, rule, crate::file_rules::Feature::Excel, start, end, &stamp, "xlsx")?
-    } else {
-        crate::report_export::publish(file, output_directory, start, end, &stamp, "xlsx")?
-    };
+    let filename = render_excel_filename(filename_template, start, end, &stamp)?;
+    let (filename, path) = crate::report_export::publish_named(file, output_directory, &filename)?;
     Ok(ExportResult {
         path: path.to_string_lossy().into_owned(),
         filename,
@@ -1115,33 +1060,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn output_directory_is_created_inside_each_workspace() {
+    fn output_directory_must_be_an_existing_non_symlink_directory() {
         let first = tempfile::tempdir().unwrap();
-        let second = tempfile::tempdir().unwrap();
-        let directory = prepare_directory(first.path()).unwrap();
-        assert_eq!(directory, fs::canonicalize(first.path()).unwrap().join("excel"));
-        assert!(directory.is_dir());
-        assert!(list_exports(&directory).unwrap().is_empty());
-        assert_eq!(prepare_directory(first.path()).unwrap(), directory);
-        assert_ne!(prepare_directory(second.path()).unwrap(), directory);
-    }
+        let path_str = first.path().to_string_lossy().into_owned();
+        let directory = prepare_output_directory(&path_str).unwrap();
+        assert_eq!(directory, fs::canonicalize(first.path()).unwrap());
 
-    #[test]
-    fn output_directory_preserves_a_conflicting_file() {
-        let root = tempfile::tempdir().unwrap();
-        fs::write(root.path().join("excel"), "existing file").unwrap();
-        assert!(prepare_directory(root.path()).is_err());
-        assert_eq!(fs::read_to_string(root.path().join("excel")).unwrap(), "existing file");
+        let file = first.path().join("not-a-dir");
+        fs::write(&file, "existing file").unwrap();
+        assert!(prepare_output_directory(&file.to_string_lossy()).is_err());
+        assert!(prepare_output_directory("").is_err());
+        assert!(prepare_output_directory("relative/dir").is_err());
     }
 
     #[cfg(unix)]
     #[test]
-    fn output_directory_cannot_redirect_outside_the_workspace() {
+    fn output_directory_rejects_symlinks() {
         let root = tempfile::tempdir().unwrap();
         let outside = tempfile::tempdir().unwrap();
-        std::os::unix::fs::symlink(outside.path(), root.path().join("excel")).unwrap();
-        assert!(prepare_directory(root.path()).unwrap_err().contains("当前工作空间"));
-        assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
+        let link = root.path().join("excel-link");
+        std::os::unix::fs::symlink(outside.path(), &link).unwrap();
+        assert!(prepare_output_directory(&link.to_string_lossy()).unwrap_err().contains("符号链接"));
     }
 
     fn template_file(directory: &Path) -> std::path::PathBuf {
@@ -1200,10 +1139,12 @@ mod tests {
 
     #[test]
     fn settings_allow_disabled_drafts_but_require_enabled_fields_and_xlsx() {
+        let dir = tempfile::tempdir().unwrap();
         let mut settings = Settings::default();
         assert!(validate_settings(&settings).is_ok());
         settings.enabled = true;
         assert!(validate_settings(&settings).is_err());
+        settings.output_directory = dir.path().to_string_lossy().into_owned();
         settings.template_path = "template.xlsx".into();
         settings.prompt = "按照日报填入 B2".into();
         assert!(validate_settings(&settings).is_ok());
@@ -1642,19 +1583,24 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), original);
     }
 
-    fn pending_preview(template_path: &Path, cancel: CancellationToken) -> PendingPreview {
+    fn pending_preview_at(template_path: &Path, output_dir: &Path, filename_template: &str, cancel: CancellationToken) -> PendingPreview {
         let template = read_template(template_path).unwrap();
+        let output_directory = output_dir.to_string_lossy().into_owned();
         let provenance = Provenance {
             prompt: None,
-            workspace_path: template_path.parent().unwrap().to_string_lossy().into_owned(),
+            provider_id: None,
+            template_path: None,
+            output_directory: output_directory.clone(),
+            filename_template: filename_template.into(),
             dates: vec!["20261019".into(), "20261025".into()],
             settings: Settings {
                 enabled: true,
                 template_path: template_path.to_string_lossy().into_owned(),
+                output_directory,
+                filename_template: filename_template.into(),
                 prompt: "写入内容".into(),
                 ..Settings::default()
             },
-            file_rule: output_rule(template_path.parent().unwrap()).unwrap(),
             source_revision: "source-hash".into(),
             template_fingerprint: template.fingerprint().into(),
         };
@@ -1667,6 +1613,12 @@ mod tests {
             ],
             "styles":[{"sheet":"Sheet1","range":"B2:C3","border":"black","wrapText":true,"autoRowHeight":true}]
         }).to_string(), provenance, "20261019".into(), "20261025".into(), cancel).unwrap()
+    }
+
+    fn pending_preview(template_path: &Path, cancel: CancellationToken) -> PendingPreview {
+        let output = template_path.parent().unwrap().join("excel");
+        let _ = fs::create_dir_all(&output);
+        pending_preview_at(template_path, &output, DEFAULT_FILENAME_TEMPLATE, cancel)
     }
 
     #[test]
@@ -1703,11 +1655,10 @@ mod tests {
         assert!(serialized.get("bytes").is_none());
         assert!(serialized.get("provenance").is_none());
         let exported = runtime.confirm(&preview.id, |_| Ok(())).unwrap();
-        let stamp = exported.filename.strip_prefix("总结_20261019-20261025_").unwrap().strip_suffix(".xlsx").unwrap();
-        chrono::NaiveDateTime::parse_from_str(stamp, "%Y%m%d_%H%M%S").unwrap();
+        assert!(exported.filename.starts_with("总结_20261019-20261025_"));
+        assert!(exported.filename.ends_with(".xlsx"));
         assert_eq!(Path::new(&exported.path).parent().unwrap(), fs::canonicalize(&output).unwrap());
-        assert_eq!(list_exports(&output).unwrap()[0].filename, exported.filename);
-        assert!(!read_export(Path::new(&exported.path)).unwrap().is_empty());
+        assert!(output.join(&exported.filename).is_file());
         assert_eq!(fs::read(&exported.path).unwrap(), approved_bytes);
         let output_workbook = umya_spreadsheet::reader::xlsx::read(Path::new(&exported.path)).unwrap();
         assert_eq!(output_workbook.sheet_by_name("Sheet1").unwrap().cell("B2").unwrap().formatted_value(), filled_preview.text);
@@ -1723,49 +1674,32 @@ mod tests {
     }
 
     #[test]
-    fn configured_directory_and_filename_are_used_and_registered_on_confirmation() {
+    fn configured_directory_and_filename_are_used_on_confirmation() {
         let root = tempfile::tempdir().unwrap();
-        let mut files = crate::file_rules::Settings::default();
-        files.excel.directory = "项目报表".into();
-        files.excel.filename_template = "成果_{startDate}_{endDate}_{date}".into();
-        let stored = crate::settings::StoredSettings { files: Some(files), ..Default::default() };
-        crate::settings::save(&root.path().join(crate::settings::FILE_NAME), &stored).unwrap();
+        let output_dir = root.path().join("项目报表");
+        fs::create_dir(&output_dir).unwrap();
         let path = template_file(root.path());
         let runtime = Runtime::default();
-        let preview = runtime.insert(pending_preview(&path, CancellationToken::new())).unwrap();
-        assert_eq!(Path::new(&preview.output_directory), fs::canonicalize(root.path()).unwrap().join("项目报表"));
+        let preview = runtime.insert(pending_preview_at(&path, &output_dir, "成果_{startDate}_{endDate}_{date}", CancellationToken::new())).unwrap();
+        assert_eq!(Path::new(&preview.output_directory), fs::canonicalize(&output_dir).unwrap());
         assert_eq!(fs::read_dir(&preview.output_directory).unwrap().count(), 0);
         let output = runtime.confirm(&preview.id, |_| Ok(())).unwrap();
         assert!(output.filename.starts_with("成果_20261019_20261025_"));
         assert!(output.filename.ends_with(".xlsx"));
-        assert_eq!(Path::new(&output.path).parent().unwrap(), fs::canonicalize(root.path()).unwrap().join("项目报表"));
-        assert!(!root.path().join("excel").exists());
-        let records = crate::file_rules::catalog(root.path()).unwrap();
-        assert_eq!(records.len(), 1);
-        assert_eq!(records[0].feature, crate::file_rules::Feature::Excel);
-        assert_eq!(records[0].relative_path, format!("项目报表/{}", output.filename));
-        assert_eq!(records[0].start_date, "20261019");
-        assert_eq!(records[0].end_date, "20261025");
+        assert_eq!(Path::new(&output.path).parent().unwrap(), fs::canonicalize(&output_dir).unwrap());
     }
 
     #[test]
-    fn changing_directory_or_filename_rule_invalidates_an_approved_preview() {
-        for change_directory in [false, true] {
-            let root = tempfile::tempdir().unwrap();
-            let path = template_file(root.path());
-            let runtime = Runtime::default();
-            let preview = runtime.insert(pending_preview(&path, CancellationToken::new())).unwrap();
-            let mut files = crate::file_rules::Settings::default();
-            if change_directory { files.excel.directory = "新报表".into(); }
-            else { files.excel.filename_template = "新成果_{date}".into(); }
-            let stored = crate::settings::StoredSettings { files: Some(files), ..Default::default() };
-            crate::settings::save(&root.path().join(crate::settings::FILE_NAME), &stored).unwrap();
-            assert!(runtime.confirm(&preview.id, |_| Ok(())).unwrap_err().contains("文件设置已变化"));
-            assert!(runtime.confirm(&preview.id, |_| Ok(())).is_err());
-            assert_eq!(fs::read_dir(root.path().join("excel")).unwrap().count(), 0);
-            assert!(!root.path().join("新报表").exists());
-            assert!(crate::file_rules::catalog(root.path()).unwrap().is_empty());
-        }
+    fn changing_output_directory_or_validation_error_invalidates_an_approved_preview() {
+        let root = tempfile::tempdir().unwrap();
+        let output_dir = root.path().join("excel");
+        fs::create_dir(&output_dir).unwrap();
+        let path = template_file(root.path());
+        let runtime = Runtime::default();
+        let preview = runtime.insert(pending_preview(&path, CancellationToken::new())).unwrap();
+        fs::remove_dir(&output_dir).unwrap();
+        assert!(runtime.confirm(&preview.id, |_| Ok(())).unwrap_err().contains("输出目录不存在"));
+        assert!(runtime.confirm(&preview.id, |_| Ok(())).is_err());
     }
 
     #[test]

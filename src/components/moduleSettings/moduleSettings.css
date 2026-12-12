@@ -287,6 +287,10 @@
 .module-settings-body .module-settings-section + .module-settings-section {
   border-top: 1px solid var(--skin-border);
 }
+.module-settings-body .summary-excel-settings > .module-settings-section:first-child {
+  padding-top: 30px;
+  border-top: 1px solid var(--skin-border);
+}
 .module-settings-section > .settings-section-heading {
   display: flex;
   align-items: center;
@@ -328,26 +332,47 @@
   min-width: 0;
   width: 100%;
 }
-.module-settings-body :is(.field-hint, .settings-muted, .git-hint, .settings-error) {
+.module-settings-body :is(.field-hint, .settings-muted, .git-hint) {
   margin: 0;
   line-height: 1.55;
   overflow-wrap: anywhere;
 }
-.module-settings-body :is(.database-field, .excel-path-field, .generation-preference, .git-field) {
+.module-settings-body :is(.excel-path-field, .generation-preference, .git-field):not(.settings-form-item) {
   display: grid;
   gap: 6px;
   min-width: 0;
   margin: 0;
 }
+.module-settings-body .settings-form-grid {
+  gap: 14px 20px;
+}
+.module-settings-body .settings-form-item {
+  grid-template-columns: 112px minmax(0, 1fr);
+}
+.module-settings-body .settings-form-control > textarea {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  min-height: 88px;
+  height: 96px;
+  padding: 7px 9px;
+  font-size: var(--text-body);
+  line-height: 1.6;
+  resize: vertical;
+}
+.module-settings-body .settings-details-list strong {
+  text-align: right;
+}
+.module-settings-body .settings-details-list strong::after {
+  content: '：';
+  color: var(--skin-text-muted);
+}
 .module-settings-body
   :is(
     .excel-path-field label,
     .excel-path-field > label,
-    .database-field label,
-    .database-field-label,
     .generation-preference > label,
     .git-field > span:first-child,
-    .git-prompt-heading > label,
     .excel-prompt-heading > label
   ) {
   color: var(--skin-text-body);
@@ -411,88 +436,6 @@
   padding-inline: 10px;
   border: 1px solid var(--skin-border);
   background: var(--skin-surface);
-}
-.module-settings-body .database-mode-options {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-}
-.module-settings-body .database-mode-options > label {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 10px 12px;
-  border: 1px solid var(--skin-border);
-  border-radius: 8px;
-  background: var(--skin-surface);
-  cursor: pointer;
-  transition:
-    background-color var(--motion-fast) ease,
-    border-color var(--motion-fast) ease;
-}
-.module-settings-body .database-mode-options > label:hover:not(:has(input:disabled)) {
-  border-color: var(--control-border-hover);
-  background: var(--skin-hover);
-}
-.module-settings-body .database-mode-options > label.selected {
-  border-color: var(--skin-accent-border);
-  background: var(--skin-accent-soft);
-}
-.module-settings-body .database-mode-options strong {
-  font-size: var(--text-body);
-}
-.module-settings-body .database-mode-copy > span {
-  font-size: var(--text-small);
-  line-height: 1.55;
-}
-.module-settings-body .directory-settings.is-compact {
-  position: relative;
-  gap: 0;
-}
-.module-settings-body .directory-settings.is-compact .directory-settings-card {
-  position: relative;
-  gap: 10px;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-}
-.directory-settings.is-compact .directory-settings-card-heading {
-  position: absolute;
-  top: -6px;
-  right: -4px;
-}
-.directory-settings.is-compact .directory-settings-card > .excel-path-field:first-of-type > label {
-  min-height: 22px;
-  padding-right: 76px;
-}
-.module-settings-body .directory-settings-preview {
-  gap: 7px;
-  padding: 8px 10px;
-  border-radius: 6px;
-  border: 1px solid var(--skin-border);
-  background: var(--skin-surface);
-}
-.module-settings-body .directory-settings-preview svg {
-  flex-shrink: 0;
-  margin-top: 2px;
-}
-.module-settings-body .directory-settings-preview strong {
-  font-size: var(--text-small);
-  font-weight: 500;
-}
-.module-settings-body .directory-settings-preview span {
-  font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
-  font-size: var(--text-caption);
-  line-height: 1.55;
-}
-.module-settings-body .filename-placeholder-options {
-  gap: 4px;
-}
-.module-settings-body .filename-placeholder-options button {
-  padding: 2px 6px;
-  border-radius: 4px;
-  font-family: 'SFMono-Regular', Consolas, monospace;
 }
 .module-settings-ai-status {
   display: flex;
@@ -603,7 +546,7 @@
   gap: 10px;
   padding-top: 12px;
 }
-.module-settings-body :is(.excel-prompt-heading, .git-prompt-heading, .git-repositories-heading, .saved-git-heading) {
+.module-settings-body :is(.excel-prompt-heading, .git-repositories-heading) {
   flex-wrap: wrap;
   gap: 4px 8px;
 }
@@ -629,25 +572,6 @@
   padding: 0;
   border: 0;
 }
-.module-settings-body .github-authentication {
-  gap: 8px;
-  padding: 10px;
-  border-radius: 7px;
-  background: var(--skin-surface);
-}
-.module-settings-body .github-authentication-heading {
-  font-size: var(--text-body);
-}
-.module-settings-body .github-authentication-actions {
-  flex-wrap: wrap;
-}
-.module-settings-body .saved-git-credentials {
-  gap: 8px;
-  padding-top: 14px;
-}
-.module-settings-body .saved-git-credentials h4 {
-  font-size: var(--text-body);
-}
 .app-shell .module-settings-footer {
   flex-direction: row;
   align-items: center;
@@ -665,9 +589,6 @@
 }
 .module-settings-status.has-changes p {
   color: var(--skin-accent);
-}
-.module-settings-status.has-error p {
-  color: var(--skin-danger);
 }
 .module-settings-footer .module-settings-confirm {
   flex: 1 1 100%;
@@ -693,7 +614,7 @@
   outline: 2px solid var(--control-focus);
   outline-offset: 2px;
 }
-@container module-settings (max-width: 600px) {
+@container module-settings (max-width: 660px) {
   .module-settings-body {
     padding: 12px 16px;
   }
@@ -701,10 +622,21 @@
     padding: 20px 0;
     gap: 14px;
   }
+  .module-settings-body .settings-form-item {
+    grid-column: span 24;
+  }
 }
-@container module-settings (max-width: 400px) {
-  .module-settings-body .database-mode-options {
+@container module-settings (max-width: 440px) {
+  .module-settings-body .settings-form-item {
     grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+  .module-settings-body .settings-form-label {
+    justify-content: flex-start;
+    text-align: left;
+  }
+  .module-settings-body .settings-form-item.is-top > .settings-form-label {
+    min-height: 0;
   }
   .module-settings-body :is(.excel-path-control, .git-path-input) {
     flex-wrap: wrap;

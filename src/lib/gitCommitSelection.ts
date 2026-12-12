@@ -67,25 +67,19 @@ export function selectedCommitReport(entries: SelectedGitCommit[]): string {
     .join('\n\n')
 }
 
-/** Selections survive repository switches, searches and pagination, but never cross workspaces or repository paths. */
-export function useGitCommitSelection(scope: () => { workspacePath: string; repositories: GitRepository[] }) {
+/** Selections survive repository switches, searches and pagination until repository paths change. */
+export function useGitCommitSelection(scope: () => { repositories: GitRepository[] }) {
   const entries = ref<SelectedGitCommit[]>([])
   const error = ref('')
   const keys = computed(
     () => new Set(entries.value.map((entry) => gitCommitKey(entry.repository.id, entry.commit.hash))),
   )
   const repositoryCount = computed(() => new Set(entries.value.map((entry) => entry.repository.id)).size)
-  const configurationKey = computed(() =>
-    JSON.stringify([scope().workspacePath, scope().repositories.map(({ id, path }) => [id, path])]),
-  )
+  const configurationKey = computed(() => JSON.stringify(scope().repositories.map(({ id, path }) => [id, path])))
   watch(
     scope,
-    (value, previous) => {
+    (value) => {
       error.value = ''
-      if (previous && value.workspacePath !== previous.workspacePath) {
-        entries.value = []
-        return
-      }
       entries.value = entries.value.flatMap((entry) => {
         const repository = value.repositories.find(
           (repo) => repo.id === entry.repository.id && repo.path === entry.repository.path,
@@ -103,7 +97,7 @@ export function useGitCommitSelection(scope: () => { workspacePath: string; repo
   }
   function set(repositoryId: string, commits: GitHistoryCommit[], checked: boolean): boolean {
     const repository = scope().repositories.find((repo) => repo.id === repositoryId)
-    if (!scope().workspacePath || !repository) return false
+    if (!repository) return false
     error.value = ''
     const next = new Map(entries.value.map((entry) => [gitCommitKey(entry.repository.id, entry.commit.hash), entry]))
     for (const commit of commits) {

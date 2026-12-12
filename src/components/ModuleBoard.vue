@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import ModulePanel from './ModulePanel.vue'
 import { createSurfaceMotion } from '../lib/surfaceMotion'
 import type { WindowMotionRect } from '../lib/windowMotion'
+import type { ModuleToolsMode } from '../lib/useAppearance'
 import { moduleById } from '../modules/registry'
 import {
   clampSplitRatio,
@@ -17,8 +18,7 @@ import type { DropSide, Layout, LayoutGutter, LayoutMetrics, LayoutSlot, ModuleI
 
 const props = defineProps<{
   layout: Layout
-  /** 工作空间变化时关闭最大化浮层，避免把旧窗口状态带到新空间。 */
-  workspacePath?: string
+  moduleToolsMode?: ModuleToolsMode
 }>()
 const emit = defineEmits<{
   remove: [id: ModuleId]
@@ -520,13 +520,6 @@ watch(
   },
   { immediate: true },
 )
-watch(
-  () => props.workspacePath,
-  () => {
-    void restoreMaximized(true)
-    resetActiveModule()
-  },
-)
 
 function onWindowBlur() {
   cancelDrag()
@@ -537,7 +530,9 @@ function onWindowKeydown(event: KeyboardEvent) {
   if (event.key !== 'Escape') return
   if (
     event.target instanceof Element &&
-    event.target.closest('.app-context-menu, .module-help-popover, .module-help-button[aria-expanded="true"]')
+    event.target.closest(
+      '.app-context-menu, .module-help-popover, .module-help-button[aria-expanded="true"], .module-tools-menu, .module-tools-button[aria-expanded="true"]',
+    )
   )
     return
   if (maximized.value) {
@@ -647,6 +642,7 @@ onBeforeUnmount(() => {
         :dragging="drag?.id === slot.id"
         :active="activeModule === slot.id"
         :maximized="maximized === slot.id"
+        :module-tools-mode="moduleToolsMode"
         @activate="activateModule(slot.id)"
         @drag-start="startDrag(slot.id, $event)"
         @remove="emit('remove', slot.id)"

@@ -31,28 +31,23 @@ export interface SettingSearchResult {
 export const SETTING_SEARCH_ENTRIES: readonly SettingSearchEntry[] = [
   // 全局设置
   {
-    id: 'global-workspace',
-    title: '工作空间',
-    category: '全局设置 · 基础设置',
-    desc: '工作空间目录保存位置与路径管理',
-    keywords: ['工作空间', '目录', '文件夹', '保存路径', 'workspace', 'folder', 'path'],
-    target: { type: 'global', section: 'workspace' },
-  },
-  {
     id: 'global-appearance',
     title: '外观与字体',
     category: '全局设置 · 基础设置',
-    desc: '界面字号缩放、功能栏停顿与长按关闭时间',
+    desc: '界面字号缩放、功能栏位置与模块悬浮按钮显示方式',
     keywords: [
       '外观',
       '字体',
       '字号',
       '缩放',
       '功能栏',
-      '长按关闭',
       '侧边栏',
+      '悬浮按钮',
+      '模块功能按钮',
+      '标题栏下拉',
       '主题',
       '皮肤',
+      'islands',
       'appearance',
       'font',
       'scale',
@@ -64,8 +59,21 @@ export const SETTING_SEARCH_ENTRIES: readonly SettingSearchEntry[] = [
     id: 'global-database',
     title: '数据存储',
     category: '全局设置 · 基础设置',
-    desc: '工作空间备份迁移、恢复与 SQLite 数据库存储模式',
-    keywords: ['数据存储', '数据库', '备份', '恢复', '迁移', 'sqlite', 'database', 'backup', 'restore', 'migration'],
+    desc: '导出日报、总结与历史记录（ZIP）、导入旧工作空间历史数据及云端备份',
+    keywords: [
+      '数据存储',
+      '导出',
+      'zip',
+      '导入',
+      '历史数据',
+      '迁移',
+      '旧工作空间',
+      '云端备份',
+      'icloud',
+      'webdav',
+      '备份',
+      '恢复',
+    ],
     target: { type: 'global', section: 'database' },
   },
   {
@@ -99,6 +107,8 @@ export const SETTING_SEARCH_ENTRIES: readonly SettingSearchEntry[] = [
       'Gemini',
       'Anthropic',
       'Claude',
+      'Codex',
+      'ChatGPT',
       'Ollama',
       'LM Studio',
       'Cursor',
@@ -112,30 +122,6 @@ export const SETTING_SEARCH_ENTRIES: readonly SettingSearchEntry[] = [
   },
 
   // 模块设置 - 日报编辑
-  {
-    id: 'module-editor-format',
-    title: '默认格式',
-    category: '模块设置 · 日报编辑',
-    desc: 'Markdown 与纯文本文件格式设置',
-    keywords: ['编辑器', '格式', 'markdown', '纯文本', '默认格式', 'md', 'txt'],
-    target: { type: 'module', module: 'editor', sectionId: 'editor-format' },
-  },
-  {
-    id: 'module-editor-files',
-    title: '保存位置',
-    category: '模块设置 · 日报编辑',
-    desc: '日报保存目录与文件命名规则',
-    keywords: ['编辑器', '保存位置', '保存目录', '命名规则', '文件名', '日报路径'],
-    target: { type: 'module', module: 'editor', sectionId: 'editor-files' },
-  },
-  {
-    id: 'module-editor-skeleton',
-    title: '每日骨架',
-    category: '模块设置 · 日报编辑',
-    desc: '空白日报初始模板与骨架结构',
-    keywords: ['编辑器', '每日骨架', '骨架', '模板', '空白日报', 'template', 'skeleton'],
-    target: { type: 'module', module: 'editor', sectionId: 'editor-skeleton' },
-  },
   {
     id: 'module-editor-prompt',
     title: '日报润色',
@@ -153,22 +139,6 @@ export const SETTING_SEARCH_ENTRIES: readonly SettingSearchEntry[] = [
     desc: '添加与管理关联的代码仓库',
     keywords: ['git', '代码仓库', '本地仓库', '项目仓库', 'repo', 'repository', '仓库'],
     target: { type: 'module', module: 'git', sectionId: 'git-repositories' },
-  },
-  {
-    id: 'module-git-prompt',
-    title: '提交说明',
-    category: '模块设置 · Git 工作台',
-    desc: 'AI 提交说明提示词与风格预设',
-    keywords: ['git', '提交说明', 'commit', '提交信息', '风格预设', '提示词', 'prompt'],
-    target: { type: 'module', module: 'git', sectionId: 'git-prompt' },
-  },
-  {
-    id: 'module-git-credentials',
-    title: '认证凭据',
-    category: '模块设置 · Git 工作台',
-    desc: 'GitHub 账号与本机 Git 凭据',
-    keywords: ['git', '认证凭据', 'github', 'token', '凭据', '账号', 'credentials', 'auth'],
-    target: { type: 'module', module: 'git', sectionId: 'git-credentials' },
   },
   {
     id: 'module-git-advanced',
@@ -190,10 +160,10 @@ export const SETTING_SEARCH_ENTRIES: readonly SettingSearchEntry[] = [
   },
   {
     id: 'module-excel-files',
-    title: '保存位置',
+    title: '输出目录',
     category: '模块设置 · Excel 导出',
     desc: 'Excel 导出保存目录与命名规则',
-    keywords: ['excel', '导出目录', '保存位置', '命名规则', '路径', '文件名'],
+    keywords: ['excel', '导出目录', '输出目录', '保存位置', '命名规则', '路径', '文件名'],
     target: { type: 'module', module: 'excel', sectionId: 'excel-files' },
   },
 
@@ -214,14 +184,6 @@ export const SETTING_SEARCH_ENTRIES: readonly SettingSearchEntry[] = [
     keywords: ['工作总结', '总结', '提示词', '系统设定', '方案', 'prompt'],
     target: { type: 'module', module: 'summary', sectionId: 'summary-prompt' },
   },
-  {
-    id: 'module-summary-files',
-    title: '保存位置',
-    category: '模块设置 · 工作总结',
-    desc: '工作总结保存目录与命名规则',
-    keywords: ['工作总结', '保存目录', '保存位置', '命名规则', '路径'],
-    target: { type: 'module', module: 'summary', sectionId: 'summary-files' },
-  },
 
   // 模块设置 - Calendar
   {
@@ -233,14 +195,22 @@ export const SETTING_SEARCH_ENTRIES: readonly SettingSearchEntry[] = [
     target: { type: 'module', module: 'calendar', sectionId: 'calendar-sync' },
   },
 
-  // 模块设置 - History
+  // 全局设置 - 历史总结存储上限
   {
-    id: 'module-history-limit',
-    title: '存储上限',
-    category: '模块设置 · 历史记录',
-    desc: '历史版本存储空间上限与清理',
-    keywords: ['历史记录', '历史版本', '存储上限', '版本限制', 'history', 'limit'],
-    target: { type: 'module', module: 'history', sectionId: 'history-limit' },
+    id: 'database-history-limit',
+    title: '历史记录存储上限',
+    category: '数据存储与备份',
+    desc: '设置总结历史存储空间上限（100 MB – 1 GB）及清理最久历史总结',
+    keywords: ['历史记录', '总结历史', '存储上限', '清理', 'history', 'limit'],
+    target: { type: 'global', section: 'database', targetId: 'history-limit' },
+  },
+  {
+    id: 'database-legacy-import',
+    title: '历史数据导入',
+    category: '全局设置 · 数据存储与备份',
+    desc: '选择旧版工作空间目录，导入历史日报、总结与版本记录到当前存储',
+    keywords: ['历史数据导入', '导入', '旧工作空间', '迁移', 'legacy', 'import', '设置'],
+    target: { type: 'global', section: 'database', targetId: 'import-legacy-button' },
   },
 ]
 

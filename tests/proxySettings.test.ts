@@ -7,7 +7,8 @@ import SettingsView from '../src/components/SettingsView.vue'
 import { cloneProxySettings, validateProxySettings } from '../src/lib/proxy'
 import { cloneDatabaseSettings, DEFAULT_DATABASE_SETTINGS } from '../src/lib/database'
 import { cloneGitSettings } from '../src/lib/useGit'
-import { cloneEditorSettings, DEFAULT_EDITOR_SETTINGS, type WorkspaceSettings } from '../src/lib/settingsDraft'
+import type { AppSettings } from '../src/lib/settingsDraft'
+import { clearMessages, messages } from '../src/lib/messages'
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke, isTauri: () => true }))
@@ -20,6 +21,7 @@ const select = defineComponent({
 })
 const wrappers: { unmount(): void }[] = []
 beforeEach(() => {
+  clearMessages()
   invoke.mockReset()
   invoke.mockImplementation(async (command, args) => {
     if (command === 'load_proxy_settings') return cloneProxySettings()
@@ -27,7 +29,10 @@ beforeEach(() => {
     if (command === 'test_proxy_settings') return '连接测试成功'
   })
 })
-afterEach(() => wrappers.splice(0).forEach((wrapper) => wrapper.unmount()))
+afterEach(() => {
+  wrappers.splice(0).forEach((wrapper) => wrapper.unmount())
+  clearMessages()
+})
 function create() {
   const wrapper = mount(ProxySettings, { props: { busy: false }, global: { stubs: { AppSelect: select } } })
   wrappers.push(wrapper)
@@ -49,7 +54,7 @@ it('loads saved settings and commits only through explicit save, retaining error
   expect(invoke.mock.calls.filter(([cmd]) => cmd === 'save_proxy_settings')).toHaveLength(0)
   invoke.mockRejectedValueOnce('磁盘已满')
   expect(await wrapper.vm.save()).toBe(false)
-  expect(wrapper.text()).toContain('磁盘已满')
+  expect(messages.value.some((m) => m.tone === 'error' && m.text.includes('磁盘已满'))).toBe(true)
   expect(wrapper.vm.unchanged).toBe(false)
   expect(await wrapper.vm.save()).toBe(true)
   expect(wrapper.vm.unchanged).toBe(true)
@@ -79,12 +84,12 @@ it('tests the draft without saving and discards a late result after edits', asyn
   await wrapper.get('#proxy-url').setValue('http://127.0.0.1:7891')
   finish('过期的测试结果')
   await flushPromises()
-  expect(wrapper.text()).not.toContain('过期的测试结果')
+  expect(messages.value.some((m) => m.text.includes('过期的测试结果'))).toBe(false)
   expect(wrapper.vm.unchanged).toBe(false)
   expect(invoke.mock.calls.filter(([cmd]) => cmd === 'save_proxy_settings')).toHaveLength(0)
   await testButton().trigger('click')
   await flushPromises()
-  expect(wrapper.text()).toContain('连接测试成功')
+  expect(messages.value.some((m) => m.tone === 'success' && m.text.includes('连接测试成功'))).toBe(true)
 })
 
 it('blocks invalid manual proxies while allowing a switch back to direct', async () => {
@@ -93,7 +98,7 @@ it('blocks invalid manual proxies while allowing a switch back to direct', async
   await manual(wrapper)
   await wrapper.get('#proxy-url').setValue('http://user:secret@proxy.test:80')
   expect(await wrapper.vm.save()).toBe(false)
-  expect(wrapper.text()).toContain('请勿包含账号密码')
+  expect(messages.value.some((m) => m.tone === 'error' && m.text.includes('请勿包含账号密码'))).toBe(true)
   await wrapper.get('#proxy-mode').setValue('direct')
   expect(await wrapper.vm.save()).toBe(true)
 })
@@ -103,7 +108,7 @@ it('can repair an unreadable configuration by explicitly restoring defaults', as
   const wrapper = create()
   await flushPromises()
   expect(wrapper.vm.unchanged).toBe(true)
-  expect(wrapper.text()).toContain('配置无效')
+  expect(messages.value.some((m) => m.tone === 'error' && m.text.includes('配置无效'))).toBe(true)
   await wrapper
     .findAll('button')
     .find((button) => button.text() === '恢复默认')!
@@ -113,28 +118,29 @@ it('can repair an unreadable configuration by explicitly restoring defaults', as
   expect(invoke).toHaveBeenLastCalledWith('save_proxy_settings', { settings: cloneProxySettings() })
 })
 
-function bundle(): WorkspaceSettings {
+function bundle(): AppSettings {
   return {
     appearance: { scale: 100, rail: 'right' },
     git: cloneGitSettings(),
     database: cloneDatabaseSettings(DEFAULT_DATABASE_SETTINGS),
     ai: { providers: [], defaultProviderId: null, generationPreference: '', summaryPrompt: '' },
-    excel: { enabled: false, templatePath: '', prompt: '' },
-    summary: { outputDirectory: 'summary' },
-    editor: cloneEditorSettings(DEFAULT_EDITOR_SETTINGS),
+    excel: {
+      enabled: false,
+      templatePath: '',
+      prompt: '',
+      outputDirectory: '',
+      filenameTemplate: '{start_date}_to_{end_date}',
+    },
   }
 }
-it('includes proxy edits in the settings save/discard flow and saves without a workspace', async () => {
+it('includes proxy edits in the settings save/discard flow and saves', async () => {
   const persist = vi.fn(async () => true)
   const wrapper = mount(SettingsView, {
     props: {
-      workspace: null,
-      picking: false,
       bundle: bundle(),
       loading: false,
       saving: false,
       databaseBusy: false,
-      beforeDatabaseTransfer: async () => true,
       error: '',
       save: persist,
     },

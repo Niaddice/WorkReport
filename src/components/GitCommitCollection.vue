@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { PhCopy, PhNotePencil, PhSparkle, PhCircleNotch } from '@phosphor-icons/vue'
+import { PhArrowCounterClockwise, PhArrowLeft, PhCopy, PhNotePencil, PhSparkle, PhStop } from '@phosphor-icons/vue'
 import {
   selectedCommitInformation,
   selectedCommitReport,
@@ -10,6 +10,7 @@ import {
 import { api } from '../lib/workspace'
 import { aiApi } from '../lib/ai'
 import { DEFAULT_GIT_JOURNAL_PROMPT } from '../lib/useGitJournalDraft'
+import { dismissMessage, pushMessage } from '../lib/messages'
 
 const props = defineProps<{
   entries: SelectedGitCommit[]
@@ -17,35 +18,45 @@ const props = defineProps<{
   appendDateLabel?: string
   appendReport?: (content: string) => Promise<boolean>
 }>()
+const emit = defineEmits<{ backToHistory: [] }>()
 const mode = ref<'information' | 'report'>('information')
 const information = computed(() => selectedCommitInformation(props.entries))
-const report = ref(selectedCommitReport(props.entries))
+const originalReport = computed(() => selectedCommitReport(props.entries))
+const report = ref(originalReport.value)
+const reportEdited = computed(() => report.value !== originalReport.value)
 const groups = computed(() => groupSelectedCommits(props.entries))
 const copying = ref(false)
 const appending = ref(false)
-const message = ref('')
-const error = ref('')
 let revision = 0
+let summaryToastId = 0
+
+function clearSummaryToast() {
+  if (!summaryToastId) return
+  dismissMessage(summaryToastId)
+  summaryToastId = 0
+}
+
 watch(
   () => props.entries,
   () => {
     revision++
-    report.value = selectedCommitReport(props.entries)
-    message.value = ''
-    error.value = ''
+    cancelAiSummary()
+    report.value = originalReport.value
   },
 )
-onBeforeUnmount(() => revision++)
+onBeforeUnmount(() => {
+  revision++
+  cancelAiSummary()
+})
 async function copy() {
   if (props.disabled || copying.value) return
   const current = revision
   copying.value = true
-  error.value = ''
   try {
     await api.copy(mode.value === 'information' ? information.value : report.value)
-    if (current === revision) message.value = '已复制'
+    if (current === revision) pushMessage({ tone: 'success', text: '已复制' })
   } catch (cause) {
-    if (current === revision) error.value = `复制失败：${String(cause)}`
+    if (current === revision) pushMessage({ tone: 'error', text: `复制失败：${String(cause)}` })
   } finally {
     copying.value = false
   }
@@ -54,15 +65,14 @@ async function append() {
   if (!props.appendReport || !props.appendDateLabel || props.disabled || appending.value || !report.value.trim()) return
   const current = revision
   appending.value = true
-  error.value = ''
   try {
     const saved = await props.appendReport(report.value)
     if (current === revision) {
-      if (saved) message.value = '工作记录已追加到日报'
-      else error.value = '追加未完成，请检查日报保存状态或是否已包含相同内容。'
+      if (saved) pushMessage({ tone: 'success', text: '工作记录已追加到日报' })
+      else pushMessage({ tone: 'error', text: '追加未完成，请检查日报保存状态或是否已包含相同内容。' })
     }
   } catch (cause) {
-    if (current === revision) error.value = `追加失败：${String(cause)}`
+    if (current === revision) pushMessage({ tone: 'error', text: `追加失败：${String(cause)}` })
   } finally {
     appending.value = false
   }
@@ -70,20 +80,31 @@ async function append() {
 const summarizing = ref(false)
 let summaryRequestId = ''
 
+function cancelAiSummary() {
+  if (!summarizing.value) return
+  const reqId = summaryRequestId
+  summaryRequestId = ''
+  summarizing.value = false
+  clearSummaryToast()
+  pushMessage({ tone: 'info', text: '已停止 AI 归纳' })
+  if (reqId) void aiApi.cancel(reqId).catch(() => {})
+}
+
+function resetReportEdits() {
+  report.value = originalReport.value
+  pushMessage({ tone: 'info', text: '已恢复初始工作记录' })
+}
+
 async function appendAiSummary() {
-  if (
-    !props.appendReport ||
-    !props.appendDateLabel ||
-    props.disabled ||
-    appending.value ||
-    summarizing.value ||
-    !report.value.trim()
-  )
+  if (summarizing.value) {
+    cancelAiSummary()
     return
+  }
+  if (!props.appendReport || !props.appendDateLabel || props.disabled || appending.value || !report.value.trim()) return
   const current = revision
   summarizing.value = true
-  error.value = ''
-  message.value = '正在 AI 归纳提交内容…'
+  clearSummaryToast()
+  summaryToastId = pushMessage({ tone: 'info', text: '正在 AI 归纳提交内容…', duration: 0 })
   const reqId = crypto.randomUUID()
   summaryRequestId = reqId
   try {
@@ -93,13 +114,18 @@ async function appendAiSummary() {
     const formatted = `### 🤖 Git 提交智能归纳（${props.entries.length} 条提交）\n\n${summary.trim()}`
     const saved = await props.appendReport(formatted)
     if (current === revision && summaryRequestId === reqId) {
-      if (saved) message.value = 'AI 归纳已追加到日报'
-      else error.value = '追加未完成，请检查日报保存状态。'
+      clearSummaryToast()
+      if (saved) pushMessage({ tone: 'success', text: 'AI 归纳已追加到日报' })
+      else pushMessage({ tone: 'error', text: '追加未完成，请检查日报保存状态。' })
     }
   } catch (cause) {
-    if (current === revision && summaryRequestId === reqId) error.value = `AI 归纳失败：${String(cause)}`
+    if (current === revision && summaryRequestId === reqId) {
+      clearSummaryToast()
+      pushMessage({ tone: 'error', text: `AI 归纳失败：${String(cause)}` })
+    }
   } finally {
     if (summaryRequestId === reqId) {
+      clearSummaryToast()
       summarizing.value = false
       summaryRequestId = ''
     }
@@ -108,19 +134,22 @@ async function appendAiSummary() {
 </script>
 
 <template>
-  <section class="git-collection" aria-label="已获取的提交信息" :aria-busy="appending">
+  <section class="git-collection" aria-label="已获取的提交信息" :aria-busy="appending || summarizing">
     <header class="collection-heading">
       <div>
         <strong>提交信息</strong><span>{{ entries.length }} 条提交 · {{ groups.length }} 个仓库</span>
       </div>
       <div class="collection-actions">
+        <button type="button" :disabled="disabled || appending || summarizing" @click="emit('backToHistory')">
+          <PhArrowLeft :size="15" aria-hidden="true" />返回列表
+        </button>
         <button type="button" :disabled="disabled || copying || !entries.length" @click="copy">
           <PhCopy :size="16" />{{ copying ? '正在复制…' : '复制' }}
         </button>
         <button
           v-if="appendReport"
           type="button"
-          :disabled="disabled || appending || !appendDateLabel || !report.trim()"
+          :disabled="disabled || appending || summarizing || !appendDateLabel || !report.trim()"
           :title="appendDateLabel ? `将工作记录追加到 ${appendDateLabel} 的日报` : '在日历中选择单日后可追加到日报'"
           @click="append"
         >
@@ -130,30 +159,40 @@ async function appendAiSummary() {
           v-if="appendReport"
           type="button"
           class="primary-action-btn"
-          :disabled="disabled || appending || summarizing || !appendDateLabel || !report.trim()"
+          :class="{ 'is-cancelling': summarizing }"
+          :disabled="summarizing ? false : disabled || appending || !appendDateLabel || !report.trim()"
           :title="
-            appendDateLabel
-              ? `使用 AI 归纳这 ${entries.length} 条提交并追加到 ${appendDateLabel} 的日报`
-              : '在日历中选择单日后可追加到日报'
+            summarizing
+              ? '停止正在进行的 AI 归纳'
+              : appendDateLabel
+                ? `使用 AI 归纳这 ${entries.length} 条提交并追加到 ${appendDateLabel} 的日报`
+                : '在日历中选择单日后可追加到日报'
           "
           @click="appendAiSummary"
         >
-          <PhCircleNotch v-if="summarizing" class="spin" :size="16" />
-          <PhSparkle v-else :size="16" />{{ summarizing ? '正在 AI 归纳…' : 'AI 归纳追加到日报' }}
+          <PhStop v-if="summarizing" :size="16" aria-hidden="true" />
+          <PhSparkle v-else :size="16" aria-hidden="true" />{{ summarizing ? '停止归纳' : 'AI 归纳追加到日报' }}
         </button>
       </div>
     </header>
     <div class="collection-modes" role="group" aria-label="提交信息格式">
       <button type="button" :aria-pressed="mode === 'information'" @click="mode = 'information'">完整信息</button>
       <button type="button" :aria-pressed="mode === 'report'" @click="mode = 'report'">工作记录</button>
+      <button
+        v-if="mode === 'report' && reportEdited"
+        type="button"
+        class="collection-reset-btn"
+        :disabled="disabled || appending || summarizing"
+        @click="resetReportEdits"
+      >
+        <PhArrowCounterClockwise :size="14" aria-hidden="true" />恢复原始提取
+      </button>
       <span>{{
         mode === 'information'
           ? '包含仓库、完整哈希、作者、时间及原始提交说明'
           : '可在复制或追加前编辑，保留原始工作内容'
       }}</span>
     </div>
-    <p v-if="error" class="collection-feedback error" role="alert">{{ error }}</p>
-    <p v-else-if="message" class="collection-feedback" role="status">{{ message }}</p>
     <textarea
       v-if="mode === 'information'"
       :value="information"
@@ -164,7 +203,7 @@ async function appendAiSummary() {
     <textarea
       v-else
       v-model="report"
-      :disabled="appending || disabled"
+      :disabled="appending || summarizing || disabled"
       aria-label="选中提交的工作记录"
       spellcheck="false"
     />
@@ -172,8 +211,9 @@ async function appendAiSummary() {
       {{
         appendDateLabel
           ? `工作记录追加到 ${appendDateLabel}，保留已有内容。`
-          : '提交按仓库分组；每个仓库内按提交时间降序排列。'
+          : '当前未选定单日（如框选了多天），可先复制或切回单日后追加。'
       }}
+      · {{ (mode === 'information' ? information : report).length }} 字
     </p>
   </section>
 </template>
@@ -260,13 +300,9 @@ textarea {
     'PingFang SC',
     monospace;
 }
-.collection-feedback {
-  margin: 0;
-  color: var(--skin-success);
+.collection-reset-btn {
+  padding: 4px 8px;
   font-size: var(--text-small);
-}
-.collection-feedback.error {
-  color: var(--skin-danger);
 }
 .collection-note {
   margin: 0;
@@ -279,6 +315,12 @@ textarea {
 .primary-action-btn:hover:not(:disabled) {
   background: var(--skin-accent-fill-hover);
   border-color: var(--skin-accent-fill-hover);
+  color: var(--skin-on-accent);
+}
+.primary-action-btn.is-cancelling {
+  background: var(--skin-surface);
+  color: var(--skin-danger);
+  border-color: var(--skin-danger);
 }
 .spin {
   animation: spin 1s linear infinite;

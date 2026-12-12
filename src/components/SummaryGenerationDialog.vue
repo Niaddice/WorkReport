@@ -4,16 +4,30 @@ import dayjs from 'dayjs'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import { isTauri } from '@tauri-apps/api/core'
-import { PhArrowClockwise, PhCheck, PhCircleNotch, PhCopy, PhFolderOpen, PhSparkle, PhX } from '@phosphor-icons/vue'
+import {
+  PhArrowClockwise,
+  PhCheck,
+  PhCircleNotch,
+  PhCopy,
+  PhFolderOpen,
+  PhGearSix,
+  PhSparkle,
+  PhX,
+} from '@phosphor-icons/vue'
+import AppSelect from './AppSelect.vue'
 import { createDialogMotion } from '../lib/dialogMotion'
+import type { SelectOption } from '../lib/select'
 import { api, type FileFormat } from '../lib/workspace'
 import { SUMMARY_PRESETS, matchSummaryPreset } from '../lib/summaryPresets'
+import { watchToast } from '../lib/messages'
 
 const props = defineProps<{
   visible: boolean
   configuring: boolean
   prompt: string
   provider: string
+  providerId?: string
+  providers?: SelectOption[]
   dates: string[]
   reportCount: number
   generating: boolean
@@ -22,7 +36,7 @@ const props = defineProps<{
   error: string
   blockedReason: string
   exporting: boolean
-  outputDirectory: string
+  outputDirectory?: string
   outputError: string
 }>()
 const emit = defineEmits<{
@@ -32,15 +46,42 @@ const emit = defineEmits<{
   configure: []
   export: [format: FileFormat]
   'update:prompt': [value: string]
+  'update:providerId': [value: string]
 }>()
 const dialog = ref<HTMLDialogElement>()
 const motion = createDialogMotion(() => dialog.value)
 const copied = ref(false)
 const step = computed(() => (props.configuring ? 0 : props.generating ? 1 : 2))
+const providerOptions = computed(() => props.providers ?? [])
+const hasProviderSelect = computed(() => providerOptions.value.length > 0)
+const activeProviderLabel = computed(
+  () => providerOptions.value.find((option) => option.value === props.providerId)?.label || props.provider,
+)
 const currentPreset = computed(() => matchSummaryPreset(props.prompt))
 const currentPresetId = computed(() => currentPreset.value?.id ?? 'custom')
 const promptError = computed(() =>
   !props.prompt.trim() ? '请填写本次总结提示词。' : props.prompt.length > 2000 ? '提示词不能超过 2000 字。' : '',
+)
+watchToast(
+  () => {
+    if (!props.visible) return ''
+    if (props.configuring) return props.blockedReason || promptError.value || props.error
+    if (!props.generating && !props.result) return props.error || '没有生成总结，请返回修改提示词后重试。'
+    return ''
+  },
+  (text) =>
+    props.configuring && props.blockedReason
+      ? { tone: 'error', text, actions: [{ label: '前往 AI 设置', run: () => emit('configure') }] }
+      : { tone: 'error', text },
+  { immediate: true, dismissOnClear: true },
+)
+watchToast(
+  () => (props.visible ? props.outputError : ''),
+  (text) => ({ tone: 'error', text }),
+  {
+    immediate: true,
+    dismissOnClear: true,
+  },
 )
 const rangeLabel = computed(() => {
   const dates = [...props.dates].sort()
@@ -116,7 +157,9 @@ async function copy() {
       <p id="summary-generation-description" class="ai-dialog-description">
         {{
           configuring
-            ? '核对日期与提示词，确认后使用默认 AI 生成总结。'
+            ? hasProviderSelect
+              ? '核对日期、使用 AI 与提示词，确认后生成总结。'
+              : '核对日期与提示词，确认后使用默认 AI 生成总结。'
             : generating
               ? '正在整理所选日报，完成后自动显示总结。'
               : '核对生成结果，可复制内容或导出为 Markdown、TXT。'
@@ -139,7 +182,31 @@ async function copy() {
             <span>总结日期</span><strong>{{ rangeLabel }}</strong>
           </div>
           <div>
-            <span>使用 AI</span><strong>{{ provider || '尚未配置' }}</strong>
+            <div class="ai-overview-header">
+              <span>{{ hasProviderSelect ? '使用 AI（仅本次）' : '使用 AI' }}</span>
+              <button
+                type="button"
+                class="text-action ai-overview-action summary-configure-ai"
+                title="打开 AI 模型设置"
+                aria-label="打开 AI 设置"
+                :disabled="exporting"
+                @click="emit('configure')"
+              >
+                <PhGearSix :size="13" aria-hidden="true" />设置
+              </button>
+            </div>
+            <AppSelect
+              v-if="hasProviderSelect"
+              id="summary-session-provider"
+              class="ai-overview-select summary-provider-select"
+              :model-value="providerId ?? ''"
+              :options="providerOptions"
+              placeholder="选择本次使用的 AI"
+              aria-label="选择本次总结使用的 AI"
+              :disabled="exporting"
+              @update:model-value="emit('update:providerId', $event)"
+            />
+            <strong v-else>{{ activeProviderLabel || '尚未配置' }}</strong>
           </div>
           <div>
             <span>参与总结</span><strong>{{ reportCount }} 天有日报 · 已选择 {{ dates.length }} 天</strong>
@@ -187,11 +254,6 @@ async function copy() {
             </p>
             <span>{{ prompt.length }} / 2000</span>
           </div>
-          <p v-if="blockedReason" class="settings-error" role="alert">
-            {{ blockedReason }}
-            <button type="button" class="text-action" @click="emit('configure')">前往 AI 设置</button>
-          </p>
-          <p v-else-if="promptError || error" class="settings-error" role="alert">{{ promptError || error }}</p>
         </div>
       </template>
       <template v-else>
@@ -218,13 +280,14 @@ async function copy() {
           v-html="rendered"
         />
         <div v-else class="summary-generation-progress">
-          <p class="settings-error" role="alert">{{ error || '没有生成总结，请返回修改提示词后重试。' }}</p>
+          <p>暂无生成总结，请返回调整提示词后重试。</p>
         </div>
       </template>
-      <p v-if="outputError" class="settings-error" role="alert">{{ outputError }}</p>
       <footer class="summary-generation-actions">
-        <div class="excel-preview-directory" :title="outputDirectory">
-          <PhFolderOpen :size="15" aria-hidden="true" /><span>{{ outputDirectory }}</span>
+        <div class="excel-preview-directory" :title="outputDirectory || '总结保存于数据库，导出时自选本地文件位置'">
+          <PhFolderOpen :size="15" aria-hidden="true" /><span>{{
+            outputDirectory || '数据库存储 · 导出自选路径'
+          }}</span>
         </div>
         <div class="ai-dialog-confirm-actions">
           <button

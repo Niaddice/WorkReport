@@ -4,7 +4,7 @@ import GitSettings from '../GitSettings.vue'
 import { useModuleSettingsContext } from '../../modules/settingsContext'
 
 const context = useModuleSettingsContext()
-const { draft, busy, workspace } = context
+const { draft, busy } = context
 const gitForm = ref<InstanceType<typeof GitSettings>>()
 
 function validate(): boolean {
@@ -19,11 +19,5 @@ defineExpose({ validate, focusInvalid })
 </script>
 
 <template>
-  <GitSettings
-    ref="gitForm"
-    :model-value="draft.git"
-    :busy="busy"
-    :workspace-path="workspace?.path ?? ''"
-    @update:model-value="draft.git = $event"
-  />
+  <GitSettings ref="gitForm" :model-value="draft.git" :busy="busy" @update:model-value="draft.git = $event" />
 </template>

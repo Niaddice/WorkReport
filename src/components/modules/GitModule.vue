@@ -2,20 +2,28 @@
 import { computed, ref } from 'vue'
 import dayjs from 'dayjs'
 import { useModuleContext } from '../../modules/context'
+import { aiProviderReady } from '../../lib/ai'
+import { watchToast } from '../../lib/messages'
 import GitWorkbench from '../GitWorkbench.vue'
 
-const { git, journal, actions, disabled, rangeDates, ai } = useModuleContext()
+const { git, ai, journal, actions, disabled, rangeDates } = useModuleContext()
 const applying = ref(false)
 const unavailable = computed(() => disabled.value || git.loading.value || applying.value)
+const aiAvailable = computed(() => aiProviderReady(ai.defaultProvider.value))
 const selectedDateLabel = computed(() => dayjs(journal.selectedDate.value).format('YYYY年M月D日'))
 
+watchToast(
+  () => git.error.value,
+  (text) => ({ tone: 'error', text }),
+  { immediate: true, dismissOnClear: true },
+)
+
 async function appendSelectedReport(content: string): Promise<boolean> {
-  const path = journal.workspace.value?.path
-  if (!path || unavailable.value || rangeDates.value.length || journal.saving.value) return false
+  if (!journal.ready.value || unavailable.value || rangeDates.value.length || journal.saving.value) return false
   const date = journal.selectedDate.value
   applying.value = true
   try {
-    return await actions.appendGitReport(path, date, content)
+    return await actions.appendGitReport(date, content)
   } finally {
     applying.value = false
   }
@@ -24,15 +32,12 @@ async function appendSelectedReport(content: string): Promise<boolean> {
 
 <template>
   <div class="git-module">
-    <p v-if="git.error.value" class="field-error" role="alert">{{ git.error.value }}</p>
     <GitWorkbench
-      :workspace-path="journal.workspace.value?.path ?? ''"
       :repositories="git.settings.value.repositories"
       :disabled="unavailable"
-      :ai-provider-name="ai.defaultProvider.value?.name ?? null"
+      :ai-available="aiAvailable"
       :append-date-label="rangeDates.length ? undefined : selectedDateLabel"
       :append-report="appendSelectedReport"
-      @configure-ai="actions.openAiSettings"
       @configure-repositories="actions.openGitSettings"
     />
   </div>
@@ -46,8 +51,5 @@ async function appendSelectedReport(content: string): Promise<boolean> {
   flex-direction: column;
   overflow: hidden;
   color: var(--skin-text);
-}
-.field-error {
-  margin: 8px 12px;
 }
 </style>

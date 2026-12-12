@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { PhGearSix } from '@phosphor-icons/vue'
 import { createDialogMotion } from '../lib/dialogMotion'
+import { watchToast } from '../lib/messages'
 
 const props = defineProps<{
   action: 'home' | 'workspace' | 'close' | 'module' | 'global' | null
@@ -12,6 +13,11 @@ const props = defineProps<{
 const emit = defineEmits<{ cancel: []; discard: []; save: [] }>()
 const dialog = ref<HTMLDialogElement>()
 const motion = createDialogMotion(() => dialog.value)
+watchToast(
+  () => props.error,
+  (text) => ({ tone: 'error', text }),
+  { immediate: true, dismissOnClear: true },
+)
 const TARGETS = {
   close: '关闭窗口',
   workspace: '切换工作空间',
@@ -50,7 +56,6 @@ onBeforeUnmount(() => motion.dispose())
     <div class="dialog-icon"><PhGearSix :size="22" weight="duotone" /></div>
     <h2 id="settings-leave-title">保存设置修改？</h2>
     <p id="settings-leave-description">设置中有未保存的修改。保存后再{{ target }}，或放弃本次修改。</p>
-    <p v-if="error" class="error-text dialog-error" role="alert">{{ error }}</p>
     <div class="dialog-actions">
       <md-text-button
         class="dialog-button dialog-button-secondary dialog-button-cancel"
