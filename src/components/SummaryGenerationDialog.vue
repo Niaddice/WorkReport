@@ -19,6 +19,7 @@ import { createDialogMotion } from '../lib/dialogMotion'
 import type { SelectOption } from '../lib/select'
 import { api, type FileFormat } from '../lib/workspace'
 import { SUMMARY_PRESETS, matchSummaryPreset } from '../lib/summaryPresets'
+import { watchToast } from '../lib/messages'
 
 const props = defineProps<{
   visible: boolean
@@ -60,6 +61,27 @@ const currentPreset = computed(() => matchSummaryPreset(props.prompt))
 const currentPresetId = computed(() => currentPreset.value?.id ?? 'custom')
 const promptError = computed(() =>
   !props.prompt.trim() ? '请填写本次总结提示词。' : props.prompt.length > 2000 ? '提示词不能超过 2000 字。' : '',
+)
+watchToast(
+  () => {
+    if (!props.visible) return ''
+    if (props.configuring) return props.blockedReason || promptError.value || props.error
+    if (!props.generating && !props.result) return props.error || '没有生成总结，请返回修改提示词后重试。'
+    return ''
+  },
+  (text) =>
+    props.configuring && props.blockedReason
+      ? { tone: 'error', text, actions: [{ label: '前往 AI 设置', run: () => emit('configure') }] }
+      : { tone: 'error', text },
+  { immediate: true, dismissOnClear: true },
+)
+watchToast(
+  () => (props.visible ? props.outputError : ''),
+  (text) => ({ tone: 'error', text }),
+  {
+    immediate: true,
+    dismissOnClear: true,
+  },
 )
 const rangeLabel = computed(() => {
   const dates = [...props.dates].sort()
@@ -232,11 +254,6 @@ async function copy() {
             </p>
             <span>{{ prompt.length }} / 2000</span>
           </div>
-          <p v-if="blockedReason" class="settings-error" role="alert">
-            {{ blockedReason }}
-            <button type="button" class="text-action" @click="emit('configure')">前往 AI 设置</button>
-          </p>
-          <p v-else-if="promptError || error" class="settings-error" role="alert">{{ promptError || error }}</p>
         </div>
       </template>
       <template v-else>
@@ -263,10 +280,9 @@ async function copy() {
           v-html="rendered"
         />
         <div v-else class="summary-generation-progress">
-          <p class="settings-error" role="alert">{{ error || '没有生成总结，请返回修改提示词后重试。' }}</p>
+          <p>暂无生成总结，请返回调整提示词后重试。</p>
         </div>
       </template>
-      <p v-if="outputError" class="settings-error" role="alert">{{ outputError }}</p>
       <footer class="summary-generation-actions">
         <div class="excel-preview-directory" :title="outputDirectory || '总结保存于数据库，导出时自选本地文件位置'">
           <PhFolderOpen :size="15" aria-hidden="true" /><span>{{

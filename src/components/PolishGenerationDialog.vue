@@ -21,6 +21,7 @@ import { computeLineDiff } from '../lib/lineDiff'
 import { DEFAULT_POLISH_PROMPT, POLISH_PRESETS, matchPolishPreset } from '../lib/polishPresets'
 import type { SelectOption } from '../lib/select'
 import { api, type FileFormat } from '../lib/workspace'
+import { watchToast } from '../lib/messages'
 
 const props = defineProps<{
   visible: boolean
@@ -69,6 +70,19 @@ const effectiveDefaultPrompt = computed(() => props.defaultPrompt?.trim() || DEF
 const isDefaultPrompt = computed(() => props.prompt.trim() === effectiveDefaultPrompt.value.trim())
 const promptError = computed(() =>
   !props.prompt.trim() ? '请填写本次润色提示词。' : props.prompt.length > 2000 ? '提示词不能超过 2000 字。' : '',
+)
+watchToast(
+  () => {
+    if (!props.visible) return ''
+    if (props.configuring) return props.blockedReason || promptError.value || props.error
+    if (!props.generating && !props.result) return props.error || '没有生成润色结果，请返回修改提示词后重试。'
+    return ''
+  },
+  (text) =>
+    props.configuring && props.blockedReason
+      ? { tone: 'error', text, actions: [{ label: '前往 AI 设置', run: () => emit('configure') }] }
+      : { tone: 'error', text },
+  { immediate: true, dismissOnClear: true },
 )
 
 function resetPrompt() {
@@ -277,11 +291,6 @@ async function copy() {
             </p>
             <span>{{ prompt.length }} / 2000</span>
           </div>
-          <p v-if="blockedReason" class="settings-error" role="alert">
-            {{ blockedReason }}
-            <button type="button" class="text-action" @click="emit('configure')">前往 AI 设置</button>
-          </p>
-          <p v-else-if="promptError || error" class="settings-error" role="alert">{{ promptError || error }}</p>
         </div>
       </template>
       <template v-else-if="visible">
@@ -355,7 +364,7 @@ async function copy() {
           </div>
         </template>
         <div v-else class="summary-generation-progress">
-          <p class="settings-error" role="alert">{{ error || '没有生成润色结果，请返回修改提示词后重试。' }}</p>
+          <p>暂无润色结果，请返回调整提示词后重试。</p>
         </div>
       </template>
       <footer class="summary-generation-actions">

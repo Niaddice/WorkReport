@@ -174,8 +174,7 @@ mod tests {
             git: crate::git::Settings::default(),
             appearance: crate::appearance::Settings {
                 scale: 110,
-                rail_hold_delay_ms: 700,
-                rail_hold_duration_ms: 3800,
+                rail: "left".into(),
                 ..Default::default()
             },
             ai: crate::ai::Settings {
@@ -196,8 +195,7 @@ mod tests {
         save(&path, &settings).unwrap();
         let restored = load(&path).unwrap().expect("settings file");
         assert_eq!(restored.appearance.scale, 110);
-        assert_eq!(restored.appearance.rail_hold_delay_ms, 700);
-        assert_eq!(restored.appearance.rail_hold_duration_ms, 3800);
+        assert_eq!(restored.appearance.rail, "left");
         assert_eq!(restored.ai.summary_prompt, "按项目归类");
         assert_eq!(restored.ai.default_provider_id.as_deref(), Some("one"));
         assert_eq!(restored.ai.providers[0].executable, "/usr/local/bin/codex");
@@ -312,19 +310,16 @@ mod tests {
     }
 
     #[test]
-    fn explicitly_empty_module_layout_and_snapshot_survive_settings_round_trip() {
+    fn explicitly_empty_module_layout_survives_settings_round_trip() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join(FILE_NAME);
         let preferences = crate::ui::normalize(serde_json::from_value(serde_json::json!({
             "skin": "default",
-            "layout": {"type": "empty"},
-            "savedLayouts": [{"name": "空白布局", "layout": {"type": "empty"}}]
+            "layout": {"type": "empty"}
         })).unwrap());
         save(&path, &StoredSettings { ui: Some(preferences), ..StoredSettings::default() }).unwrap();
         let restored = crate::ui::normalize(load(&path).unwrap().unwrap().ui.unwrap());
         assert_eq!(restored.layout, Some(serde_json::json!({"type": "empty"})));
-        assert_eq!(restored.saved_layouts.len(), 1);
-        assert_eq!(restored.saved_layouts[0].layout, serde_json::json!({"type": "empty"}));
     }
 
     #[test]

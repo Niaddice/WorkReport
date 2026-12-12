@@ -79,12 +79,6 @@
 .excel-fill-template svg {
   flex-shrink: 0;
 }
-.excel-content-review .settings-error {
-  margin: 0;
-}
-.excel-content-review .settings-error .text-action {
-  margin-left: 8px;
-}
 @media (max-width: 560px) {
   .excel-content-review .excel-confirmed-content-field textarea {
     min-height: 160px;

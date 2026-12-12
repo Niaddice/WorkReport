@@ -1,12 +1,15 @@
 // @vitest-environment happy-dom
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { DOMWrapper, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import GitDraftPopover from '../src/components/GitDraftPopover.vue'
+import { clearMessages, messages } from '../src/lib/messages'
 
 const wrappers: VueWrapper[] = []
 
+beforeEach(() => clearMessages())
 afterEach(() => {
   wrappers.splice(0).forEach((wrapper) => wrapper.unmount())
+  clearMessages()
   document.body.innerHTML = ''
 })
 
@@ -239,12 +242,13 @@ describe('GitDraftPopover', () => {
     await toggleAllBtn.trigger('click')
 
     expect(p.text()).toContain('选择 Git 仓库（0/2）')
-    expect(p.text()).toContain('请至少选择一个 Git 仓库')
+    expect(messages.value.some((m) => m.tone === 'warning' && m.text.includes('请至少选择一个 Git 仓库'))).toBe(true)
     const confirmBtn = p.find<HTMLButtonElement>('.popover-btn-primary')
     expect(confirmBtn.element.disabled).toBe(true)
 
     await toggleAllBtn.trigger('click')
     expect(p.text()).toContain('选择 Git 仓库（2/2）')
+    expect(messages.value.some((m) => m.text.includes('请至少选择一个 Git 仓库'))).toBe(false)
     expect(confirmBtn.element.disabled).toBe(false)
 
     await confirmBtn.trigger('click')

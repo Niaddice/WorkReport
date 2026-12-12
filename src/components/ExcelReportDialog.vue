@@ -222,6 +222,7 @@ async function pickTemplate() {
   exportError.value = ''
   if (!isTauri()) {
     actionError.value = '请在桌面应用中使用文件选择，或前往 Excel 设置配置模板。'
+    pushMessage({ tone: 'error', text: actionError.value })
     return
   }
   const selected = await open({
@@ -234,6 +235,7 @@ async function pickTemplate() {
   const path = selected.trim()
   if (!/\.xlsx$/i.test(path)) {
     actionError.value = '请选择 .xlsx 格式的 Excel 模板文件。'
+    pushMessage({ tone: 'error', text: actionError.value })
     return
   }
   generationTemplatePath.value = path

@@ -5,7 +5,7 @@ import { isTauri } from '@tauri-apps/api/core'
 import { save } from '@tauri-apps/plugin-dialog'
 import { PhCircleNotch, PhDownloadSimple, PhFileText } from '@phosphor-icons/vue'
 import { api, type Document } from '../lib/workspace'
-import { pushMessage } from '../lib/messages'
+import { pushMessage, watchToast } from '../lib/messages'
 import { useSplitPreviewScroll } from '../lib/useSplitPreviewScroll'
 import { MODULE_CONTEXT } from '../modules/context'
 import { useRegisterPanelTools } from '../modules/panelTools'
@@ -18,6 +18,11 @@ const props = defineProps<{
   scrollSourceKey?: string
 }>()
 const moduleContext = inject(MODULE_CONTEXT, null)
+watchToast(
+  () => props.error,
+  (text) => ({ tone: 'error', text }),
+  { immediate: true, dismissOnClear: true },
+)
 const moduleToolsMode = computed(() => moduleContext?.moduleToolsMode?.value ?? 'header')
 type RangeRun = { start: string; end: string }
 const sortedDocuments = computed(() => [...props.documents].sort((left, right) => right.date.localeCompare(left.date)))
@@ -152,7 +157,6 @@ useRegisterPanelTools(() => [
         >
           <div class="range-content">
             <div v-if="loading" class="range-state"><PhCircleNotch class="spin" :size="17" />正在载入所选日报…</div>
-            <div v-else-if="error" class="range-state range-error" role="alert">{{ error }}</div>
             <div v-else-if="!sortedDocuments.length" class="range-state">所选日期中没有可显示的日报。</div>
             <article v-for="document in sortedDocuments" :key="document.date" class="range-entry">
               <header v-if="sortedDocuments.length > 1">

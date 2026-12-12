@@ -1,12 +1,16 @@
 // @vitest-environment happy-dom
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
 import ExcelSettings from '../src/components/ExcelSettings.vue'
+import { clearMessages, messages } from '../src/lib/messages'
 import {
   RECOMMENDED_EXCEL_CONTENT_PROMPT,
   RECOMMENDED_EXCEL_PROMPT,
   type ExcelSettings as ExcelSettingsData,
 } from '../src/lib/useExcel'
+
+beforeEach(() => clearMessages())
+afterEach(() => clearMessages())
 
 describe('Excel settings without workspace requirement', () => {
   it('fills the recommended rules only when requested and keeps the settings editable', async () => {
@@ -65,7 +69,9 @@ describe('Excel settings without workspace requirement', () => {
     await wrapper.setProps({ modelValue: { ...recommended, contentPrompt: '字'.repeat(6001) } })
     expect(wrapper.vm.validate()).toBe(false)
     await wrapper.vm.$nextTick()
-    expect(wrapper.text()).toContain('内容生成提示词不能超过 6000 字')
+    expect(messages.value.some((m) => m.tone === 'error' && m.text.includes('内容生成提示词不能超过 6000 字'))).toBe(
+      true,
+    )
     wrapper.unmount()
   })
 

@@ -22,10 +22,12 @@ import SummaryModule from '../src/components/modules/SummaryModule.vue'
 import { MODULE_CONTEXT, type ModuleContext } from '../src/modules/context'
 import type { SummaryRecord } from '../src/lib/summary'
 import { useExcel } from '../src/lib/useExcel'
+import { clearMessages, messages } from '../src/lib/messages'
 
 const wrappers: { unmount(): void }[] = []
 afterEach(() => {
   wrappers.splice(0).forEach((w) => w.unmount())
+  clearMessages()
   invoke.mockReset()
 })
 
@@ -197,9 +199,9 @@ describe('Summary module title bar history & storage warning', () => {
     const leftActions = wrapper.get('.module-panel-header > .module-panel-left-actions')
     expect(leftActions.find('[data-header-action-id="summary-save"]').exists()).toBe(true)
 
-    // 单日期选中时，标题栏显示历史按钮；超过 80% 显示警告与清理按钮
+    // 单日期选中时，标题栏显示历史按钮；超过 80% 弹出警告 Toast 与清理按钮
     expect(wrapper.find('[data-header-action-id="summary-history"]').exists()).toBe(true)
-    expect(wrapper.find('.summary-storage-warning').exists()).toBe(true)
+    expect(messages.value.some((m) => m.tone === 'warning' && m.text.includes('已达上限 80%'))).toBe(true)
 
     // 框选多日期时，历史按钮隐藏
     ctx.rangeDates.value = ['20261121', '20261122']
@@ -215,7 +217,8 @@ describe('Summary module title bar history & storage warning', () => {
     expect(invoke).toHaveBeenCalledWith('list_summaries', { startDate: '20261122', endDate: '20261122' })
     const dialog = document.body.querySelector('.summary-history-dialog')!
     expect(dialog).not.toBeNull()
-    expect(dialog.querySelector('.summary-history-warning')).not.toBeNull()
+    const warningToast = messages.value.find((m) => m.tone === 'warning' && m.text.includes('已达上限 80%'))
+    expect(warningToast).toBeDefined()
 
     // 点击左侧历史列表，在右侧展示对应内容
     const items = Array.from(dialog.querySelectorAll<HTMLButtonElement>('.summary-history-item'))
@@ -225,11 +228,10 @@ describe('Summary module title bar history & storage warning', () => {
     expect(dialog.querySelector('.summary-history-content')?.textContent).toContain('早期合并版本')
 
     // 点击清理最久历史
-    const cleanupBtn = dialog.querySelector<HTMLButtonElement>('.summary-history-warning-actions button')!
-    cleanupBtn.click()
+    warningToast!.actions!.find((a) => a.label === '清理最久历史')!.run()
     await flushPromises()
     expect(invoke).toHaveBeenCalledWith('cleanup_oldest_summary_history', { limitBytes: null })
-    expect(dialog.querySelector('.summary-history-warning')).toBeNull()
+    expect(messages.value.some((m) => m.tone === 'warning' && m.text.includes('已达上限 80%'))).toBe(false)
 
     // 点击“取消”先关闭弹窗，通过功能菜单切回“当前日报合并”，再重新打开并用历史记录“替换当前”
     dialog.querySelector<HTMLElement>('.dialog-button-secondary')?.click()
@@ -258,10 +260,8 @@ describe('Summary module title bar history & storage warning', () => {
     nearLimit = true
     await wrapper.get('[data-header-action-id="summary-history"]').trigger('click')
     await flushPromises()
-    const increaseBtn = Array.from(
-      dialog.querySelectorAll<HTMLButtonElement>('.summary-history-warning-actions button'),
-    ).find((b) => b.textContent?.includes('增加上限'))
-    increaseBtn?.click()
+    const nextWarningToast = messages.value.find((m) => m.tone === 'warning' && m.text.includes('已达上限 80%'))
+    nextWarningToast?.actions?.find((a) => a.label === '增加上限')?.run()
     expect(ctx.actions.openDatabaseSettings).toHaveBeenCalledTimes(1)
   })
 
@@ -406,7 +406,8 @@ describe('Summary module title bar history & storage warning', () => {
     wrappers.push(wrapper)
     await flushPromises()
 
-    expect(wrapper.get('.summary-drawer-bar').text()).toContain('选择日有交集的总结')
+    expect(wrapper.get('.summary-drawer-bar .summary-drawer-bar-title').text()).toBe('相关总结')
+    expect(wrapper.get('.summary-drawer-bar').text()).not.toContain('选择日有交集的总结')
     expect(wrapper.get('.summary-drawer-bar .summary-drawer-count').text()).toBe('2')
     expect(wrapper.find('#summary-intersecting-drawer').exists()).toBe(false)
 
@@ -420,6 +421,8 @@ describe('Summary module title bar history & storage warning', () => {
     expect(wrapper.find('.summary-drawer-backdrop').exists()).toBe(false)
     expect(wrapper.get('.summary-drawer-dock').classes()).toContain('is-open')
     const drawer = wrapper.get('#summary-intersecting-drawer')
+    expect(drawer.get('.summary-drawer-heading h3').text()).toBe('相关总结')
+    expect(drawer.text()).not.toContain('选择日有交集的总结')
     expect(drawer.find('.summary-drawer-item-snippet').exists()).toBe(false)
     expect(drawer.find('.summary-drawer-item-prompt').exists()).toBe(false)
     expect(drawer.text()).toContain('11月16日 – 11月22日')
@@ -578,7 +581,7 @@ describe('Summary module title bar history & storage warning', () => {
     }
   })
 
-  it('allows dragging the top handle or header to resize drawer height, persists it, and resets on double click', async () => {
+  it('allows dragging only the top handle to resize drawer height, persists it, and resets on double click', async () => {
     localStorage.removeItem('workreport:summary-drawer-height')
     const origGetBoundingClientRect = HTMLElement.prototype.getBoundingClientRect
     HTMLElement.prototype.getBoundingClientRect = function () {
@@ -636,11 +639,38 @@ describe('Summary module title bar history & storage warning', () => {
       wrappers.push(wrapper)
       await flushPromises()
 
+      // 在非拖动条的标题栏区域按下拖动不会改变抽屉高度
+      const header = wrapper.get('.summary-drawer-header')
+      await header.trigger('pointerdown', { button: 0, clientY: 340 })
+      window.dispatchEvent(new PointerEvent('pointermove', { clientY: 220 }))
+      window.dispatchEvent(new PointerEvent('pointerup'))
+      await flushPromises()
+      expect(wrapper.get('.summary-drawer-dock').classes()).not.toContain('has-custom-height')
+
       const handle = wrapper.get('.summary-drawer-resize-handle')
+      expect(handle.find('.summary-drawer-grip').exists()).toBe(true)
+
+      // 仅点击拖动条（含轻微 2px 抖动）时不会进入 resizing 状态或改变抽屉高度
+      await handle.trigger('pointerdown', { button: 0, clientY: 340 })
+      expect(wrapper.get('.summary-drawer-dock').classes()).not.toContain('is-resizing')
+      expect(wrapper.get('.summary-drawer-dock').attributes('style')).toBeUndefined()
+      window.dispatchEvent(new PointerEvent('pointermove', { clientY: 338 }))
+      await flushPromises()
+      expect(wrapper.get('.summary-drawer-dock').classes()).not.toContain('is-resizing')
+      expect(wrapper.get('.summary-drawer-dock').classes()).not.toContain('has-custom-height')
+      window.dispatchEvent(new PointerEvent('pointerup'))
+      await flushPromises()
+
       await handle.trigger('pointerdown', { button: 0, clientY: 340 })
       window.dispatchEvent(new PointerEvent('pointermove', { clientY: 260 }))
       await flushPromises()
+      expect(wrapper.get('.summary-drawer-dock').classes()).toContain('is-resizing')
       expect(wrapper.get('.summary-drawer-dock').attributes('style')).toContain('height: 340px')
+      expect(wrapper.get('.summary-drawer-dock').classes()).toContain('has-custom-height')
+
+      // 双击标题栏也不会重置已保存高度，仅双击拖动条重置
+      await header.trigger('dblclick')
+      await flushPromises()
       expect(wrapper.get('.summary-drawer-dock').classes()).toContain('has-custom-height')
 
       // 超过上限时限制在 parentHeight - 110 (490px)
@@ -662,6 +692,175 @@ describe('Summary module title bar history & storage warning', () => {
     } finally {
       localStorage.removeItem('workreport:summary-drawer-height')
       HTMLElement.prototype.getBoundingClientRect = origGetBoundingClientRect
+    }
+  })
+
+  it('sizes default expanded drawer to its items and caps at 3 items until resized', async () => {
+    localStorage.removeItem('workreport:summary-drawer-height')
+    const makeRecord = (index: number): SummaryRecord => ({
+      id: `sum-${index}`,
+      startDate: '20261122',
+      endDate: '20261122',
+      dates: ['20261122'],
+      mode: index % 2 === 0 ? 'ai' : 'direct',
+      prompt: '',
+      providerName: index % 2 === 0 ? 'OpenAI' : '直接总结',
+      content: `总结内容 ${index}`,
+      createdAt: 1000 + index,
+      updatedAt: 1000 + index,
+    })
+
+    const origGetBoundingClientRect = HTMLElement.prototype.getBoundingClientRect
+    const origGetComputedStyle = window.getComputedStyle
+    const origAnimate = HTMLElement.prototype.animate
+    const animateCalls: { el: Element; keyframes: Keyframe[] }[] = []
+
+    const itemHeights = [56, 74, 56, 56, 56]
+    const gap = 8
+    const paddingTop = 10
+    const paddingBottom = 12
+
+    window.getComputedStyle = ((el: Element, pseudoElt?: string | null) => {
+      const style = origGetComputedStyle.call(window, el, pseudoElt)
+      if (el instanceof HTMLElement && el.classList.contains('summary-drawer-body')) {
+        return {
+          ...style,
+          paddingTop: `${paddingTop}px`,
+          paddingBottom: `${paddingBottom}px`,
+          borderTopWidth: '0px',
+          borderBottomWidth: '0px',
+        } as CSSStyleDeclaration
+      }
+      if (el instanceof HTMLElement && el.classList.contains('summary-drawer-list')) {
+        return {
+          ...style,
+          rowGap: `${gap}px`,
+          gap: `${gap}px`,
+        } as CSSStyleDeclaration
+      }
+      return style
+    }) as typeof window.getComputedStyle
+
+    HTMLElement.prototype.getBoundingClientRect = function () {
+      if (this.classList.contains('summary-module-host')) {
+        return { width: 400, height: 640, top: 0, left: 0, right: 400, bottom: 640, x: 0, y: 0 } as DOMRect
+      }
+      if (this.classList.contains('summary-drawer-bar')) {
+        return { width: 400, height: 44, top: 0, left: 0, right: 400, bottom: 44, x: 0, y: 0 } as DOMRect
+      }
+      if (this.classList.contains('summary-drawer-item')) {
+        const list = this.parentElement
+        const index = list ? Array.from(list.children).indexOf(this) : -1
+        if (index >= 0) {
+          let top = paddingTop
+          for (let i = 0; i < index; i += 1) {
+            top += (itemHeights[i] ?? 56) + gap
+          }
+          const height = itemHeights[index] ?? 56
+          return {
+            width: 376,
+            height,
+            top,
+            left: 12,
+            right: 388,
+            bottom: top + height,
+            x: 12,
+            y: top,
+          } as DOMRect
+        }
+      }
+      if (this.classList.contains('summary-drawer-dock')) {
+        const inlineH = Number.parseFloat((this as HTMLElement).style.height)
+        if (Number.isFinite(inlineH)) {
+          return { width: 400, height: inlineH, top: 0, left: 0, right: 400, bottom: inlineH, x: 0, y: 0 } as DOMRect
+        }
+        const bodyEl = this.querySelector('.summary-drawer-body') as HTMLElement | null
+        const listItems = this.querySelectorAll('.summary-drawer-item')
+        let bodyHeight = 90
+        if (listItems.length > 0) {
+          const totalItems = Array.from(listItems).reduce(
+            (sum, _, i) => sum + (itemHeights[i] ?? 56) + (i > 0 ? gap : 0),
+            0,
+          )
+          const rawBody = paddingTop + totalItems + paddingBottom
+          const maxBody = Number.parseFloat(bodyEl?.style.maxHeight || '')
+          bodyHeight = Number.isFinite(maxBody) ? Math.min(rawBody, maxBody) : rawBody
+        }
+        const height = this.classList.contains('is-open') ? 48 + bodyHeight : 44
+        return { width: 400, height, top: 0, left: 0, right: 400, bottom: height, x: 0, y: 0 } as DOMRect
+      }
+      return origGetBoundingClientRect.call(this)
+    }
+
+    HTMLElement.prototype.animate = function (keyframes: Keyframe[] | PropertyIndexedKeyframes | null) {
+      animateCalls.push({ el: this, keyframes: Array.isArray(keyframes) ? keyframes : [] })
+      return {
+        finished: Promise.resolve({} as Animation),
+        cancel: vi.fn(),
+      } as unknown as Animation
+    }
+
+    try {
+      const SummaryIntersectingDrawer = (await import('../src/components/SummaryIntersectingDrawer.vue')).default
+      const open = ref(false)
+      const records = ref<SummaryRecord[]>([makeRecord(1), makeRecord(2), makeRecord(3), makeRecord(4), makeRecord(5)])
+      const wrapper = mount(
+        {
+          components: { SummaryIntersectingDrawer },
+          setup: () => ({ open, records }),
+          template: `
+            <div class="summary-module-host">
+              <SummaryIntersectingDrawer
+                :open="open"
+                :scope-dates="['20261122']"
+                :records="records"
+                :current-record-id="null"
+                :loading="false"
+              />
+            </div>
+          `,
+        },
+        {
+          attachTo: document.body,
+          global: { stubs: { Transition: false } },
+        },
+      )
+      wrappers.push(wrapper)
+      await flushPromises()
+
+      // 超过 3 条展开时，@enter 测量前先将 body 限制到前 3 条高度（10 + (56 + 8 + 74 + 8 + 56) + 8 = 220px）
+      open.value = true
+      await flushPromises()
+      expect((wrapper.get('.summary-drawer-body').element as HTMLElement).style.maxHeight).toBe('220px')
+      expect(animateCalls[0]!.keyframes).toEqual([{ height: '44px' }, { height: '268px' }])
+
+      // 手动拖高后解除 3 条上限，以便展示更多条目；双击拖动条恢复默认 3 条高度上限
+      const handle = wrapper.get('.summary-drawer-resize-handle')
+      await handle.trigger('pointerdown', { button: 0, clientY: 372 })
+      window.dispatchEvent(new PointerEvent('pointermove', { clientY: 252 }))
+      window.dispatchEvent(new PointerEvent('pointerup'))
+      await flushPromises()
+      expect(wrapper.get('.summary-drawer-dock').classes()).toContain('has-custom-height')
+      expect((wrapper.get('.summary-drawer-body').element as HTMLElement).style.maxHeight).toBe('')
+
+      await handle.trigger('dblclick')
+      await flushPromises()
+      expect(wrapper.get('.summary-drawer-dock').classes()).not.toContain('has-custom-height')
+      expect((wrapper.get('.summary-drawer-body').element as HTMLElement).style.maxHeight).toBe('220px')
+
+      // 当条数降为 3 条及以下时移除 maxHeight 限制，高度自然贴合条目数
+      records.value = [makeRecord(1), makeRecord(2), makeRecord(3)]
+      await flushPromises()
+      expect((wrapper.get('.summary-drawer-body').element as HTMLElement).style.maxHeight).toBe('')
+
+      records.value = [makeRecord(1)]
+      await flushPromises()
+      expect((wrapper.get('.summary-drawer-body').element as HTMLElement).style.maxHeight).toBe('')
+    } finally {
+      localStorage.removeItem('workreport:summary-drawer-height')
+      HTMLElement.prototype.getBoundingClientRect = origGetBoundingClientRect
+      window.getComputedStyle = origGetComputedStyle
+      HTMLElement.prototype.animate = origAnimate
     }
   })
 })

@@ -8,13 +8,9 @@ import {
   PhCheck,
   PhCircleNotch,
   PhDownloadSimple,
-  PhArrowCounterClockwise,
-  PhArrowClockwise,
   PhArrowLineDown,
   PhSparkle,
   PhMagicWand,
-  PhKeyboard,
-  PhWarningCircle,
 } from '@phosphor-icons/vue'
 import dayjs from 'dayjs'
 import { historyShortcut, isMacPlatform, saveShortcut } from '../lib/shortcuts'
@@ -201,22 +197,8 @@ watch(
 let copiedTimer: ReturnType<typeof setTimeout> | undefined
 let dateAnimation: Animation | undefined
 const isMac = isMacPlatform()
-const justSaved = ref(false)
-let justSavedTimer: ReturnType<typeof setTimeout> | undefined
 
-const newEmpty = computed(() => props.isNew && !props.content.trim())
 const hasContent = computed(() => props.content.trim().length > 0)
-const charCount = computed(() => props.content.replace(/\s/g, '').length)
-const lineCount = computed(() => (props.content ? props.content.split('\n').length : 0))
-
-const status = computed(() => {
-  if (newEmpty.value) return '编辑后自动保存'
-  if (props.saving) return '正在保存…'
-  if (props.error && props.dirty) return '保存失败，草稿已保留'
-  if (props.dirty) return '等待保存…'
-  if (justSaved.value) return '已自动保存'
-  return '已保存到数据库'
-})
 
 async function exportJournal() {
   const doc = props.document
@@ -245,25 +227,6 @@ async function exportJournal() {
   }
 }
 
-const saveTooltip = computed(() => {
-  if (props.savedAt) {
-    return `上次保存于 ${dayjs(props.savedAt).format('HH:mm:ss')}`
-  }
-  return status.value
-})
-
-watch(
-  () => props.saving,
-  (saving, wasSaving) => {
-    if (wasSaving && !saving && !props.error && !props.dirty) {
-      justSaved.value = true
-      clearTimeout(justSavedTimer)
-      justSavedTimer = setTimeout(() => {
-        justSaved.value = false
-      }, 1800)
-    }
-  },
-)
 watch(
   () => props.content,
   () => {
@@ -299,7 +262,6 @@ onBeforeUnmount(() => {
   }
   stopPolishProgress()
   polishSession.value = null
-  clearTimeout(justSavedTimer)
   dateAnimation?.cancel()
   clearTimeout(copiedTimer)
 })
@@ -716,15 +678,6 @@ useRegisterPanelTools(() => {
     <div class="editor-state-stage">
       <Transition name="editor-state">
         <div v-if="document" key="document" class="editor-content">
-          <div class="editor-toolbar">
-            <span class="editor-context-label">纯文本编辑</span>
-            <md-icon-button aria-label="撤销" title="撤销" :disabled="disabled || !canUndo" @click="emit('undo')"
-              ><PhArrowCounterClockwise :size="18"
-            /></md-icon-button>
-            <md-icon-button aria-label="重做" title="重做" :disabled="disabled || !canRedo" @click="emit('redo')"
-              ><PhArrowClockwise :size="18"
-            /></md-icon-button>
-          </div>
           <div ref="editorBody" class="editor-body">
             <textarea
               :key="scrollKey"
@@ -824,56 +777,6 @@ useRegisterPanelTools(() => {
               />
             </template>
           </div>
-          <Transition name="inline-feedback"
-            ><div v-if="error && dirty" class="save-error-actions">
-              <button @click="copyDraft">复制草稿</button><button @click="emit('reload')">重新载入</button>
-            </div></Transition
-          >
-          <footer class="editor-footer">
-            <div class="editor-footer-left">
-              <span
-                class="editor-save-indicator"
-                :class="{
-                  'is-saving': saving,
-                  'is-dirty': dirty && !saving && !error,
-                  'is-just-saved': justSaved,
-                  'is-error': error && dirty,
-                  'is-saved': !dirty && !saving && !newEmpty,
-                  'is-empty': newEmpty,
-                  'error-text': error && dirty,
-                }"
-                role="status"
-                :title="saveTooltip"
-              >
-                <PhCircleNotch v-if="saving" class="spin" :size="13" aria-hidden="true" />
-                <span v-else-if="dirty && !error" class="save-dot amber-pulse" aria-hidden="true" />
-                <PhWarningCircle v-else-if="error && dirty" :size="13" class="save-error-icon" aria-hidden="true" />
-                <PhCheck
-                  v-else-if="!dirty && !newEmpty"
-                  :size="13"
-                  class="save-check-icon"
-                  :class="{ 'check-pop': justSaved }"
-                  aria-hidden="true"
-                />
-                <span class="save-status-text">{{ status }}</span>
-              </span>
-            </div>
-            <div class="editor-footer-right">
-              <span class="editor-stat-item" :title="`行数：${lineCount} 行`">
-                {{ charCount }} 字 · {{ lineCount }} 行
-              </span>
-              <button
-                type="button"
-                class="editor-shortcuts-hint-btn"
-                aria-label="查看键盘快捷键"
-                :title="`快捷键速查 (${isMac ? '⌘/' : 'Ctrl+/'})`"
-                @click="emit('shortcuts')"
-              >
-                <PhKeyboard :size="14" aria-hidden="true" />
-                <span>快捷键</span>
-              </button>
-            </div>
-          </footer>
         </div>
         <div v-else key="empty" class="editor-empty">
           <div class="empty-document"><PhFileText :size="38" weight="light" /></div>

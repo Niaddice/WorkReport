@@ -12,6 +12,7 @@ import {
 import { selectMenuPosition } from '../lib/select'
 import type { GitRepository } from '../lib/useGit'
 import type { GitJournalGenerationMode } from '../lib/useGitJournalDraft'
+import { watchToast } from '../lib/messages'
 
 const props = withDefaults(
   defineProps<{
@@ -72,6 +73,13 @@ const repoSummaryLabel = computed(() => {
   return `已选 ${selectedRepos.value.length} 个：${selectedRepos.value.map((repo) => repo.name).join('、')}`
 })
 const canConfirm = computed(() => !props.generating && (!hasConfiguredRepos.value || selectedRepoIds.value.length > 0))
+
+watchToast(
+  () =>
+    props.opened && hasConfiguredRepos.value && selectedRepoIds.value.length === 0 ? '请至少选择一个 Git 仓库。' : '',
+  (text) => ({ tone: 'warning', text }),
+  { immediate: true, dismissOnClear: true },
+)
 
 function positionRepoMenu() {
   if (!repoMenuOpen.value || !repoTriggerRef.value || !repoMenuRef.value) return
@@ -335,9 +343,6 @@ onBeforeUnmount(() => {
                 aria-hidden="true"
               />
             </button>
-            <p v-if="selectedRepoIds.length === 0" class="repo-select-warning" role="alert">
-              请至少选择一个 Git 仓库。
-            </p>
           </div>
           <p v-else-if="repositories !== undefined" class="repo-empty-hint">
             当前尚未配置 Git 仓库，请先在「Git 设置」中添加本地仓库。
@@ -746,12 +751,6 @@ onBeforeUnmount(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.repo-select-warning {
-  margin: 0;
-  font-size: var(--text-caption);
-  color: var(--skin-danger, #dc2626);
 }
 
 .repo-empty-hint {

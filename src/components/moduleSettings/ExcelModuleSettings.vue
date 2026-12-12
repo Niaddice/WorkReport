@@ -8,6 +8,7 @@ import SettingHint from '../SettingHint.vue'
 import ModuleSettingsSection from './ModuleSettingsSection.vue'
 import { useModuleSettingsContext } from '../../modules/settingsContext'
 import { cloneExcelSettings } from '../../lib/useExcel'
+import { pushMessage, watchToast } from '../../lib/messages'
 
 const context = useModuleSettingsContext()
 const { draft, busy, aiReady } = context
@@ -19,6 +20,11 @@ const pickingDir = ref(false)
 const dirError = ref('')
 let excelInvalid = false
 let directoryInvalid = false
+watchToast(
+  () => dirError.value,
+  (text) => ({ tone: 'error', text }),
+  { immediate: true, dismissOnClear: true },
+)
 
 const filenameTemplate = computed({
   get: () => draft.value.excel.filenameTemplate ?? '{start_date}_to_{end_date}',
@@ -83,6 +89,7 @@ function validate(): boolean {
   } else {
     directoryInvalid = false
   }
+  if (dirError.value) pushMessage({ tone: 'error', text: dirError.value })
   return !excelInvalid && !directoryInvalid
 }
 
@@ -170,7 +177,6 @@ defineExpose({ validate, focusInvalid })
             />
           </div>
         </div>
-        <p v-if="dirError" class="settings-error settings-form-span-full" role="alert">{{ dirError }}</p>
       </div>
     </ModuleSettingsSection>
   </div>

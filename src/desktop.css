@@ -1,13 +1,38 @@
-/* Islands 应用外壳：窗口底色分隔工具面板，活动标签使用独立底色。
-   参考 JetBrains Islands 的层级与导航方式，所有颜色仍来自现有皮肤。 */
+/* OpenIDEA (JetBrains New UI / Islands) 桌面级高密度布局与尺寸规范。 */
 :root {
-  --desktop-frame: var(--skin-canvas);
-  --desktop-tool: color-mix(in srgb, var(--skin-surface) 65%, var(--skin-canvas));
-  --desktop-tab: var(--skin-accent-container);
+  --desktop-frame: var(--bg-frame, var(--skin-canvas));
+  --desktop-tool: var(--bg-toolwindow, color-mix(in srgb, var(--skin-surface) 72%, var(--skin-canvas)));
+  --desktop-tab: var(--bg-selection-active, var(--skin-accent-container));
   --desktop-hover: color-mix(in srgb, var(--skin-text) 6%, transparent);
-  --desktop-radius: 8px;
-  --desktop-control-radius: 5px;
+  --desktop-radius: 10px;
+  --desktop-window-radius: 14px;
+  --desktop-control-radius: 6px;
   --desktop-gap: 6px;
+
+  /* 桌面级高密度尺寸 Tokens（标准模式） */
+  --ui-font-size: calc(13px * var(--font-scale));
+  --mono-font-size: calc(12.5px * var(--font-scale));
+  --ui-line-height: 1.4;
+  --density-row-height: 24px;
+  --density-control-height: 28px;
+  --density-icon-btn-size: 26px;
+  --density-toolbar-height: 38px;
+  --density-header-height: 32px;
+  --density-rail-width: 40px;
+  --density-statusbar-height: 24px;
+
+  --text-micro: calc(11px * var(--font-scale));
+  --text-caption: calc(11.5px * var(--font-scale));
+  --text-small: calc(12px * var(--font-scale));
+  --text-body: var(--ui-font-size);
+  --text-base: var(--ui-font-size);
+  --text-subtitle: calc(13.5px * var(--font-scale));
+  --text-panel-title: calc(14px * var(--font-scale));
+  --text-title: calc(15px * var(--font-scale));
+  --text-headline: calc(17px * var(--font-scale));
+  --control-height: var(--density-control-height);
+  --control-small-height: var(--density-icon-btn-size);
+
   font-family:
     Inter,
     -apple-system,
@@ -25,23 +50,44 @@
   --md-icon-button-state-layer-shape: var(--desktop-control-radius);
 }
 
-/* 主窗口与工具栏 */
+:root.is-window-maximized {
+  --desktop-window-radius: 0px;
+}
+
+/* 主窗口与顶部 Main Toolbar */
 .app-shell {
   --app-gap: var(--desktop-gap);
-  background: var(--desktop-frame);
+  --page-inset: var(--desktop-gap);
+  --window-titlebar-height: var(--density-toolbar-height);
+  border-radius: var(--desktop-window-radius);
+  background: var(--bg-frame-gradient, var(--bg-frame));
+  font-size: var(--ui-font-size);
+  line-height: var(--ui-line-height);
+}
+.app-shell .module-maximize-backdrop {
+  border-radius: 0 0 var(--desktop-window-radius) var(--desktop-window-radius);
+}
+dialog::backdrop {
+  border-radius: var(--desktop-window-radius);
 }
 .app-shell .app-toolbar {
-  min-height: 38px;
+  min-height: var(--density-toolbar-height);
+  height: var(--density-toolbar-height);
   margin: 0;
-  padding: 4px 12px;
-  gap: 16px;
-  background: var(--desktop-frame);
+  padding: 0 10px;
+  gap: 10px;
+  background: transparent;
+  border-bottom: 0;
 }
 .app-shell .app-toolbar.is-native-titlebar {
-  min-height: 0;
+  min-height: var(--density-toolbar-height);
   height: var(--window-titlebar-height);
-  padding: 3px 12px 3px 88px;
+  padding: 0 10px 0 12px;
   border-bottom: 0;
+  background: transparent;
+}
+.app-shell .app-toolbar.is-native-titlebar.is-mac-platform {
+  padding-left: 12px;
 }
 .toolbar-workspace {
   display: flex;
@@ -131,34 +177,44 @@
   display: none;
 }
 .app-shell .toolbar-icon-button {
+  width: var(--density-icon-btn-size);
+  height: var(--density-icon-btn-size);
   border-radius: var(--desktop-control-radius);
 }
 .app-shell .home {
-  padding-top: 0;
-  padding-bottom: 0;
+  padding: 0 var(--desktop-gap);
 }
 .app-shell .app-rail {
-  flex-basis: 40px;
-  width: 40px;
+  flex: 0 0 var(--density-rail-width);
+  width: var(--density-rail-width);
   gap: 4px;
   padding: 4px 0 8px;
   border-color: transparent;
-  background: var(--desktop-frame);
+  background: transparent;
 }
 .app-shell .rail-button {
   position: relative;
-  width: 30px;
-  height: 30px;
-  border-radius: 6px;
+  width: var(--density-icon-btn-size);
+  height: var(--density-icon-btn-size);
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--desktop-control-radius);
   color: var(--skin-text-secondary);
+  line-height: 1;
+}
+.app-shell .rail-button > svg {
+  display: block;
+  flex-shrink: 0;
 }
 .app-shell .rail-button:hover:not(:disabled) {
   background: var(--desktop-hover);
   color: var(--skin-text);
 }
 .app-shell .rail-button.is-active:not(:disabled) {
-  background: var(--desktop-tab);
-  color: var(--skin-accent);
+  background: var(--bg-selection-active);
+  color: var(--accent-primary);
   box-shadow: none;
 }
 .app-shell .rail-button.is-active::after {
@@ -166,18 +222,19 @@
 }
 .app-shell .rail-divider {
   margin-block: 4px;
-  background: var(--skin-border);
+  background: var(--border-subtle);
 }
 .app-statusbar {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
   gap: 14px;
-  min-height: 24px;
-  padding: 3px 10px;
+  min-height: var(--density-statusbar-height);
+  height: var(--density-statusbar-height);
+  padding: 0 10px;
   color: var(--skin-text-muted);
   font-size: var(--text-small);
-  line-height: 1.4;
+  line-height: 1.35;
   white-space: nowrap;
 }
 .app-statusbar-path {
@@ -192,41 +249,39 @@
   text-overflow: ellipsis;
 }
 
-/* 所有模块共用工具窗口外框，编辑区保持独立表面。 */
+/* 所有孤岛容器统一 10px 圆角与 6px 间距，零重阴影与无外框描边，依靠底座与面板的色阶差区分层级。 */
 .app-shell .module-board {
   gap: var(--desktop-gap);
 }
 :root .app-shell .module-panel {
-  border: 1px solid var(--skin-border);
+  border: 1px solid transparent;
   border-radius: var(--desktop-radius);
-  background: var(--desktop-tool);
+  background: var(--bg-toolwindow);
   box-shadow: none;
 }
-.app-shell .module-panel::after {
-  border-width: 0.1rem;
-  border-color: var(--skin-accent);
-}
-.app-shell .module-panel.is-active:not(.is-dragging) {
-  border-color: var(--skin-accent);
+:root .app-shell .module-panel.is-dragging {
+  border-style: dashed;
+  border-color: var(--skin-accent-border);
 }
 :root .app-shell .module-panel > .module-panel-header {
   gap: 4px;
-  min-height: 34px;
-  padding: 3px 5px;
-  border-bottom: 1px solid var(--skin-border);
-  background: var(--desktop-tool);
+  min-height: var(--density-header-height);
+  height: var(--density-header-height);
+  padding: 2px 6px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-toolwindow);
 }
 .module-panel-tab {
   display: flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
-  min-height: 26px;
-  padding: 3px 7px;
-  border-radius: 6px;
+  min-height: var(--density-icon-btn-size);
+  padding: 2px 7px;
+  border-radius: var(--desktop-control-radius);
 }
 .app-shell .module-panel-title {
-  font-size: var(--text-body);
+  font-size: var(--ui-font-size);
   font-weight: 500;
   letter-spacing: 0;
 }
@@ -238,22 +293,83 @@
   color: var(--skin-text-secondary);
 }
 .app-shell .module-panel-action {
+  width: var(--density-icon-btn-size);
+  height: var(--density-icon-btn-size);
   border-radius: var(--desktop-control-radius);
 }
 .app-shell .module-panel-body {
-  background: var(--desktop-tool);
+  background: var(--bg-toolwindow);
 }
-:root .app-shell .module-panel-body :is(.editor-stage, .editor-panel) {
-  background: var(--skin-surface);
+:root .app-shell .module-panel-body :is(.editor-stage, .editor-panel, .summary-module) {
+  background: var(--bg-island);
 }
 :root .app-shell .module-panel-body .calendar-panel {
-  background: var(--desktop-tool);
+  background: var(--bg-toolwindow);
 }
-.app-shell .module-panel-body .editor-toolbar {
-  min-height: 34px;
-  padding: 3px 12px;
-  border-bottom: 1px solid var(--skin-border);
-  background: var(--desktop-tool);
+/* 聚焦与失焦状态下的列表选中背景区分 */
+.app-shell
+  .module-panel:is(.is-active, :focus-within)
+  :is(
+    .history-module-item.active,
+    .summary-history-item.active,
+    .repository-item.active,
+    .history-entry.selected,
+    .change-row.selected,
+    .summary-drawer-item.active
+  ) {
+  background: var(--bg-selection-active);
+}
+.app-shell
+  .module-panel:not(.is-active):not(:focus-within)
+  :is(
+    .history-module-item.active,
+    .summary-history-item.active,
+    .repository-item.active,
+    .history-entry.selected,
+    .change-row.selected,
+    .summary-drawer-item.active
+  ) {
+  background: var(--bg-selection-inactive);
+  box-shadow: none;
+}
+/* 桌面高密度列表行高与控件尺寸 */
+.app-shell
+  :is(
+    .history-module-item,
+    .repository-item,
+    .summary-drawer-item,
+    .app-select-option,
+    .app-context-menu button,
+    .module-tools-option
+  ) {
+  min-height: var(--density-row-height);
+}
+.app-shell .git-workbench .repository-item {
+  min-height: var(--density-row-height);
+  padding-block: 2px;
+}
+.app-shell .git-workbench :is(button, input, .app-select-trigger),
+.app-shell
+  .module-settings-body
+  :is(
+    input:not([type='radio']):not([type='checkbox']):not([type='range']),
+    .app-select-trigger,
+    button.settings-action-button,
+    button.text-action
+  ) {
+  min-height: var(--density-control-height);
+}
+.app-shell .git-workbench .refresh-button,
+.app-shell .git-workbench .clear-search,
+.app-shell .git-workbench .message-action-btn,
+.app-shell .git-workbench .repository-sidebar-actions button {
+  width: var(--density-icon-btn-size);
+  height: var(--density-icon-btn-size);
+  min-height: var(--density-icon-btn-size);
+  border-radius: var(--desktop-control-radius);
+}
+.app-shell :is(.markdown-editor, .journal-prose, pre, code, .diff-content) {
+  font-size: var(--mono-font-size);
 }
 .app-shell .module-panel-body .editor-stage {
   --editor-inline-padding: 16px;
@@ -384,12 +500,12 @@
   font-size: var(--text-small);
 }
 .app-shell .history-module-item {
-  min-height: 28px;
-  padding: 5px 36px 5px 6px;
+  min-height: var(--density-row-height);
+  padding: 2px 36px 2px 6px;
   border-color: transparent;
   border-radius: 4px;
   background: transparent;
-  font-size: var(--text-body);
+  font-size: var(--ui-font-size);
 }
 .app-shell .overview-content {
   padding: clamp(8px, 2cqh, 12px);
@@ -614,9 +730,10 @@
   font-size: var(--text-small);
 }
 .app-shell .appearance-rail-option.is-active {
-  background: var(--skin-surface);
-  color: var(--skin-accent);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+  background: var(--bg-island);
+  color: var(--accent-primary);
+  box-shadow: none;
+  border: 1px solid var(--border-subtle);
 }
 .app-shell .appearance-preview {
   max-width: none;
@@ -677,22 +794,25 @@
   border-radius: var(--desktop-control-radius);
 }
 :root :is(.app-select-menu, .app-context-menu, .module-help-popover, .markdown-tools-menu, .module-tools-menu) {
-  border-radius: 7px;
+  border-radius: var(--desktop-control-radius);
+  box-shadow: none;
+  border: 1px solid var(--border-subtle);
 }
 :root
   :is(
     .skin-dialog,
-    .layout-dialog,
     .confirmation-dialog,
     .update-dialog,
     .excel-preview-dialog,
     .ai-dialog:not(.is-inline),
     .summary-dialog:not(.is-inline)
   ) {
-  border-radius: 10px;
+  border-radius: var(--desktop-radius);
+  box-shadow: none;
+  border: 1px solid var(--border-subtle);
 }
 :root .dialog-button {
-  min-height: 28px;
+  min-height: var(--density-control-height);
   border-radius: var(--desktop-control-radius);
 }
 
@@ -701,12 +821,10 @@
   width: 440px;
   max-width: min(440px, calc(var(--viewport-width) - 32px));
   padding: 24px 26px 22px;
-  border: 1px solid var(--skin-border);
-  border-radius: 12px;
-  background: var(--skin-surface);
-  box-shadow:
-    0 24px 60px -12px rgba(0, 0, 0, 0.28),
-    0 4px 16px -2px rgba(0, 0, 0, 0.12);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--desktop-radius);
+  background: var(--bg-island);
+  box-shadow: none;
   color: var(--skin-text);
 }
 
@@ -736,13 +854,6 @@
   font-size: var(--text-body);
   line-height: 1.55;
   color: var(--skin-text-muted);
-}
-
-:root :is(.settings-leave-dialog, .module-settings-leave-dialog) .dialog-error {
-  margin-top: 10px;
-  font-size: var(--text-small);
-  line-height: 1.4;
-  color: var(--skin-danger);
 }
 
 :root :is(.settings-leave-dialog, .module-settings-leave-dialog) .dialog-actions {
@@ -805,14 +916,14 @@
   --md-filled-button-container-color: var(--skin-accent-fill);
   --md-filled-button-label-text-color: var(--skin-on-accent, #ffffff);
   border: 1px solid var(--skin-accent-fill);
-  border-radius: 7px;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+  border-radius: var(--desktop-control-radius);
+  box-shadow: none;
 }
 
 :root :is(.settings-leave-dialog, .module-settings-leave-dialog) .dialog-button-primary:hover:not(:disabled) {
   --md-filled-button-container-color: var(--skin-accent-fill-hover, var(--skin-accent-strong));
   border-color: var(--skin-accent-fill-hover, var(--skin-accent-strong));
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.18);
+  box-shadow: none;
 }
 
 :root :is(.settings-leave-dialog, .module-settings-leave-dialog) .dialog-button:disabled {

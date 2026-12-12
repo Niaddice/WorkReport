@@ -457,7 +457,9 @@ describe('Git journal integration', () => {
       await flushPromises()
       await flushPromises()
       expect(wrapper.get('.module-settings-dialog').isVisible()).toBe(true)
-      expect(wrapper.get('.module-settings-footer').text()).toContain('仓库“项目克隆”与“项目仓库”指向同一 Git 仓库')
+      expect(
+        wrapper.findAll('.app-message').some((m) => m.text().includes('仓库“项目克隆”与“项目仓库”指向同一 Git 仓库')),
+      ).toBe(true)
       expect(wrapper.findAll('.git-repository-form')).toHaveLength(2)
       expect(invoke.mock.calls.filter(([command]) => command === 'save_app_settings')).toHaveLength(1)
     } finally {
@@ -1267,7 +1269,7 @@ describe('modular home integration', () => {
     const titles = wrapper.findAll('.module-panel-title').map((title) => title.text())
     expect(titles).toEqual(['编辑', '日历'])
     expect(wrapper.find('.module-gutter.is-column').exists()).toBe(true)
-    expect(wrapper.find('.app-rail [aria-label="布局"]').exists()).toBe(true)
+    expect(wrapper.find('.app-rail [aria-label="布局"]').exists()).toBe(false)
     wrapper.unmount()
   })
 
@@ -1617,8 +1619,6 @@ describe('modular home integration', () => {
         appearance: {
           scale: 110,
           rail: 'right',
-          railHoldDelayMs: 2000,
-          railHoldDurationMs: 2000,
           moduleToolsMode: 'header',
         },
       }),
@@ -1658,7 +1658,7 @@ describe('modular home integration', () => {
     await flushPromises()
     expect(wrapper.find('.settings-viewport').attributes('inert')).toBeUndefined()
     expect(wrapper.find('.appearance-scale-value').text()).toBe('110%')
-    expect(wrapper.find('.settings-save-error').text()).toContain('保存设置失败')
+    expect(wrapper.findAll('.app-message').some((m) => m.text().includes('保存设置失败'))).toBe(true)
     expect(settings.classes()).toContain('is-active')
     expect((settings.element as HTMLButtonElement).disabled).toBe(false)
 
@@ -1671,30 +1671,18 @@ describe('modular home integration', () => {
     wrapper.unmount()
   })
 
-  it('closes modules from the rail menu, including the last module, and reopens from an empty layout', async () => {
+  it('toggles modules directly by clicking the rail buttons, including the last module', async () => {
     const wrapper = await openDemoWorkspace()
     try {
       const calendar = wrapper.get('.app-rail [aria-label="日历"]')
-      await calendar.trigger('contextmenu', { clientX: 100, clientY: 200 })
-      await flushPromises()
-      expect(wrapper.findAll('.module-panel')).toHaveLength(2)
-      expect(invoke.mock.calls.some(([command]) => command === 'save_ui_preferences')).toBe(false)
-      await wrapper.get('.module-context-menu [role="menuitem"]').trigger('click')
+      await calendar.trigger('click')
       await flushPromises()
       expect(wrapper.find('[data-module-id="calendar"]').exists()).toBe(false)
       expect(savedIds()).toEqual(['editor'])
       expect(calendar.attributes('aria-pressed')).toBe('false')
       expect(wrapper.find('.module-context-menu').exists()).toBe(false)
 
-      await calendar.trigger('contextmenu')
-      await flushPromises()
-      expect(wrapper.get('.module-context-menu [role="menuitem"]').attributes('disabled')).toBeDefined()
-      await wrapper.get('.module-context-menu').trigger('keydown', { key: 'Escape' })
-      await wrapper.get('.app-rail [aria-label="编辑"]').trigger('contextmenu')
-      await flushPromises()
-      const lastItem = wrapper.get('.module-context-menu [role="menuitem"]')
-      expect(lastItem.attributes('disabled')).toBeUndefined()
-      await lastItem.trigger('click')
+      await wrapper.get('.app-rail [aria-label="编辑"]').trigger('click')
       await flushPromises()
       expect(savedIds()).toEqual([])
       expect(savedPreferences().layout).toEqual({ type: 'empty' })
@@ -1710,14 +1698,8 @@ describe('modular home integration', () => {
       expect(wrapper.get('.module-panel.is-active').attributes('data-module-id')).toBe('calendar')
 
       await wrapper.get('[data-module-id="calendar"] .module-maximize-button').trigger('click')
-      await calendar.trigger('contextmenu')
-      await flushPromises()
-      await wrapper.get('.module-context-menu').trigger('keydown', { key: 'Escape' })
-      expect(wrapper.find('.module-context-menu').exists()).toBe(false)
       expect(wrapper.find('.module-panel.is-maximized').exists()).toBe(true)
-      await calendar.trigger('contextmenu')
-      await flushPromises()
-      await wrapper.get('.module-context-menu [role="menuitem"]').trigger('click')
+      await calendar.trigger('click')
       await flushPromises()
       expect(savedIds()).toEqual(['editor'])
       expect(wrapper.find('.module-maximize-backdrop').exists()).toBe(false)
@@ -1744,9 +1726,7 @@ describe('modular home integration', () => {
   })
   it('restores an empty workspace layout and opens the editor from the rail', async () => {
     invoke.mockImplementation(async (command) =>
-      command === 'load_ui_preferences'
-        ? { layout: { type: 'empty' }, skin: 'default', savedLayouts: [] }
-        : commandResult(command),
+      command === 'load_ui_preferences' ? { layout: { type: 'empty' }, skin: 'default' } : commandResult(command),
     )
     const wrapper = await openDemoWorkspace()
     try {
@@ -1798,7 +1778,7 @@ describe('modular home integration', () => {
     }
   })
 
-  it('adds and removes modules and resets the split layout from the right rail', async () => {
+  it('adds and removes modules from the right rail and supports maximizing panels', async () => {
     const wrapper = await openDemoWorkspace()
     expect(wrapper.get('.module-panel.is-active').attributes('data-module-id')).toBe('editor')
 
@@ -1818,15 +1798,9 @@ describe('modular home integration', () => {
     expect(savedIds()).not.toContain('overview')
     expect(wrapper.get('.module-panel.is-active').attributes('data-module-id')).toBe('editor')
 
-    // 3. 布局菜单可以恢复默认分栏。
-    await wrapper.find('.app-rail [aria-label="布局"]').trigger('click')
-    await flushPromises()
-    expect(wrapper.find('.layout-dialog').exists()).toBe(true)
-    await wrapper.find('.layout-dialog-actions .text-action').trigger('click')
-    await flushPromises()
-    expect(savedIds()).toEqual(['calendar', 'editor'])
-    await wrapper.find('.layout-dialog .layout-dialog-actions .text-action:last-child').trigger('click')
-    await flushPromises()
+    // 3. 右侧边栏不再提供布局按钮。
+    expect(wrapper.find('.app-rail [aria-label="布局"]').exists()).toBe(false)
+    expect(wrapper.find('.layout-dialog').exists()).toBe(false)
 
     // 4. 放大为浮层后可用 Esc 或遮罩还原，不影响布局数据。
     await wrapper.find('.module-maximize-button').trigger('click')
@@ -1841,46 +1815,6 @@ describe('modular home integration', () => {
 })
 
 describe('rail side preference', () => {
-  it('edits the two hold sliders as a draft and applies both only after saving', async () => {
-    invoke.mockImplementation(async (command: string, args?: { settings: AppSettings }) => {
-      if (command === 'load_appearance_settings') return { scale: 100 }
-      return command === 'save_app_settings' ? args!.settings : commandResult(command)
-    })
-    const wrapper = await openDemoWorkspace()
-    try {
-      await wrapper.get('.app-rail [aria-label="设置"]').trigger('click')
-      await flushPromises()
-      await wrapper.get('[aria-controls="settings-panel-appearance"]').trigger('click')
-      const delay = wrapper.get<HTMLInputElement>('#railHoldDelayMs')
-      const duration = wrapper.get<HTMLInputElement>('#railHoldDurationMs')
-      expect(delay.element.type).toBe('range')
-      expect(delay.element.value).toBe('2')
-      expect(duration.element.value).toBe('2')
-      await delay.setValue('0.7')
-      await duration.setValue('3.8')
-      expect(wrapper.findAll('.rail-hold-slider output').map((output) => output.text())).toEqual(['0.7 秒', '3.8 秒'])
-      expect(wrapper.getComponent({ name: 'AppRail' }).props('holdDelayMs')).toBe(2000)
-      expect(invoke.mock.calls.some(([command]) => command === 'save_app_settings')).toBe(false)
-      await wrapper.get('.settings-savebar .settings-save-button').trigger('click')
-      await flushPromises()
-      expect(invoke).toHaveBeenCalledWith('save_app_settings', {
-        settings: expect.objectContaining({
-          appearance: {
-            scale: 100,
-            rail: 'right',
-            railHoldDelayMs: 700,
-            railHoldDurationMs: 3800,
-            moduleToolsMode: 'header',
-          },
-        }),
-      })
-      expect(wrapper.getComponent({ name: 'AppRail' }).props('holdDelayMs')).toBe(700)
-      expect(wrapper.getComponent({ name: 'AppRail' }).props('holdDurationMs')).toBe(3800)
-    } finally {
-      wrapper.unmount()
-    }
-  })
-
   it('keeps the rail on the right by default', async () => {
     const wrapper = await openDemoWorkspace()
     expect(wrapper.find('.app-shell').classes()).not.toContain('rail-left')
@@ -1896,6 +1830,21 @@ describe('rail side preference', () => {
     expect(wrapper.find('.app-shell').classes()).toContain('rail-left')
     expect(wrapper.find('.app-rail').exists()).toBe(true)
     wrapper.unmount()
+  })
+
+  it('toggles Islands Dark/Light themes from the main toolbar', async () => {
+    const wrapper = await openDemoWorkspace()
+    try {
+      expect(wrapper.find('[aria-label="切换紧凑模式"]').exists()).toBe(false)
+      await wrapper.get('[aria-label="切换明暗主题"]').trigger('click')
+      await flushPromises()
+      expect(document.documentElement.dataset.skin).toBe('islands-dark')
+      await wrapper.get('[aria-label="切换明暗主题"]').trigger('click')
+      await flushPromises()
+      expect(document.documentElement.dataset.skin).toBe('islands-light')
+    } finally {
+      wrapper.unmount()
+    }
   })
 
   it('switches module floating tools between floating mode and header dropdown mode in general settings', async () => {

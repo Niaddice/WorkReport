@@ -17,6 +17,7 @@ import { cloneGitSettings } from '../src/lib/useGit'
 import type { AppSettings } from '../src/lib/settingsDraft'
 import { cloneProxySettings } from '../src/lib/proxy'
 import type { AppUpdater } from '../src/lib/useUpdater'
+import { clearMessages, messages } from '../src/lib/messages'
 
 const { invoke, saveDialog, openDialog } = vi.hoisted(() => ({
   invoke: vi.fn(),
@@ -180,9 +181,9 @@ describe('Global settings label:form-item 12/24 and 24/24 grid layout', () => {
 
     const appearancePanel = wrapper.get('#settings-panel-appearance')
     const appearanceItems = appearancePanel.findAll('.settings-form-grid > .settings-form-item')
-    expect(appearanceItems).toHaveLength(6)
-    expect(appearanceItems.slice(0, 5).every((item) => !item.classes('is-full'))).toBe(true)
-    expect(appearanceItems[5]!.classes('is-full')).toBe(true)
+    expect(appearanceItems).toHaveLength(4)
+    expect(appearanceItems.slice(0, 3).every((item) => !item.classes('is-full'))).toBe(true)
+    expect(appearanceItems[3]!.classes('is-full')).toBe(true)
     expect(appearanceItems.every((item) => item.find('.settings-form-label').exists())).toBe(true)
 
     const databasePanel = wrapper.get('#settings-panel-database')
@@ -200,8 +201,10 @@ describe('Global settings label:form-item 12/24 and 24/24 grid layout', () => {
     expect(databasePanel.text()).toContain('备份方式')
     expect(databasePanel.text()).toContain('历史存储上限')
     expect(databasePanel.get('#history-limit + output').text()).toBe('100 MB')
-    expect(databasePanel.text()).toContain('已达上限的')
-    expect(databasePanel.find('#cleanup-oldest-summaries').exists()).toBe(true)
+    const limitToast = messages.value.find((m) => m.tone === 'warning' && m.text.includes('已达上限的'))
+    expect(limitToast).toBeDefined()
+    expect(limitToast!.actions?.some((a) => a.label === '清理最久历史')).toBe(true)
+    clearMessages()
 
     const proxyPanel = wrapper.get('#settings-panel-proxy')
     expect(proxyPanel.findAll('.settings-form-item').every((item) => !item.classes('is-full'))).toBe(true)
@@ -331,14 +334,16 @@ describe('Global settings label:form-item 12/24 and 24/24 grid layout', () => {
     await flushPromises()
 
     const databasePanel = wrapper.get('#settings-panel-database')
-    expect(databasePanel.find('.history-limit-warning').exists()).toBe(true)
-    await databasePanel.get('#cleanup-oldest-summaries').trigger('click')
+    const warningToast = messages.value.find((m) => m.tone === 'warning' && m.text.includes('≥ 80%'))
+    expect(warningToast).toBeDefined()
+    await warningToast!.actions!.find((action) => action.label === '清理最久历史')!.run()
     await flushPromises()
 
     expect(invoke).toHaveBeenCalledWith('cleanup_oldest_summary_history', {
       limitBytes: 100 * 1024 * 1024,
     })
-    expect(databasePanel.find('.history-limit-warning').exists()).toBe(false)
+    expect(messages.value.some((m) => m.tone === 'warning' && m.text.includes('≥ 80%'))).toBe(false)
+    clearMessages()
 
     const slider = databasePanel.get<HTMLInputElement>('#history-limit')
     slider.element.value = '5'

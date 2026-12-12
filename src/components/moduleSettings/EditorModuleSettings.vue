@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import ModuleSettingsSection from './ModuleSettingsSection.vue'
 import SettingHint from '../SettingHint.vue'
 import { useModuleSettingsContext } from '../../modules/settingsContext'
+import { pushMessage, watchToast } from '../../lib/messages'
 
 /** 编辑模块设置：AI 润色提示词。 */
 const context = useModuleSettingsContext()
@@ -15,8 +16,14 @@ const defaultProvider = computed(() =>
 const promptError = computed(() =>
   draft.value.ai.generationPreference.length > 2000 ? '日报润色提示词不能超过 2000 字。' : '',
 )
+watchToast(
+  () => promptError.value,
+  (text) => ({ tone: 'error', text }),
+  { immediate: true, dismissOnClear: true },
+)
 
 function validate() {
+  if (promptError.value) pushMessage({ tone: 'error', text: promptError.value })
   return !promptError.value
 }
 function focusInvalid() {
@@ -73,6 +80,5 @@ defineExpose({ validate, focusInvalid })
         </div>
       </div>
     </div>
-    <p v-if="promptError" class="settings-error" role="alert">{{ promptError }}</p>
   </ModuleSettingsSection>
 </template>

@@ -332,7 +332,7 @@
   min-width: 0;
   width: 100%;
 }
-.module-settings-body :is(.field-hint, .settings-muted, .git-hint, .settings-error) {
+.module-settings-body :is(.field-hint, .settings-muted, .git-hint) {
   margin: 0;
   line-height: 1.55;
   overflow-wrap: anywhere;
@@ -373,7 +373,6 @@
     .excel-path-field > label,
     .generation-preference > label,
     .git-field > span:first-child,
-    .git-prompt-heading > label,
     .excel-prompt-heading > label
   ) {
   color: var(--skin-text-body);
@@ -547,7 +546,7 @@
   gap: 10px;
   padding-top: 12px;
 }
-.module-settings-body :is(.excel-prompt-heading, .git-prompt-heading, .git-repositories-heading, .saved-git-heading) {
+.module-settings-body :is(.excel-prompt-heading, .git-repositories-heading) {
   flex-wrap: wrap;
   gap: 4px 8px;
 }
@@ -573,25 +572,6 @@
   padding: 0;
   border: 0;
 }
-.module-settings-body .github-authentication {
-  gap: 8px;
-  padding: 10px;
-  border-radius: 7px;
-  background: var(--skin-surface);
-}
-.module-settings-body .github-authentication-heading {
-  font-size: var(--text-body);
-}
-.module-settings-body .github-authentication-actions {
-  flex-wrap: wrap;
-}
-.module-settings-body .saved-git-credentials {
-  gap: 8px;
-  padding-top: 14px;
-}
-.module-settings-body .saved-git-credentials h4 {
-  font-size: var(--text-body);
-}
 .app-shell .module-settings-footer {
   flex-direction: row;
   align-items: center;
@@ -609,9 +589,6 @@
 }
 .module-settings-status.has-changes p {
   color: var(--skin-accent);
-}
-.module-settings-status.has-error p {
-  color: var(--skin-danger);
 }
 .module-settings-footer .module-settings-confirm {
   flex: 1 1 100%;

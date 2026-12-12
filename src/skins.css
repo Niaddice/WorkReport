@@ -1,45 +1,75 @@
-/* 每套皮肤共享语义色，组件只引用变量；未识别的皮肤沿用默认配色。 */
+/* OpenIDEA (JetBrains New UI / Islands) 语义化主题 Token 契约。
+   默认根主题即 Islands Light，Islands Dark 作为标准暗色对照，其他皮肤同步映射至相同语义变量。 */
 :root {
   color-scheme: light;
-  --skin-canvas: #f8fafd;
-  --skin-surface: #ffffff;
-  --skin-subtle: #f0f4fa;
-  --skin-subtle-strong: #e3eaf4;
-  --skin-text: #2b3a52;
-  --skin-text-body: #49566a;
-  --skin-text-secondary: #6b7f99;
-  --skin-text-muted: #5e6e83;
-  --skin-text-faint: #9aa6b7;
-  --skin-accent: #0b57d0;
-  --skin-accent-strong: #0842a0;
-  --skin-accent-fill: var(--skin-accent);
-  --skin-accent-fill-hover: var(--skin-accent-strong);
+  --bg-frame: #ebecf0;
+  --bg-island: #ffffff;
+  --bg-toolwindow: #f7f8fa;
+  --border-subtle: #dddfe5;
+  --accent-primary: #3574f0;
+  --bg-selection-active: #dce8ff;
+  --bg-selection-inactive: #ebedf0;
+
+  --skin-canvas: var(--bg-frame);
+  --skin-surface: var(--bg-island);
+  --skin-subtle: #f2f3f5;
+  --skin-subtle-strong: var(--bg-selection-inactive);
+  --skin-text: #27282e;
+  --skin-text-body: #383a42;
+  --skin-text-secondary: #626570;
+  --skin-text-muted: #666974;
+  --skin-text-faint: #898c96;
+  --skin-accent: #315fbd;
+  --skin-accent-strong: #254c9f;
+  --skin-accent-fill: var(--accent-primary);
+  --skin-accent-fill-hover: #2864db;
   --skin-on-accent: #ffffff;
-  --skin-accent-soft: #eaf2fe;
-  --skin-accent-container: #d3e3fd;
-  --skin-accent-border: #bfd0e7;
-  --skin-border: #e3e9f1;
-  --skin-outline: #c4c7c5;
-  --skin-success: #397453;
-  --skin-success-soft: #edf5f0;
+  --skin-accent-soft: #edf3ff;
+  --skin-accent-container: var(--bg-selection-active);
+  --skin-accent-border: #b7c9ed;
+  --skin-border: var(--border-subtle);
+  --skin-outline: #b7b9c1;
+  --skin-success: #28774b;
+  --skin-success-soft: #edf7ef;
   --skin-success-solid: #247750;
   --skin-success-solid-hover: #1a6040;
   --skin-on-solid: #ffffff;
-  --skin-danger: #b34232;
-  --skin-danger-soft: #fbece9;
-  --skin-danger-border: #e9b7ae;
-  --skin-warning: #997023;
-  --skin-warning-soft: #fff8e9;
-  --skin-warning-border: #f0dfb8;
-  --skin-scrollbar: #b8c5d7;
-  --skin-scrollbar-hover: #8fa4c1;
+  --skin-danger: #bc3442;
+  --skin-danger-soft: #fff0f0;
+  --skin-danger-border: #e8b4ba;
+  --skin-warning: #866018;
+  --skin-warning-soft: #fff7e6;
+  --skin-warning-border: #e9d29e;
+  --skin-scrollbar: #bec0c8;
+  --skin-scrollbar-hover: #9b9da7;
+  --desktop-frame: var(--bg-frame);
+  --desktop-tool: var(--bg-toolwindow);
+  --desktop-tab: var(--bg-selection-active);
+  --bg-frame-gradient: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--accent-primary) 13%, var(--bg-frame)) 0%,
+    var(--bg-frame) 48%,
+    color-mix(in srgb, var(--skin-accent-strong) 9%, var(--bg-frame)) 100%
+  );
 }
 
-:root[data-skin='jade'],
-:root[data-skin='apricot'],
-:root[data-skin='wisteria'],
-:root[data-skin='midnight'],
-:root[data-skin='graphite'] {
+:root[data-skin] {
+  --bg-frame: var(--skin-canvas);
+  --bg-island: var(--skin-surface);
+  --bg-toolwindow: color-mix(in srgb, var(--skin-surface) 72%, var(--skin-canvas));
+  --border-subtle: var(--skin-border);
+  --accent-primary: var(--skin-accent-fill, var(--skin-accent));
+  --bg-selection-active: var(--skin-accent-container);
+  --bg-selection-inactive: var(--skin-subtle-strong);
+  --bg-frame-gradient: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--accent-primary) 13%, var(--bg-frame)) 0%,
+    var(--bg-frame) 48%,
+    color-mix(in srgb, var(--skin-accent-strong) 9%, var(--bg-frame)) 100%
+  );
+}
+
+:root[data-skin='midnight'] {
   --skin-text-body: color-mix(in srgb, var(--skin-text) 88%, var(--skin-surface));
   --skin-text-secondary: color-mix(in srgb, var(--skin-text) 76%, var(--skin-surface));
   --skin-text-muted: color-mix(in srgb, var(--skin-text) 74%, var(--skin-surface));
@@ -55,32 +85,7 @@
   --skin-scrollbar-hover: color-mix(in srgb, var(--skin-text) 44%, var(--skin-surface));
 }
 
-:root[data-skin='jade'] {
-  --skin-canvas: #f2f8f5;
-  --skin-surface: #fcfffd;
-  --skin-subtle: #eaf2ed;
-  --skin-text: #273f35;
-  --skin-accent: #21745b;
-}
-
-:root[data-skin='apricot'] {
-  --skin-canvas: #fbf6ee;
-  --skin-surface: #fffdf8;
-  --skin-subtle: #f5ecdf;
-  --skin-text: #4a3b2b;
-  --skin-accent: #956019;
-}
-
-:root[data-skin='wisteria'] {
-  --skin-canvas: #f6f4fb;
-  --skin-surface: #fefcff;
-  --skin-subtle: #eeeaf6;
-  --skin-text: #3e3450;
-  --skin-accent: #7353a6;
-}
-
-:root[data-skin='midnight'],
-:root[data-skin='graphite'] {
+:root[data-skin='midnight'] {
   color-scheme: dark;
   --skin-success: #9cceaf;
   --skin-success-soft: #253c33;
@@ -100,16 +105,6 @@
   --skin-text: #e3ecfa;
   --skin-accent: #a6c8ff;
   --skin-on-accent: #152c4b;
-}
-
-:root[data-skin='graphite'] {
-  --skin-canvas: #191d20;
-  --skin-surface: #242a2e;
-  --skin-surface-raised: #2d353b;
-  --skin-subtle: #2c3438;
-  --skin-text: #e3ebe8;
-  --skin-accent: #92d4bd;
-  --skin-on-accent: #163a2e;
 }
 
 /* VS Code 1.139.1 内置 Dark 2026 / Light 2026 的工作台配色。
@@ -271,10 +266,6 @@
 :root[data-skin='apple'] :is(.settings-save-button, .workspace-button) {
   border-radius: 8px;
 }
-/* 不覆盖拖动和聚焦状态，原有的强调描边始终可见。 */
-:root[data-skin='apple'] .module-panel.is-active:not(.is-dragging) {
-  border-color: var(--skin-accent);
-}
 
 /* 磨砂玻璃：不透明的语义色保证表格、Diff 和正文的可读性，
    透明与模糊仅作用于面板外壳，避免多层嵌套滤镜。 */
@@ -316,7 +307,8 @@
   background:
     radial-gradient(ellipse at 5% 0%, #8ab9ef66, transparent 55%),
     radial-gradient(ellipse at 98% 35%, #b5a9dc4d, transparent 55%),
-    radial-gradient(ellipse at 35% 100%, #8bcac54d, transparent 52%), var(--skin-canvas);
+    radial-gradient(ellipse at 35% 100%, #8bcac54d, transparent 52%),
+    linear-gradient(135deg, #d7e6fb 0%, #e7edf7 50%, #d9eceb 100%);
 }
 :root[data-skin='frosted-glass'] .module-panel {
   background: var(--glass-panel);
@@ -373,9 +365,6 @@
   -webkit-backdrop-filter: var(--glass-filter);
   backdrop-filter: var(--glass-filter);
 }
-:root[data-skin='frosted-glass'] .module-panel.is-active:not(.is-dragging) {
-  border-color: var(--skin-accent);
-}
 :root[data-skin='apple'] .module-panel.is-dragging,
 :root[data-skin='frosted-glass'] .module-panel.is-dragging {
   border-color: var(--skin-accent-border);
@@ -429,13 +418,21 @@
   box-shadow: 0 1px 3px #324d7c0a;
 }
 
-/* IDEA Islands 参考配色：编辑表面与工具窗口分层，导航选中态独立。 */
+/* IDEA Islands 标准配色：编辑孤岛、工具窗口孤岛与聚焦/失焦选中态明确分层。 */
 :root[data-skin='islands-light'] {
   color-scheme: light;
-  --skin-canvas: #ebecf0;
-  --skin-surface: #ffffff;
+  --bg-frame: #ebecf0;
+  --bg-island: #ffffff;
+  --bg-toolwindow: #f7f8fa;
+  --border-subtle: #dddfe5;
+  --accent-primary: #3574f0;
+  --bg-selection-active: #dce8ff;
+  --bg-selection-inactive: #ebedf0;
+
+  --skin-canvas: var(--bg-frame);
+  --skin-surface: var(--bg-island);
   --skin-subtle: #f2f3f5;
-  --skin-subtle-strong: #e4e6eb;
+  --skin-subtle-strong: var(--bg-selection-inactive);
   --skin-text: #27282e;
   --skin-text-body: #383a42;
   --skin-text-secondary: #626570;
@@ -443,13 +440,13 @@
   --skin-text-faint: #898c96;
   --skin-accent: #315fbd;
   --skin-accent-strong: #254c9f;
-  --skin-accent-fill: #3574f0;
+  --skin-accent-fill: var(--accent-primary);
   --skin-accent-fill-hover: #2864db;
   --skin-on-accent: #ffffff;
   --skin-accent-soft: #edf3ff;
-  --skin-accent-container: #dce8ff;
+  --skin-accent-container: var(--bg-selection-active);
   --skin-accent-border: #b7c9ed;
-  --skin-border: #dddfe5;
+  --skin-border: var(--border-subtle);
   --skin-outline: #b7b9c1;
   --skin-success: #28774b;
   --skin-success-soft: #edf7ef;
@@ -461,18 +458,27 @@
   --skin-warning-border: #e9d29e;
   --skin-scrollbar: #bec0c8;
   --skin-scrollbar-hover: #9b9da7;
-  --desktop-frame: #ebecf0;
-  --desktop-tool: #f7f8fa;
-  --desktop-tab: #dce8ff;
+  --desktop-frame: var(--bg-frame);
+  --desktop-tool: var(--bg-toolwindow);
+  --desktop-tab: var(--bg-selection-active);
+  --bg-frame-gradient: linear-gradient(135deg, #dce6f9 0%, #ebecf0 48%, #e2e6f3 100%);
 }
 
 :root[data-skin='islands-dark'] {
   color-scheme: dark;
-  --skin-canvas: #2b2d30;
-  --skin-surface: #1e1f22;
-  --skin-surface-raised: #26282c;
+  --bg-frame: #2b2d30;
+  --bg-island: #1e1f22;
+  --bg-toolwindow: #26282c;
+  --border-subtle: #3b3d43;
+  --accent-primary: #3574f0;
+  --bg-selection-active: #2e436e;
+  --bg-selection-inactive: #393b40;
+
+  --skin-canvas: var(--bg-frame);
+  --skin-surface: var(--bg-island);
+  --skin-surface-raised: var(--bg-toolwindow);
   --skin-subtle: #25262a;
-  --skin-subtle-strong: #393b40;
+  --skin-subtle-strong: var(--bg-selection-inactive);
   --skin-text: #dfe1e5;
   --skin-text-body: #ced0d6;
   --skin-text-secondary: #a8abb4;
@@ -480,13 +486,13 @@
   --skin-text-faint: #818590;
   --skin-accent: #88adf7;
   --skin-accent-strong: #adc8ff;
-  --skin-accent-fill: #3574f0;
+  --skin-accent-fill: var(--accent-primary);
   --skin-accent-fill-hover: #4682fa;
   --skin-on-accent: #ffffff;
   --skin-accent-soft: #2d3546;
-  --skin-accent-container: #354565;
+  --skin-accent-container: var(--bg-selection-active);
   --skin-accent-border: #4b638d;
-  --skin-border: #3b3d43;
+  --skin-border: var(--border-subtle);
   --skin-outline: #626570;
   --skin-success: #8bc98f;
   --skin-success-soft: #25392b;
@@ -500,14 +506,64 @@
   --skin-warning-border: #75613f;
   --skin-scrollbar: #565963;
   --skin-scrollbar-hover: #727681;
-  --desktop-frame: #2b2d30;
-  --desktop-tool: #26282c;
-  --desktop-tab: #354565;
+  --desktop-frame: var(--bg-frame);
+  --desktop-tool: var(--bg-toolwindow);
+  --desktop-tab: var(--bg-selection-active);
+  --bg-frame-gradient: linear-gradient(135deg, #2b3344 0%, #2b2d30 48%, #222631 100%);
+}
+
+/* Nebula Aura：深邃星云夜幕底座与霓虹紫极光强调色。 */
+:root[data-skin='nebula-aura'] {
+  color-scheme: dark;
+  --bg-frame: #161826;
+  --bg-island: #0f111c;
+  --bg-toolwindow: #131624;
+  --border-subtle: #262a42;
+  --accent-primary: #8b6cff;
+  --bg-selection-active: #27294d;
+  --bg-selection-inactive: #1e2135;
+  --bg-frame-gradient: linear-gradient(135deg, #271f4d 0%, #161826 50%, #112238 100%);
+
+  --skin-canvas: var(--bg-frame);
+  --skin-surface: var(--bg-island);
+  --skin-surface-raised: var(--bg-toolwindow);
+  --skin-subtle: #191c2e;
+  --skin-subtle-strong: var(--bg-selection-inactive);
+  --skin-text: #e4e7f5;
+  --skin-text-body: #cfd4ea;
+  --skin-text-secondary: #9da5c6;
+  --skin-text-muted: #8f97b8;
+  --skin-text-faint: #636b8c;
+  --skin-accent: #a794ff;
+  --skin-accent-strong: #c5b8ff;
+  --skin-accent-fill: var(--accent-primary);
+  --skin-accent-fill-hover: #9b80ff;
+  --skin-on-accent: #ffffff;
+  --skin-accent-soft: #222340;
+  --skin-accent-container: var(--bg-selection-active);
+  --skin-accent-border: #4e478a;
+  --skin-border: var(--border-subtle);
+  --skin-outline: #4a5073;
+  --skin-success: #73dfb8;
+  --skin-success-soft: #183630;
+  --skin-success-solid: #288563;
+  --skin-success-solid-hover: #309b74;
+  --skin-danger: #ff8fa3;
+  --skin-danger-soft: #3b1d28;
+  --skin-danger-border: #7c364c;
+  --skin-warning: #f3c87a;
+  --skin-warning-soft: #362c1e;
+  --skin-warning-border: #755e38;
+  --skin-scrollbar: #393f60;
+  --skin-scrollbar-hover: #535b87;
+  --desktop-frame: var(--bg-frame);
+  --desktop-tool: var(--bg-toolwindow);
+  --desktop-tab: var(--bg-selection-active);
 }
 
 :root[data-skin='midnight'] dialog::backdrop,
-:root[data-skin='graphite'] dialog::backdrop,
 :root[data-skin='vscode-dark-2026'] dialog::backdrop,
-:root[data-skin='islands-dark'] dialog::backdrop {
+:root[data-skin='islands-dark'] dialog::backdrop,
+:root[data-skin='nebula-aura'] dialog::backdrop {
   background: rgba(0, 0, 0, 0.65);
 }

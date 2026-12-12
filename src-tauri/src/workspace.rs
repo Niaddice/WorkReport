@@ -1122,7 +1122,6 @@ impl AppStore {
 
     fn spawn_remote_backup(&self, bytes: Vec<u8>) -> bool {
         let settings = self.database_settings.clone();
-        let config_dir = self.config_dir.clone();
         let Ok(handle) = tokio::runtime::Handle::try_current() else {
             return false;
         };
@@ -1141,7 +1140,7 @@ impl AppStore {
                 true
             }
             CloudProvider::Github => {
-                let Ok(token) = crate::cloud_backup::resolve_github_token(&settings, &config_dir)
+                let Ok(token) = crate::cloud_backup::resolve_github_token(&settings)
                 else {
                     return false;
                 };

@@ -1,5 +1,4 @@
 use crate::database::{now_millis, CloudProvider, DatabaseCounts, Settings};
-use crate::git_credentials;
 use crate::icloud_backup;
 use crate::network;
 use chrono::DateTime;
@@ -554,18 +553,12 @@ fn percent_encode_component(raw: &str, keep_slash: bool) -> String {
     out
 }
 
-pub fn resolve_github_token(settings: &Settings, config_dir: &Path) -> Result<String, String> {
+pub fn resolve_github_token(settings: &Settings) -> Result<String, String> {
     let explicit = settings.github_token.trim();
     if !explicit.is_empty() {
         return Ok(explicit.to_string());
     }
-    if let Ok(Some(cred)) = git_credentials::load(config_dir, "https://github.com") {
-        let token = cred.password.trim();
-        if !token.is_empty() {
-            return Ok(token.to_string());
-        }
-    }
-    Err("请填写 GitHub Token，或先在 Git 设置中登录 GitHub 账号".into())
+    Err("请填写 GitHub Token".into())
 }
 
 fn github_status_error(status: reqwest::StatusCode, repo: &str, action: &str) -> String {

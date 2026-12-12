@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, ref, useId, watch, type CSSPropert
 import { PhArrowLineDown, PhCircleNotch } from '@phosphor-icons/vue'
 import type { Document } from '../lib/workspace'
 import { selectMenuPosition } from '../lib/select'
+import { watchToast } from '../lib/messages'
 
 const props = defineProps<{
   disabled: boolean
@@ -25,9 +26,19 @@ const style = ref<CSSProperties>({ position: 'fixed', visibility: 'hidden' })
 const placement = ref('bottom')
 const reportDate = computed(() => report.value?.date.replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3'))
 let request = 0
+watchToast(
+  () => error.value,
+  (text) => ({
+    tone: 'error',
+    text,
+    actions: [{ label: '重试', run: retry }],
+  }),
+  { immediate: true, dismissOnClear: true },
+)
 
 function close(restoreFocus = false) {
   opened.value = false
+  loading.value = false
   request++
   if (restoreFocus) (trigger.value ?? externalAnchor.value)?.focus({ preventScroll: true })
 }
@@ -69,7 +80,11 @@ async function open(anchorEl?: HTMLElement) {
     const value = await props.load()
     if (opened.value && token === request) report.value = value
   } catch {
-    if (opened.value && token === request) error.value = '读取上次日报失败，请重试。'
+    if (opened.value && token === request) {
+      loading.value = false
+      close()
+      error.value = '读取上次日报失败，请重试。'
+    }
   } finally {
     if (opened.value && token === request) {
       loading.value = false
@@ -79,8 +94,9 @@ async function open(anchorEl?: HTMLElement) {
   }
 }
 function retry() {
+  const anchor = externalAnchor.value
   close()
-  void open()
+  void open(anchor)
 }
 function confirm() {
   if (props.disabled || loading.value || !report.value?.content.trim()) return
@@ -156,7 +172,6 @@ defineExpose({ open, opened })
           <p v-if="loading" class="previous-journal-status">
             <PhCircleNotch class="spin" :size="15" />正在查找上次日报…
           </p>
-          <p v-else-if="error" class="error-text" role="alert">{{ error }}</p>
           <template v-else-if="report">
             <p>带入 {{ reportDate }} 的日报内容？</p>
             <pre class="previous-journal-excerpt">{{ report.content.slice(0, 300) }}</pre>
@@ -168,10 +183,9 @@ defineExpose({ open, opened })
         </div>
         <div class="previous-journal-actions">
           <button ref="dismiss" type="button" class="text-action muted-action" @click="close(true)">
-            {{ report || loading || error ? '取消' : '关闭' }}
+            {{ report || loading ? '取消' : '关闭' }}
           </button>
-          <button v-if="error" type="button" class="text-action" @click="retry">重试</button>
-          <button v-else-if="report" type="button" class="text-action" :disabled="disabled || loading" @click="confirm">
+          <button v-if="report" type="button" class="text-action" :disabled="disabled || loading" @click="confirm">
             确认带入
           </button>
         </div>

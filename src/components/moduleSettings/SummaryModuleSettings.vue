@@ -5,6 +5,7 @@ import ExcelModuleSettings from './ExcelModuleSettings.vue'
 import SettingHint from '../SettingHint.vue'
 import { useModuleSettingsContext } from '../../modules/settingsContext'
 import { SUMMARY_PRESETS, matchSummaryPreset } from '../../lib/summaryPresets'
+import { pushMessage, watchToast } from '../../lib/messages'
 
 const context = useModuleSettingsContext()
 const { draft, busy } = context
@@ -19,8 +20,15 @@ const defaultProvider = computed(() =>
 )
 const activePresetId = computed(() => matchSummaryPreset(draft.value.ai.summaryPrompt)?.id ?? 'custom')
 const promptTooLong = computed(() => draft.value.ai.summaryPrompt.length > 2000)
+const promptError = computed(() => (promptTooLong.value ? '框选总结提示词不能超过 2000 字。' : ''))
+watchToast(
+  () => promptError.value,
+  (text) => ({ tone: 'error', text }),
+  { immediate: true, dismissOnClear: true },
+)
 
 function validate(): boolean {
+  if (promptError.value) pushMessage({ tone: 'error', text: promptError.value })
   excelInvalid = !(excelForm.value?.validate() ?? true)
   return !promptTooLong.value && !excelInvalid
 }
@@ -112,7 +120,6 @@ defineExpose({ validate, focusInvalid })
         </div>
       </div>
     </div>
-    <p v-if="promptTooLong" class="settings-error" role="alert">框选总结提示词不能超过 2000 字。</p>
   </ModuleSettingsSection>
   <ExcelModuleSettings ref="excelForm" class="summary-excel-settings" />
 </template>

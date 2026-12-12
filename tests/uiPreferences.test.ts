@@ -66,7 +66,7 @@ describe('ui preferences persistence', () => {
       modules: [{ id: 'overview' }],
       skin: 'default',
     }).layout
-    await uiPreferencesApi.save({ layout, skin: 'default', savedLayouts: [] })
+    await uiPreferencesApi.save({ layout, skin: 'default' })
     const saved = JSON.parse(storage.get(UI_PREFERENCES_STORAGE_KEY) ?? '{}')
     expect(flattenLayout(saved.layout).map((item: { id: string }) => item.id)).toEqual(['overview'])
     expect(saved.skin).toBe('default')
@@ -88,7 +88,7 @@ describe('ui preferences persistence', () => {
       layout: { type: 'leaf', id: 'calendar' },
       skin: 'default',
     }).layout
-    await uiPreferencesApi.save({ layout, skin: 'default', savedLayouts: [] })
+    await uiPreferencesApi.save({ layout, skin: 'default' })
     expect(vi.mocked(invoke)).toHaveBeenCalledOnce()
     const [command, payload] = vi.mocked(invoke).mock.calls[0] as unknown as [
       string,

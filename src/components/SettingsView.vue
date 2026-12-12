@@ -20,26 +20,18 @@ import {
   PhCopy,
   PhEye,
   PhEyeSlash,
-  PhX,
 } from '@phosphor-icons/vue'
 import { isMacPlatform } from '../lib/shortcuts'
-import { aiApi, aiSettingsReady, type AiProvider, type DetectedCli, type TestProviderResult } from '../lib/ai'
+import { aiApi, aiSettingsReady, type AiProvider, type DetectedCli } from '../lib/ai'
 import { api } from '../lib/workspace'
 import { databaseApi, type LegacyImportOptions, type LegacyWorkspacePreview } from '../lib/database'
 import { useSettingsDraft, type AppSettings } from '../lib/settingsDraft'
-import { pushMessage } from '../lib/messages'
+import { pushMessage, watchToast } from '../lib/messages'
 import { createDialogMotion } from '../lib/dialogMotion'
 import ModelPicker from './ModelPicker.vue'
 import CliModelPicker from './CliModelPicker.vue'
 import SettingHint from './SettingHint.vue'
 import { APPEARANCE_SCALES, DEFAULT_APPEARANCE_SCALE, DEFAULT_MODULE_TOOLS_MODE } from '../lib/useAppearance'
-import {
-  DEFAULT_RAIL_HOLD_MS,
-  MIN_RAIL_HOLD_MS,
-  MAX_RAIL_HOLD_MS,
-  RAIL_HOLD_STEP_MS,
-  normalizeRailHoldMs,
-} from '../lib/railHoldSettings'
 import DatabaseSettings from './DatabaseSettings.vue'
 import AppSelect from './AppSelect.vue'
 import UpdateSettings from './UpdateSettings.vue'
@@ -111,27 +103,26 @@ async function copyApiKey(apiKey: string, providerId: string) {
   }
 }
 
-const railHoldOptions = [
-  { key: 'railHoldDelayMs', label: '长按等待时间', description: '按住已打开模块的功能按钮，等待此时长后显示进度圈。' },
-  {
-    key: 'railHoldDurationMs',
-    label: '进度圈完成时间',
-    description: '进度圈填满后关闭模块；松开鼠标或移出按钮即可取消。',
-  },
-] as const
-function onRailHoldInput(event: Event, key: (typeof railHoldOptions)[number]['key']) {
-  const milliseconds =
-    Math.round((Number((event.target as HTMLInputElement).value) * 1000) / RAIL_HOLD_STEP_MS) * RAIL_HOLD_STEP_MS
-  draft.value.appearance[key] = normalizeRailHoldMs(milliseconds)
-}
 const databaseForm = ref<InstanceType<typeof DatabaseSettings>>()
 const validationError = ref('')
 const saveError = computed(() => validationError.value || props.error || draftError.value || proxyForm.value?.error)
 const aiReady = computed(() => aiSettingsReady(draft.value.ai))
+
+function setValidationError(message: string) {
+  validationError.value = message
+  if (message) pushMessage({ tone: 'error', text: message })
+}
+
+watchToast(
+  () => saveError.value,
+  (text) => ({ tone: 'error', text }),
+  { immediate: true, dismissOnClear: true },
+)
+
 function validateAi(): boolean {
   const ai = draft.value.ai
   if (ai.generationPreference.length > 2000 || ai.summaryPrompt.length > 2000) {
-    validationError.value = 'AI 提示词不能超过 2000 字。'
+    setValidationError('AI 提示词不能超过 2000 字。')
     navigate('ai')
     return false
   }
@@ -149,7 +140,7 @@ function validateAi(): boolean {
     } else if (!provider.executable.trim().startsWith('/')) message = '请填写 CLI 的绝对路径，或重新检测本机 CLI。'
     if (message) {
       editingId.value = provider.id
-      validationError.value = message
+      setValidationError(message)
       void navigate('ai', `settings-provider-${provider.id}`)
       return false
     }
@@ -179,7 +170,7 @@ async function performSave(): Promise<boolean> {
   }
   if (workspaceUnchanged.value) return saveProxy()
   if (databaseForm.value && !databaseForm.value.validate()) {
-    validationError.value = '请检查数据库存储配置。'
+    setValidationError('请检查数据库存储配置。')
     void navigate('database')
     return false
   }
@@ -206,6 +197,11 @@ const detected = ref<DetectedCli[]>([])
 const detecting = ref(false)
 const detectedOnce = ref(false)
 const localError = ref('')
+watchToast(
+  () => localError.value,
+  (text) => ({ tone: 'error', text }),
+  { immediate: true, dismissOnClear: true },
+)
 const editingId = ref('')
 const preset = ref('deepseek')
 const presetOptions = [
@@ -225,7 +221,7 @@ const navigation = [
   {
     label: '基础设置',
     items: [
-      { id: 'appearance', title: '外观与字体', description: '字号、功能栏与长按关闭', icon: PhMonitor },
+      { id: 'appearance', title: '外观与字体', description: '字号、功能栏与模块按钮', icon: PhMonitor },
       { id: 'database', title: '数据存储', description: '数据导出与云端自动备份', icon: PhDatabase },
       { id: 'proxy', title: '网络代理', description: '本机连接方式与代理服务器', icon: PhGlobe },
       { id: 'updates', title: '应用更新', description: '查看版本与检查更新', icon: PhArrowCircleDown },
@@ -252,6 +248,14 @@ const exportSelectionError = ref('')
 const hasExportChoice = computed(
   () => exportChoices.value.journals || exportChoices.value.summaries || exportChoices.value.history,
 )
+watchToast(
+  () => exportSelectionError.value,
+  (text) => ({ tone: 'error', text }),
+  {
+    immediate: true,
+    dismissOnClear: true,
+  },
+)
 
 function openExportDialog() {
   if (busy.value || exportingAll.value) return
@@ -269,10 +273,12 @@ async function confirmExportToZip() {
   if (busy.value || exportingAll.value) return
   if (!hasExportChoice.value) {
     exportSelectionError.value = '请至少选择一项要导出的数据。'
+    pushMessage({ tone: 'error', text: exportSelectionError.value })
     return
   }
   if (!isTauri()) {
     exportSelectionError.value = '请在桌面应用中导出 ZIP 压缩包。'
+    pushMessage({ tone: 'error', text: exportSelectionError.value })
     return
   }
   exportingAll.value = true
@@ -312,6 +318,14 @@ const legacyImportDialog = ref<HTMLDialogElement>()
 const legacyImportMotion = createDialogMotion(() => legacyImportDialog.value)
 const legacyPreview = ref<LegacyWorkspacePreview | null>(null)
 const legacyImportError = ref('')
+watchToast(
+  () => legacyImportError.value,
+  (text) => ({ tone: 'error', text }),
+  {
+    immediate: true,
+    dismissOnClear: true,
+  },
+)
 const legacyImportOptions = ref<LegacyImportOptions>({
   includeJournals: true,
   includeSummaries: true,
@@ -620,14 +634,12 @@ function remove(id: string) {
   if (editingId.value === id) editingId.value = ''
 }
 const testingProviderId = ref<string | null>(null)
-const testResults = ref<Record<string, TestProviderResult>>({})
 
 async function testConnection(provider: AiProvider) {
   if (testingProviderId.value) return
   testingProviderId.value = provider.id
   try {
     const result = await aiApi.testProvider(provider)
-    testResults.value[provider.id] = result
     if (result.success) {
       pushMessage({ tone: 'success', text: `${provider.name || 'AI'} 连接测试成功 (${result.latencyMs}ms)` })
     } else {
@@ -635,12 +647,6 @@ async function testConnection(provider: AiProvider) {
     }
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err)
-    testResults.value[provider.id] = {
-      success: false,
-      latencyMs: 0,
-      reply: '',
-      error: msg,
-    }
     pushMessage({ tone: 'error', text: `${provider.name || 'AI'} 测试失败: ${msg}` })
   } finally {
     testingProviderId.value = null
@@ -708,7 +714,7 @@ async function testConnection(provider: AiProvider) {
               <div class="settings-section-heading">
                 <div>
                   <h3 id="appearance-settings-title">外观与字体</h3>
-                  <p>调整界面字号、功能栏位置与长按关闭交互，保存后生效。</p>
+                  <p>调整界面字号、功能栏位置与模块按钮交互，保存后生效。</p>
                 </div>
               </div>
               <div class="settings-form-grid">
@@ -807,32 +813,6 @@ async function testConnection(provider: AiProvider) {
                         {{ option.label }}
                       </button>
                     </div>
-                  </div>
-                </div>
-                <div v-for="option in railHoldOptions" :key="option.key" class="settings-form-item is-top">
-                  <div class="settings-form-label">
-                    <label :id="`${option.key}-label`" :for="option.key">{{ option.label }}</label>
-                    <SettingHint :text="option.description" />
-                  </div>
-                  <div class="settings-form-control">
-                    <div class="history-limit rail-hold-slider">
-                      <input
-                        :id="option.key"
-                        type="range"
-                        :min="MIN_RAIL_HOLD_MS / 1000"
-                        :max="MAX_RAIL_HOLD_MS / 1000"
-                        :step="RAIL_HOLD_STEP_MS / 1000"
-                        :value="(draft.appearance[option.key] ?? DEFAULT_RAIL_HOLD_MS) / 1000"
-                        :aria-labelledby="`${option.key}-label`"
-                        :aria-valuetext="`${(draft.appearance[option.key] ?? DEFAULT_RAIL_HOLD_MS) / 1000} 秒`"
-                        :disabled="busy"
-                        @input="onRailHoldInput($event, option.key)"
-                      />
-                      <output :for="option.key"
-                        >{{ (draft.appearance[option.key] ?? DEFAULT_RAIL_HOLD_MS) / 1000 }} 秒</output
-                      >
-                    </div>
-                    <span class="field-hint">0.5–10 秒 · 每次 0.1 秒 · 默认 2 秒</span>
                   </div>
                 </div>
                 <div class="settings-form-item is-full is-top">
@@ -1212,22 +1192,6 @@ async function testConnection(provider: AiProvider) {
                                     />
                                     <span>{{ testingProviderId === provider.id ? '正在测试…' : '测试连接' }}</span>
                                   </button>
-                                  <span
-                                    v-if="testResults[provider.id]"
-                                    class="provider-test-result"
-                                    :class="{
-                                      'is-success': testResults[provider.id]?.success,
-                                      'is-error': !testResults[provider.id]?.success,
-                                    }"
-                                  >
-                                    <PhCheck v-if="testResults[provider.id]?.success" :size="14" aria-hidden="true" />
-                                    <PhX v-else :size="14" aria-hidden="true" />
-                                    <span>{{
-                                      testResults[provider.id]?.success
-                                        ? `连接成功 (${testResults[provider.id]?.latencyMs}ms)`
-                                        : testResults[provider.id]?.error || '连接失败'
-                                    }}</span>
-                                  </span>
                                 </div>
                               </div>
                             </div>
@@ -1276,22 +1240,6 @@ async function testConnection(provider: AiProvider) {
                                   >
                                     打开客户端
                                   </button>
-                                  <span
-                                    v-if="testResults[provider.id]"
-                                    class="provider-test-result"
-                                    :class="{
-                                      'is-success': testResults[provider.id]?.success,
-                                      'is-error': !testResults[provider.id]?.success,
-                                    }"
-                                  >
-                                    <PhCheck v-if="testResults[provider.id]?.success" :size="14" aria-hidden="true" />
-                                    <PhX v-else :size="14" aria-hidden="true" />
-                                    <span>{{
-                                      testResults[provider.id]?.success
-                                        ? `连接成功 (${testResults[provider.id]?.latencyMs}ms)`
-                                        : testResults[provider.id]?.error || '连接失败'
-                                    }}</span>
-                                  </span>
                                 </div>
                               </div>
                             </div>
@@ -1331,9 +1279,6 @@ async function testConnection(provider: AiProvider) {
                   }}。日报润色提示词在「编辑」模块设置中调整，框选总结提示词在「总结」模块设置中调整。</span
                 >
               </div>
-              <Transition name="status-fade"
-                ><p v-if="localError" class="settings-error" role="alert">{{ localError }}</p></Transition
-              >
             </section>
           </Transition>
         </div>
@@ -1341,14 +1286,8 @@ async function testConnection(provider: AiProvider) {
     </main>
     <footer class="settings-savebar" aria-label="保存全部设置">
       <div class="settings-savebar-inner">
-        <div
-          class="settings-save-status"
-          :class="{ 'has-changes': !unchanged, 'has-error': !!saveError }"
-          aria-live="polite"
-          aria-atomic="true"
-        >
-          <p v-if="saveError" class="settings-save-error" role="alert">{{ saveError }}</p>
-          <p v-else-if="loading">正在读取设置…</p>
+        <div class="settings-save-status" :class="{ 'has-changes': !unchanged }" aria-live="polite" aria-atomic="true">
+          <p v-if="loading">正在读取设置…</p>
           <p v-else-if="databaseBusy">正在处理数据库操作…</p>
           <p v-else-if="busy">正在保存全部设置…</p>
           <p v-else-if="!unchanged">{{ changedSections }} 个设置分类待保存</p>
@@ -1402,7 +1341,6 @@ async function testConnection(provider: AiProvider) {
           <span class="export-option-desc">.md / .txt 原格式</span>
         </label>
       </div>
-      <p v-if="exportSelectionError" class="error-text dialog-error" role="alert">{{ exportSelectionError }}</p>
       <div class="dialog-actions">
         <md-text-button
           class="dialog-button dialog-button-secondary"
@@ -1545,7 +1483,6 @@ async function testConnection(provider: AiProvider) {
           <li v-for="(warning, idx) in legacyPreview.warnings.slice(0, 3)" :key="idx">{{ warning }}</li>
         </ul>
       </div>
-      <p v-if="legacyImportError" class="error-text dialog-error" role="alert">{{ legacyImportError }}</p>
       <div class="dialog-actions">
         <md-text-button
           class="dialog-button dialog-button-secondary"

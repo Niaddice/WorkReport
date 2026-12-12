@@ -15,8 +15,6 @@ function initialSettings(): AppSettings {
     appearance: {
       scale: 100,
       rail: 'right',
-      railHoldDelayMs: 2000,
-      railHoldDurationMs: 2000,
       moduleToolsMode: 'header',
     },
     git: cloneGitSettings(),
@@ -120,8 +118,6 @@ describe('manual settings draft', () => {
   it('submits one complete detached snapshot only when save is clicked', async () => {
     const state = createDraft()
     state.draft.value.appearance.scale = 90
-    state.draft.value.appearance.railHoldDelayMs = 800
-    state.draft.value.appearance.railHoldDurationMs = 3500
     state.draft.value.ai.summaryPrompt = '用简短段落总结'
     state.draft.value.excel.outputDirectory = '/exports/excel'
     state.draft.value.excel.prompt = '整理工作记录'

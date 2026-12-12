@@ -14,7 +14,7 @@ import { MODULE_CONTEXT, type ModuleContext } from '../src/modules/context'
 import { useAi } from '../src/lib/ai'
 import { useExcel } from '../src/lib/useExcel'
 import { useSummaryOutput } from '../src/lib/useSummaryOutput'
-import { clearMessages } from '../src/lib/messages'
+import { clearMessages, messages } from '../src/lib/messages'
 
 beforeAll(() => {
   HTMLDialogElement.prototype.showModal = function showModal(this: HTMLDialogElement) {
@@ -27,6 +27,7 @@ beforeAll(() => {
 
 beforeEach(() => {
   clearMessages()
+  document.body.innerHTML = ''
   list.mockReset()
   read.mockReset()
 })
@@ -227,12 +228,14 @@ describe('inline modules', () => {
     expect(value.actions.directSummary).toHaveBeenCalledTimes(1)
     expect(value.actions.generateSummary).not.toHaveBeenCalled()
 
-    // 未配置 AI：同一个生成窗口显示配置入口，不发出 AI 请求。
+    // 未配置 AI：弹窗禁止生成，并通过 Toast 引导前往 AI 设置。
     await wrapper.find('.summary-run-button').trigger('click')
     const modal = new DOMWrapper(document.body)
     expect(modal.get('#summary-generation-dialog').attributes('open')).toBeDefined()
-    expect(modal.get('.summary-generation-editor').text()).toContain('配置并选择默认 AI')
-    await modal.get('.summary-generation-editor .text-action').trigger('click')
+    const blockedToast = messages.value.find((m) => m.text.includes('配置并选择默认 AI'))
+    expect(blockedToast).toBeDefined()
+    blockedToast!.actions!.find((a) => a.label === '前往 AI 设置')!.run()
+    await flushPromises()
     expect(value.actions.openAiSettings).toHaveBeenCalledTimes(1)
     expect(value.actions.generateSummary).not.toHaveBeenCalled()
     expect(modal.get('#summary-generation-dialog').attributes('open')).toBeUndefined()
@@ -546,7 +549,7 @@ describe('inline modules', () => {
     await openExcelGeneration(wrapper)
     await wrapper.get('.excel-start-generation').trigger('click')
     await flushPromises()
-    expect(wrapper.get('.excel-preview-dialog [role="alert"]').text()).toContain('AI 请求失败')
+    expect(messages.value.some((m) => m.tone === 'error' && m.text.includes('AI 请求失败'))).toBe(true)
     value.journal.selectedDate.value = '20261026'
     await nextTick()
     await wrapper.get('.excel-start-generation').trigger('click')
@@ -567,7 +570,7 @@ describe('inline modules', () => {
     await wrapper.get('.excel-confirm-content').trigger('click')
     await flushPromises()
 
-    expect(wrapper.get('.excel-preview-dialog [role="alert"]').text()).toContain('模板填充失败')
+    expect(messages.value.some((m) => m.tone === 'error' && m.text.includes('模板填充失败'))).toBe(true)
     expect(wrapper.get<HTMLTextAreaElement>('#excel-confirmed-content').element.value).toBe(
       '用户确认：只输出已经验收的成果',
     )
@@ -617,7 +620,7 @@ describe('inline modules', () => {
     await wrapper.get('.excel-start-generation').trigger('click')
     await flushPromises()
 
-    expect(wrapper.get('.excel-preview-dialog [role="alert"]').text()).toContain('内容重新生成失败')
+    expect(messages.value.some((m) => m.tone === 'error' && m.text.includes('内容重新生成失败'))).toBe(true)
     expect(wrapper.get<HTMLTextAreaElement>('#excel-confirmed-content').element.value).toBe(
       '用户已核对并补充的报告正文',
     )
@@ -630,8 +633,9 @@ describe('inline modules', () => {
     const wrapper = mountExcelSummary(value)
     await openExcelGeneration(wrapper)
     expect(value.actions.prepareExcel).not.toHaveBeenCalled()
-    expect(wrapper.get('.excel-preview-dialog').text()).toContain('请先')
-    await wrapper.get('.excel-generation-editor .text-action').trigger('click')
+    const blockedToast = messages.value.find((m) => m.text.includes('请先'))
+    expect(blockedToast).toBeDefined()
+    blockedToast!.actions!.find((a) => a.label === '前往 Excel 设置')!.run()
     expect(value.actions.openExcelSettings).toHaveBeenCalledTimes(1)
     wrapper.unmount()
   })

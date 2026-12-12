@@ -3,9 +3,10 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import dayjs from 'dayjs'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
-import { PhBroom, PhClockCounterClockwise, PhWarning, PhX } from '@phosphor-icons/vue'
+import { PhClockCounterClockwise, PhX } from '@phosphor-icons/vue'
 import { createDialogMotion } from '../lib/dialogMotion'
 import { formatHistoryLimitBytes, formatStorageBytes } from '../lib/database'
+import { watchToast } from '../lib/messages'
 import {
   formatSummaryModeLabel,
   formatSummaryRange,
@@ -55,6 +56,22 @@ const usagePercent = computed(() => {
   if (!stats || !stats.limitBytes) return 0
   return Math.min(100, Math.round((stats.usedBytes / stats.limitBytes) * 100))
 })
+
+watchToast(
+  () =>
+    props.visible && props.storageStats?.nearLimit
+      ? `历史总结存储已用 ${usagePercent.value}%（${formatStorageBytes(props.storageStats.usedBytes)} / ${formatHistoryLimitBytes(props.storageStats.limitBytes)}），已达上限 80%，建议清理最久数据或增加上限。`
+      : '',
+  (text) => ({
+    tone: 'warning',
+    text,
+    actions: [
+      { label: '清理最久历史', run: () => emit('cleanup') },
+      { label: '增加上限', run: () => emit('openStorageSettings') },
+    ],
+  }),
+  { immediate: true, dismissOnClear: true },
+)
 
 const formatRange = formatSummaryRange
 const formatModeLabel = formatSummaryModeLabel
@@ -120,25 +137,6 @@ onBeforeUnmount(() => motion.dispose())
           <PhX :size="16" aria-hidden="true" />
         </button>
       </header>
-
-      <div v-if="storageStats?.nearLimit" class="summary-history-warning" role="alert">
-        <div class="summary-history-warning-text">
-          <PhWarning :size="15" aria-hidden="true" />
-          <span>
-            历史总结存储已使用 {{ usagePercent }}%（{{ formatStorageBytes(storageStats.usedBytes) }} /
-            {{ formatHistoryLimitBytes(storageStats.limitBytes) }}），建议清理最久的历史总结或增加存储上限。
-          </span>
-        </div>
-        <div class="summary-history-warning-actions">
-          <button type="button" class="text-action" :disabled="cleaning || replacing" @click="emit('cleanup')">
-            <PhBroom :size="14" aria-hidden="true" />
-            <span>{{ cleaning ? '清理中…' : '清理最久历史' }}</span>
-          </button>
-          <button type="button" class="text-action" :disabled="replacing" @click="emit('openStorageSettings')">
-            增加上限
-          </button>
-        </div>
-      </div>
 
       <div class="summary-history-body" :aria-busy="loading">
         <aside class="summary-history-list" aria-label="历史总结列表">

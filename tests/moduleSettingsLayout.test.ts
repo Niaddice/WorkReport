@@ -132,13 +132,13 @@ describe('Module settings label:form-item 12/24 and 24/24 grid layout', () => {
     expect(allItems.some((item) => item.classes('is-full'))).toBe(true)
   })
 
-  it('renders Git repository, commit prompt, and advanced settings in 12/24 + 24/24 grids', async () => {
+  it('renders Git repository and advanced settings in 12/24 + 24/24 grids', async () => {
     const ctx = createContext()
     ctx.draft.value.git.repositories = [{ id: 'r1', name: 'WorkReport', path: '/tmp/repo', author: '', branch: '' }]
     const wrapper = mountModule(GitModuleSettings, ctx)
     await flushPromises()
     const items = wrapper.findAll('.settings-form-item')
-    expect(items.length).toBeGreaterThanOrEqual(5)
+    expect(items.length).toBeGreaterThanOrEqual(4)
     expect(items.every((item) => item.find('.settings-form-label').exists())).toBe(true)
     expect(items.some((item) => !item.classes('is-full'))).toBe(true)
     expect(items.some((item) => item.classes('is-full'))).toBe(true)

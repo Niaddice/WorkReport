@@ -1,4 +1,4 @@
-import { readonly, ref } from 'vue'
+import { getCurrentScope, onScopeDispose, readonly, ref, watch } from 'vue'
 
 export type MessageTone = 'info' | 'success' | 'warning' | 'error'
 
@@ -55,13 +55,15 @@ function schedule(id: number, duration: number) {
   )
 }
 
-/** 顶部 Message：同一时间最多保留 4 条，相同文案会刷新计时而不是重复堆叠。 */
+/** 顶部 Toast 通知：同一时间最多保留 4 条，相同文案会刷新计时而不是重复堆叠。 */
 export function pushMessage(options: MessageOptions): number {
   const tone = options.tone ?? 'info'
   const text = options.text.trim()
   if (!text) return 0
   const existing = messages.value.find((message) => message.text === text && message.tone === tone)
   if (existing) {
+    if (options.title !== undefined) existing.title = options.title.trim()
+    if (options.actions !== undefined) existing.actions = options.actions
     schedule(existing.id, options.duration ?? existing.duration)
     return existing.id
   }
@@ -90,6 +92,47 @@ export function dismissMessage(id: number) {
 export function clearMessages() {
   for (const id of [...timers.keys()]) clearTimer(id)
   messages.value = []
+}
+
+/** 将响应式状态文本（如错误/警示提示）同步为 Toast 通知，并在清空或组件销毁时按需收起。 */
+export function watchToast(
+  source: () => string | false | null | undefined,
+  build: (text: string) => MessageOptions | string,
+  options: { dismissOnClear?: boolean; immediate?: boolean } = {},
+) {
+  const { dismissOnClear = true, immediate = true } = options
+  let activeId = 0
+  let lastText = ''
+  const stop = watch(
+    source,
+    (raw) => {
+      const text = typeof raw === 'string' ? raw.trim() : ''
+      if (text) {
+        if (text === lastText && activeId && messages.value.some((item) => item.id === activeId)) return
+        if (activeId) dismissMessage(activeId)
+        lastText = text
+        const spec = build(text)
+        activeId = pushMessage(typeof spec === 'string' ? { tone: 'error', text: spec } : spec)
+      } else {
+        lastText = ''
+        if (dismissOnClear && activeId) {
+          dismissMessage(activeId)
+          activeId = 0
+        }
+      }
+    },
+    { immediate },
+  )
+  const dispose = () => {
+    stop()
+    lastText = ''
+    if (dismissOnClear && activeId) {
+      dismissMessage(activeId)
+      activeId = 0
+    }
+  }
+  if (getCurrentScope()) onScopeDispose(dispose)
+  return dispose
 }
 
 export function useMessages() {

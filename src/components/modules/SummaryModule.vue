@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { isTauri } from '@tauri-apps/api/core'
-import { PhBroom, PhClockCounterClockwise, PhFloppyDisk, PhWarning } from '@phosphor-icons/vue'
+import { PhClockCounterClockwise, PhFloppyDisk } from '@phosphor-icons/vue'
 import AiSummaryDialog from '../AiSummaryDialog.vue'
 import ExcelReportDialog from '../ExcelReportDialog.vue'
 import SummaryGenerationDialog from '../SummaryGenerationDialog.vue'
@@ -11,7 +11,7 @@ import { DEFAULT_SUMMARY_PROMPT, aiProviderReady } from '../../lib/ai'
 import { formatHistoryLimitBytes, formatStorageBytes } from '../../lib/database'
 import { summaryApi, summaryIntersectsBounds, type SummaryRecord, type SummaryStorageStats } from '../../lib/summary'
 import type { FileFormat } from '../../lib/workspace'
-import { pushMessage } from '../../lib/messages'
+import { pushMessage, watchToast } from '../../lib/messages'
 import { useModuleContext } from '../../modules/context'
 import { useRegisterPanelHeaderActions, type PanelHeaderActionItem } from '../../modules/panelTools'
 
@@ -674,6 +674,21 @@ watch(disabled, (nowDisabled, prevDisabled) => {
 onMounted(() => {
   void refreshStorageStats()
 })
+watchToast(
+  () =>
+    storageStats.value?.nearLimit
+      ? `历史总结存储已用 ${storageUsagePercent.value}%（${formatStorageBytes(storageStats.value.usedBytes)} / ${formatHistoryLimitBytes(storageStats.value.limitBytes)}），已达上限 80%，建议清理最久数据或增加上限。`
+      : '',
+  (text) => ({
+    tone: 'warning',
+    text,
+    actions: [
+      { label: '清理最久历史', run: () => void cleanupOldestSummaryHistory() },
+      { label: '增加上限', run: openStorageSettings },
+    ],
+  }),
+  { immediate: true, dismissOnClear: true },
+)
 onBeforeUnmount(() => {
   prepareToken++
   if (sessionOpen.value && sessionBusy.value) actions.cancelSummary()
@@ -692,22 +707,6 @@ watch(
 
 <template>
   <div class="summary-module" :aria-busy="preparing || loadingSaved">
-    <div v-if="storageStats?.nearLimit" class="summary-storage-warning" role="alert">
-      <div class="summary-storage-warning-copy">
-        <PhWarning :size="14" aria-hidden="true" />
-        <span>
-          历史总结存储已用 {{ storageUsagePercent }}%（{{ formatStorageBytes(storageStats.usedBytes) }} /
-          {{ formatHistoryLimitBytes(storageStats.limitBytes) }}），已达上限 80%，建议清理最久数据或增加上限。
-        </span>
-      </div>
-      <div class="summary-storage-warning-actions">
-        <button type="button" class="text-action" :disabled="cleaningHistory" @click="cleanupOldestSummaryHistory">
-          <PhBroom :size="13" aria-hidden="true" />
-          <span>{{ cleaningHistory ? '清理中…' : '清理最久历史' }}</span>
-        </button>
-        <button type="button" class="text-action" @click="openStorageSettings">增加上限</button>
-      </div>
-    </div>
     <div class="summary-module-panel">
       <ExcelReportDialog v-slot="{ tools }">
         <AiSummaryDialog
@@ -806,35 +805,3 @@ watch(
     />
   </div>
 </template>
-
-<style scoped>
-.summary-storage-warning {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 7px 12px;
-  border-bottom: 1px solid color-mix(in srgb, var(--skin-warning, #c47f17) 35%, var(--skin-border));
-  background: color-mix(in srgb, var(--skin-warning, #c47f17) 10%, var(--skin-surface));
-  color: var(--skin-text);
-  font-size: 12px;
-  flex-shrink: 0;
-}
-.summary-storage-warning-copy {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-.summary-storage-warning-copy svg {
-  flex-shrink: 0;
-  color: var(--skin-warning, #c47f17);
-}
-.summary-storage-warning-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  flex-shrink: 0;
-}
-</style>

@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DOMWrapper, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import PreviousJournalButton from '../src/components/PreviousJournalButton.vue'
 import type { Document } from '../src/lib/workspace'
+import { clearMessages, messages } from '../src/lib/messages'
 
 const previous: Document = {
   date: '20261023',
@@ -12,8 +13,10 @@ const previous: Document = {
   revision: 'r1',
 }
 const wrappers: VueWrapper[] = []
+beforeEach(() => clearMessages())
 afterEach(() => {
   wrappers.splice(0).forEach((wrapper) => wrapper.unmount())
+  clearMessages()
   document.body.innerHTML = ''
 })
 function setup(load = vi.fn<() => Promise<Document | null>>().mockResolvedValue(previous)) {
@@ -75,9 +78,10 @@ describe('bring in a previous journal', () => {
     const { wrapper, trigger, load } = setup(vi.fn().mockRejectedValueOnce('读取失败').mockResolvedValue(previous))
     await trigger.trigger('click')
     await flushPromises()
-    expect(dialog().get('[role="alert"]').text()).toContain('读取上次日报失败')
-    expect(button('确认带入')).toBeUndefined()
-    await button('重试').trigger('click')
+    const errorToast = messages.value.find((m) => m.tone === 'error' && m.text.includes('读取上次日报失败'))
+    expect(errorToast).toBeDefined()
+    expect(document.querySelector('.previous-journal-popover')).toBeNull()
+    errorToast!.actions!.find((action) => action.label === '重试')!.run()
     await flushPromises()
     expect(load).toHaveBeenCalledTimes(2)
     expect(dialog().text()).toContain('2026-10-23')

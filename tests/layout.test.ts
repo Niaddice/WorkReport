@@ -55,7 +55,6 @@ describe('default preferences and cloning', () => {
     expect(DEFAULT_UI_PREFERENCES).toEqual({
       layout: split('row', 0.5, leaf('calendar'), leaf('editor')),
       skin: 'default',
-      savedLayouts: [],
     })
   })
 
@@ -84,20 +83,18 @@ describe('normalizeUiPreferences', () => {
     const layout = split('column', 0.3, split('row', 0.7, leaf('calendar'), leaf('overview')), leaf('editor'))
     const before = snapshot(layout)
     const normalized = normalizeUiPreferences({ layout, skin: 'default' })
-    expect(normalized).toEqual({ layout, skin: 'default', savedLayouts: [] })
+    expect(normalized).toEqual({ layout, skin: 'default' })
     expect(normalized.layout).not.toBe(layout)
     expect(snapshot(layout)).toBe(before)
   })
-  it('preserves explicit empty roots and named snapshots without using the legacy defaults', () => {
+  it('preserves explicit empty roots without using the legacy defaults', () => {
     const empty = { type: 'empty' } as const
     const preferences = normalizeUiPreferences({
       layout: empty,
       modules: [{ id: 'calendar' }],
-      skin: 'jade',
-      savedLayouts: [{ name: '空白', layout: empty }],
+      skin: 'nebula-aura',
     })
     expect(preferences.layout).toEqual(empty)
-    expect(preferences.savedLayouts).toEqual([{ name: '空白', layout: empty }])
     const clone = cloneUiPreferences(preferences)
     expect(clone).toEqual(preferences)
     expect(clone.layout).not.toBe(preferences.layout)
@@ -145,12 +142,11 @@ describe('normalizeUiPreferences', () => {
     expect(normalized.layout).toEqual(split('row', 0.5, leaf('calendar'), leaf('overview')))
   })
 
-  it('migrates the standalone Excel panel into summary in current and saved layouts', () => {
+  it('migrates the standalone Excel panel into summary in the current layout', () => {
     const layout = split('row', 0.4, leaf('calendar'), leaf('excel'))
-    const normalized = normalizeUiPreferences({ layout, savedLayouts: [{ name: '报告', layout }] })
+    const normalized = normalizeUiPreferences({ layout })
     const expected = split('row', 0.4, leaf('calendar'), leaf('summary'))
     expect(normalized.layout).toEqual(expected)
-    expect(normalized.savedLayouts[0]!.layout).toEqual(expected)
     expect(normalizeUiPreferences({ layout: leaf('excel') }).layout).toEqual(leaf('summary'))
   })
 
@@ -170,10 +166,9 @@ describe('normalizeUiPreferences', () => {
       leaf('editor'),
       split('column', 0.5, leaf('editor-7'), split('row', 0.5, leaf('git'), leaf('editor-9'))),
     )
-    const normalized = normalizeUiPreferences({ layout, savedLayouts: [{ name: '旧布局', layout }] })
+    const normalized = normalizeUiPreferences({ layout })
     const expected = split('row', 0.4, leaf('editor'), leaf('git'))
     expect(normalized.layout).toEqual(expected)
-    expect(normalized.savedLayouts[0]!.layout).toEqual(expected)
     expect(ids(layout)).toEqual(['editor', 'editor-7', 'git', 'editor-9'])
     const legacy = normalizeUiPreferences({
       columns: 1,
@@ -197,27 +192,6 @@ describe('normalizeUiPreferences', () => {
     expect(normalized.skin).toBe('default')
     expect(ids(normalized.layout)).toEqual(['overview'])
   })
-
-  it('keeps valid saved layouts and filters damaged, empty or duplicate names', () => {
-    const normalized = normalizeUiPreferences({
-      layout: leaf('calendar'),
-      skin: 'default',
-      savedLayouts: [
-        { name: '工作布局', layout: leaf('overview') },
-        { name: '  每日  ', layout: split('row', 0.5, leaf('calendar'), leaf('editor')) },
-        { name: '空布局', layout: null },
-        { name: '重复', layout: leaf('git') },
-        { name: '重复', layout: leaf('summary') },
-        { name: '   ', layout: leaf('excel') },
-        { name: '非法布局', layout: rawLeaf('bogus') },
-      ],
-    })
-    expect(normalized.savedLayouts).toEqual([
-      { name: '工作布局', layout: leaf('overview') },
-      { name: '每日', layout: split('row', 0.5, leaf('calendar'), leaf('editor')) },
-      { name: '重复', layout: leaf('git') },
-    ])
-  })
 })
 
 describe('legacy layout migration', () => {
@@ -230,7 +204,6 @@ describe('legacy layout migration', () => {
     expect(normalized).toEqual({
       layout: split('column', 0.5, split('row', 0.5, leaf('calendar'), leaf('editor')), leaf('overview')),
       skin: 'default',
-      savedLayouts: [],
     })
   })
 
@@ -249,12 +222,10 @@ describe('legacy layout migration', () => {
     expect(normalizeUiPreferences({ axis: 'row', order: ['editor', 'calendar'], skin: 'default' })).toEqual({
       layout: split('row', 0.5, leaf('editor'), leaf('calendar')),
       skin: 'default',
-      savedLayouts: [],
     })
     expect(normalizeUiPreferences({ axis: 'column', order: ['editor', 'calendar'], skin: 'default' })).toEqual({
       layout: split('column', 0.5, leaf('editor'), leaf('calendar')),
       skin: 'default',
-      savedLayouts: [],
     })
   })
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { PhCaretDown, PhCaretUp, PhCircleNotch, PhStack, PhTrash } from '@phosphor-icons/vue'
 import {
   formatScopeDatesLabel,
@@ -38,6 +38,8 @@ const emit = defineEmits<{
 const dockElement = ref<HTMLElement>()
 const barButton = ref<HTMLButtonElement>()
 const drawerPanel = ref<HTMLElement>()
+const drawerBody = ref<HTMLElement>()
+const drawerList = ref<HTMLUListElement>()
 const confirmDeleteId = ref<string | null>(null)
 const leaving = ref(false)
 const animating = ref(false)
@@ -47,6 +49,9 @@ const DRAWER_HEIGHT_STORAGE_KEY = 'workreport:summary-drawer-height'
 const MIN_DRAWER_HEIGHT = 120
 const MIN_TOP_PANEL_HEIGHT = 110
 const DEFAULT_MAX_DRAWER_HEIGHT = 520
+const MAX_DEFAULT_ITEMS = 3
+const FALLBACK_MAX_DEFAULT_BODY_HEIGHT = 208
+const defaultBodyMaxHeight = ref<number | null>(null)
 
 function loadSavedHeight(): number | null {
   try {
@@ -99,6 +104,98 @@ function clampDrawerHeight(rawHeight: number): number {
   return Math.min(maxHeight, Math.max(MIN_DRAWER_HEIGHT, Math.round(rawHeight)))
 }
 
+const shouldCapDefaultBody = computed(
+  () => (props.open || leaving.value) && customHeight.value === null && props.records.length > MAX_DEFAULT_ITEMS,
+)
+
+const drawerBodyStyle = computed(() => {
+  if (!shouldCapDefaultBody.value || defaultBodyMaxHeight.value === null) return undefined
+  return { maxHeight: `${defaultBodyMaxHeight.value}px` }
+})
+
+function parseCssPx(value: string | undefined): number | null {
+  if (!value) return null
+  const parsed = Number.parseFloat(value)
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : null
+}
+
+function measureDefaultThreeItemBodyHeight(
+  body: HTMLElement | undefined,
+  list: HTMLElement | undefined,
+): number | null {
+  if (!body || !list) return null
+  const items = list.children
+  if (items.length <= MAX_DEFAULT_ITEMS) return null
+
+  const firstItem = items[0] as HTMLElement | undefined
+  const secondItem = items[1] as HTMLElement | undefined
+  const thirdItem = items[MAX_DEFAULT_ITEMS - 1] as HTMLElement | undefined
+  const fourthItem = items[MAX_DEFAULT_ITEMS] as HTMLElement | undefined
+  if (!firstItem || !thirdItem) return null
+
+  const firstRect = firstItem.getBoundingClientRect?.()
+  const thirdRect = thirdItem.getBoundingClientRect?.()
+  if (
+    !firstRect ||
+    !thirdRect ||
+    !Number.isFinite(firstRect.height) ||
+    !Number.isFinite(thirdRect.height) ||
+    firstRect.height <= 0 ||
+    thirdRect.height <= 0
+  ) {
+    return FALLBACK_MAX_DEFAULT_BODY_HEIGHT
+  }
+
+  const threeItemsSpan = thirdRect.bottom - firstRect.top
+  if (!Number.isFinite(threeItemsSpan) || threeItemsSpan <= 0) {
+    return FALLBACK_MAX_DEFAULT_BODY_HEIGHT
+  }
+
+  const win = body.ownerDocument?.defaultView
+  const computedBody = win?.getComputedStyle?.(body)
+  const paddingTop = parseCssPx(computedBody?.paddingTop) ?? 0
+  const paddingBottom = parseCssPx(computedBody?.paddingBottom) ?? 0
+  const borderTop = parseCssPx(computedBody?.borderTopWidth) ?? 0
+  const borderBottom = parseCssPx(computedBody?.borderBottomWidth) ?? 0
+
+  const secondRect = secondItem?.getBoundingClientRect?.()
+  const fourthRect = fourthItem?.getBoundingClientRect?.()
+  const computedList = win?.getComputedStyle?.(list)
+  const cssRowGap = parseCssPx(computedList?.rowGap || computedList?.gap)
+
+  let measuredGap = cssRowGap ?? 8
+  if (fourthRect && Number.isFinite(fourthRect.top) && fourthRect.top > thirdRect.bottom) {
+    measuredGap = fourthRect.top - thirdRect.bottom
+  } else if (secondRect && Number.isFinite(secondRect.top) && secondRect.top > firstRect.bottom) {
+    measuredGap = secondRect.top - firstRect.bottom
+  }
+
+  // 超过 3 条时底部保留不超过条间距的留白，避免第 4 条卡片顶部边缘露出一截。
+  const bottomSpace = paddingBottom > 0 ? Math.min(paddingBottom, measuredGap) : 0
+  return Math.ceil(borderTop + paddingTop + threeItemsSpan + bottomSpace + borderBottom)
+}
+
+function syncDefaultBodyMaxHeight() {
+  if (!shouldCapDefaultBody.value) {
+    if (defaultBodyMaxHeight.value !== null) defaultBodyMaxHeight.value = null
+    if (drawerBody.value && drawerBody.value.style.maxHeight) {
+      drawerBody.value.style.maxHeight = ''
+    }
+    return
+  }
+  const nextHeight = measureDefaultThreeItemBodyHeight(drawerBody.value, drawerList.value)
+  if (nextHeight === null) return
+  if (defaultBodyMaxHeight.value !== nextHeight) {
+    defaultBodyMaxHeight.value = nextHeight
+  }
+  if (drawerBody.value) {
+    const expected = `${nextHeight}px`
+    if (drawerBody.value.style.maxHeight !== expected) {
+      drawerBody.value.style.maxHeight = expected
+    }
+  }
+}
+
 const dockStyle = computed(() => {
   if (!(props.open || leaving.value) || animating.value || customHeight.value === null) return undefined
   return { height: `${clampDrawerHeight(customHeight.value)}px` }
@@ -137,6 +234,7 @@ function runDrawerMotion(el: Element, opening: boolean, done: () => void) {
   let startHeight: number
   let endHeight: number
   if (opening) {
+    syncDefaultBodyMaxHeight()
     startHeight = capturedDockHeight ?? cachedBarHeight
     endHeight = measureHeight(dock)
   } else {
@@ -277,8 +375,11 @@ function onWindowPointerMove(event: PointerEvent) {
     return
   }
   const deltaY = dragState.startY - event.clientY
-  if (!dragState.moved && Math.abs(deltaY) < 2) return
-  dragState.moved = true
+  if (!dragState.moved) {
+    if (Math.abs(deltaY) < 4) return
+    dragState.moved = true
+    resizing.value = true
+  }
   customHeight.value = clampDrawerHeight(dragState.startHeight + deltaY)
 }
 
@@ -306,7 +407,6 @@ function startResizeDrag(event: PointerEvent) {
   finishDrag()
   const measured = measureHeight(dockElement.value)
   const startHeight = measured > 0 ? measured : clampDrawerHeight(customHeight.value ?? 240)
-  resizing.value = true
   dragState = { mode: 'resize', startY: event.clientY, startHeight, moved: false }
   window.addEventListener('pointermove', onWindowPointerMove)
   window.addEventListener('pointerup', onWindowPointerUp)
@@ -336,16 +436,6 @@ function onResizeKeydown(event: KeyboardEvent) {
 function onBarPointerDown(event: PointerEvent) {
   if (props.open) return
   startBarOpenDrag(event)
-}
-
-function onHeaderDoubleClick(event: MouseEvent) {
-  if (event.target instanceof Element && event.target.closest('button')) return
-  resetDrawerHeight()
-}
-
-function onDrawerHeaderPointerDown(event: PointerEvent) {
-  if (event.target instanceof Element && event.target.closest('button')) return
-  startResizeDrag(event)
 }
 
 function onBarClick() {
@@ -411,7 +501,48 @@ watch(
   },
 )
 
+let resizeObserver: ResizeObserver | undefined
+
+function disconnectResizeObserver() {
+  resizeObserver?.disconnect()
+  resizeObserver = undefined
+}
+
+function observeDrawerContent() {
+  disconnectResizeObserver()
+  if (typeof ResizeObserver === 'undefined') return
+  if (!drawerBody.value && !drawerList.value) return
+  resizeObserver = new ResizeObserver(() => {
+    syncDefaultBodyMaxHeight()
+  })
+  if (drawerBody.value) resizeObserver.observe(drawerBody.value)
+  if (drawerList.value) resizeObserver.observe(drawerList.value)
+}
+
+onMounted(() => {
+  observeDrawerContent()
+  syncDefaultBodyMaxHeight()
+})
+
+watch(
+  [
+    () => props.open,
+    () => leaving.value,
+    () => customHeight.value,
+    () => props.records.map((item) => `${item.id}:${item.updatedAt}`).join('|'),
+    () => confirmDeleteId.value,
+    drawerBody,
+    drawerList,
+  ],
+  () => {
+    observeDrawerContent()
+    syncDefaultBodyMaxHeight()
+  },
+  { flush: 'post', immediate: true },
+)
+
 onBeforeUnmount(() => {
+  disconnectResizeObserver()
   cancelActiveMotion(false)
   finishDrag()
   clearTimeout(suppressClickTimer)
@@ -440,7 +571,7 @@ onBeforeUnmount(() => {
       :aria-hidden="leaving ? 'true' : undefined"
       :tabindex="leaving ? -1 : undefined"
       aria-controls="summary-intersecting-drawer"
-      title="上滑或点击展开与选择日有交集的总结"
+      title="上滑或点击展开相关总结"
       :disabled="disabled"
       @pointerdown="onBarPointerDown"
       @click="onBarClick"
@@ -449,7 +580,7 @@ onBeforeUnmount(() => {
       <div class="summary-drawer-bar-row">
         <div class="summary-drawer-bar-left">
           <PhStack :size="14" aria-hidden="true" />
-          <span class="summary-drawer-bar-title">选择日有交集的总结</span>
+          <span class="summary-drawer-bar-title">相关总结</span>
           <span class="summary-drawer-count" :class="{ 'is-empty': !records.length }">
             <PhCircleNotch v-if="loading" class="spin" :size="11" aria-hidden="true" />
             <template v-else>{{ records.length }}</template>
@@ -469,7 +600,7 @@ onBeforeUnmount(() => {
         ref="drawerPanel"
         class="summary-drawer"
         role="region"
-        aria-label="选择日有交集的总结"
+        aria-label="相关总结"
         tabindex="-1"
         @keydown.escape.stop="closeFromEscape"
       >
@@ -485,18 +616,14 @@ onBeforeUnmount(() => {
           @pointerdown="startResizeDrag"
           @dblclick="resetDrawerHeight"
           @keydown="onResizeKeydown"
-        ></div>
-        <header
-          class="summary-drawer-header"
-          title="上下拖动调整高度，双击恢复默认高度"
-          @pointerdown="onDrawerHeaderPointerDown"
-          @dblclick="onHeaderDoubleClick"
         >
           <span class="summary-drawer-grip" aria-hidden="true"></span>
+        </div>
+        <header class="summary-drawer-header">
           <div class="summary-drawer-header-row">
             <div class="summary-drawer-heading">
               <PhStack :size="15" aria-hidden="true" />
-              <h3>选择日有交集的总结</h3>
+              <h3>相关总结</h3>
               <span class="summary-drawer-count" :class="{ 'is-empty': !records.length }">{{ records.length }}</span>
               <span class="summary-drawer-scope-badge">{{ scopeLabel }}</span>
             </div>
@@ -512,16 +639,16 @@ onBeforeUnmount(() => {
           </div>
         </header>
 
-        <div class="summary-drawer-body" :aria-busy="loading">
+        <div ref="drawerBody" class="summary-drawer-body" :style="drawerBodyStyle" :aria-busy="loading">
           <p v-if="loading && !records.length" class="summary-drawer-state">
             <PhCircleNotch class="spin" :size="14" aria-hidden="true" />
-            <span>正在查找有交集的总结…</span>
+            <span>正在查找相关总结…</span>
           </p>
           <div v-else-if="!records.length" class="summary-drawer-empty">
-            <p class="summary-drawer-empty-title">暂无与 {{ scopeLabel }} 有交集的总结</p>
+            <p class="summary-drawer-empty-title">暂无与 {{ scopeLabel }} 相关的总结</p>
             <p class="summary-drawer-empty-hint">使用「AI 总结」或「直接总结」保存后，相关总结会展示在这里。</p>
           </div>
-          <ul v-else class="summary-drawer-list">
+          <ul v-else ref="drawerList" class="summary-drawer-list">
             <li
               v-for="entry in drawerItems"
               :key="entry.record.id"

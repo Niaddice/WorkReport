@@ -58,7 +58,7 @@ describe('themed button tooltip host', () => {
     wrapper = mount(ButtonTooltip, { attachTo: document.body })
     await hover(control)
     expect(dialog.querySelector('.button-tooltip')?.textContent).toContain('切换皮肤')
-    document.documentElement.dataset.skin = 'graphite'
+    document.documentElement.dataset.skin = 'nebula-aura'
     await nextTick()
     expect(dialog.querySelector('.button-tooltip')?.textContent).toContain('切换皮肤')
     wrapper.unmount()

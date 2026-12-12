@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { computed, nextTick, ref, type App, type Component } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import CalendarModuleSettings from '../src/components/moduleSettings/CalendarModuleSettings.vue'
@@ -8,6 +8,7 @@ import { cloneDatabaseSettings, DEFAULT_DATABASE_SETTINGS } from '../src/lib/dat
 import { emptyHolidayState, type HolidayState } from '../src/lib/holidays'
 import { cloneAppSettings, type AppSettings } from '../src/lib/settingsDraft'
 import { cloneGitSettings } from '../src/lib/useGit'
+import { clearMessages, messages } from '../src/lib/messages'
 import { MODULE_SETTINGS_CONTEXT, type ModuleSettingsContext } from '../src/modules/settingsContext'
 
 const wrappers: { unmount(): void }[] = []
@@ -21,8 +22,10 @@ beforeAll(() => {
   } as unknown as typeof ResizeObserver
 })
 
+beforeEach(() => clearMessages())
 afterEach(() => {
   wrappers.splice(0).forEach((wrapper) => wrapper.unmount())
+  clearMessages()
 })
 
 function bundle(): AppSettings {
@@ -128,7 +131,9 @@ describe('编辑模块设置', () => {
     await flushPromises()
     draft.value.ai.generationPreference = '字'.repeat(2001)
     await nextTick()
-    expect(wrapper.text()).toContain('日报润色提示词不能超过 2000 字。')
+    expect(messages.value.some((m) => m.tone === 'error' && m.text.includes('日报润色提示词不能超过 2000 字。'))).toBe(
+      true,
+    )
     expect(wrapper.vm.validate()).toBe(false)
   })
 

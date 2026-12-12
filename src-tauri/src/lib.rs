@@ -5,11 +5,9 @@ mod database;
 mod excel;
 mod file_rules;
 mod git;
-mod git_auth;
 mod git_client;
-mod git_credentials;
 mod git_install;
-mod github_auth;
+mod git_ops;
 mod holidays;
 mod icloud_backup;
 mod legacy_import;
@@ -765,7 +763,6 @@ async fn inspect_cloud_backup(
     settings: Option<database::Settings>,
 ) -> Result<cloud_backup::CloudBackupProbe, String> {
     ensure_store_initialized(&app, &state)?;
-    let cfg_dir = config_dir(&app)?;
     let (effective, local_modified_at, local_counts) = run_store(state.0.clone(), move |store| {
         let effective = effective_cloud_settings(store, settings, false)?;
         let (local_modified_at, local_counts) = store.local_backup_state()?;
@@ -846,14 +843,9 @@ async fn inspect_cloud_backup(
                     local_counts,
                 ));
             }
-            let token = match tokio::task::spawn_blocking({
-                let effective = effective.clone();
-                move || cloud_backup::resolve_github_token(&effective, &cfg_dir)
-            })
-            .await
-            {
-                Ok(Ok(token)) => token,
-                Ok(Err(reason)) => {
+            let token = match cloud_backup::resolve_github_token(&effective) {
+                Ok(token) => token,
+                Err(reason) => {
                     return Ok(unready_cloud_probe(
                         database::CloudProvider::Github,
                         reason,
@@ -861,7 +853,6 @@ async fn inspect_cloud_backup(
                         local_counts,
                     ));
                 }
-                Err(_) => return Err("读取 GitHub 凭据失败".into()),
             };
             let meta = cloud_backup::inspect_github_backup(&effective, &token).await?;
             Ok(ready_cloud_probe(
@@ -881,7 +872,6 @@ async fn backup_to_cloud(
     settings: Option<database::Settings>,
 ) -> Result<cloud_backup::CloudBackupResult, String> {
     ensure_store_initialized(&app, &state)?;
-    let cfg_dir = config_dir(&app)?;
     let (effective, provider) = with_store(&state, move |store| {
         let mut effective = effective_cloud_settings(store, settings, true)?;
         effective.cloud_backup_enabled = true;
@@ -928,12 +918,7 @@ async fn backup_to_cloud(
             })
         }
         database::CloudProvider::Github => {
-            let token = tokio::task::spawn_blocking({
-                let effective = effective.clone();
-                move || cloud_backup::resolve_github_token(&effective, &cfg_dir)
-            })
-            .await
-            .map_err(|_| "读取 GitHub 凭据失败".to_string())??;
+            let token = cloud_backup::resolve_github_token(&effective)?;
             let (bytes, counts) = run_store(state.0.clone(), |store| store.snapshot_bytes()).await?;
             let (filename, created_at, size) =
                 cloud_backup::upload_github_backup(&effective, &token, bytes).await?;
@@ -955,7 +940,6 @@ async fn restore_from_cloud(
     settings: Option<database::Settings>,
 ) -> Result<cloud_backup::CloudRestoreResult, String> {
     ensure_store_initialized(&app, &state)?;
-    let cfg_dir = config_dir(&app)?;
     let effective = with_store(&state, move |store| {
         let mut effective = effective_cloud_settings(store, settings, true)?;
         effective.cloud_backup_enabled = true;
@@ -980,12 +964,7 @@ async fn restore_from_cloud(
         database::CloudProvider::Webdav => cloud_backup::download_webdav_backup(&effective).await?,
         database::CloudProvider::Dropbox => cloud_backup::download_dropbox_backup(&effective).await?,
         database::CloudProvider::Github => {
-            let token = tokio::task::spawn_blocking({
-                let effective = effective.clone();
-                move || cloud_backup::resolve_github_token(&effective, &cfg_dir)
-            })
-            .await
-            .map_err(|_| "读取 GitHub 凭据失败".to_string())??;
+            let token = cloud_backup::resolve_github_token(&effective)?;
             cloud_backup::download_github_backup(&effective, &token).await?
         }
     };
@@ -1539,6 +1518,33 @@ async fn read_git_diff(
 }
 
 #[tauri::command]
+async fn read_git_commit_files(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    repository_id: String,
+    commit: String,
+) -> Result<Vec<git_client::CommitFile>, String> {
+    ensure_store_initialized(&app, &state)?;
+    let configuration = git_configuration(state.0.clone()).await?;
+    let result = git_client::commit_files(&configuration, &repository_id, &commit).await?;
+    validate_git_configuration(state.0.clone(), configuration).await?;
+    Ok(result)
+}
+
+#[tauri::command]
+async fn read_git_uncommitted_source(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    repository_id: String,
+) -> Result<git_client::UncommittedSource, String> {
+    ensure_store_initialized(&app, &state)?;
+    let configuration = git_configuration(state.0.clone()).await?;
+    let result = git_client::uncommitted_source(&configuration, &repository_id).await?;
+    validate_git_configuration(state.0.clone(), configuration).await?;
+    Ok(result)
+}
+
+#[tauri::command]
 async fn git_repository_action(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
@@ -1549,40 +1555,404 @@ async fn git_repository_action(
     let configuration = git_configuration(state.0.clone()).await?;
     let _guard = git_client::repository_lock(&configuration, &repository_id).await?;
     validate_git_configuration(state.0.clone(), configuration.clone()).await?;
-    let origins =
-        git_client::authentication_origins(&configuration, &repository_id, &request.operation).await?;
-    let storage = Arc::new(git_credentials::LocalStore(config_dir(&app)));
-    git_credentials::execute(request, storage, origins, |request, cached| {
-        let state = state.0.clone();
-        let configuration = configuration.clone();
-        let repository_id = repository_id.clone();
-        async move {
-            validate_git_configuration(state, configuration.clone()).await?;
-            git_client::action_with_credentials(&configuration, &repository_id, request, &cached).await
-        }
-    })
-    .await
+    git_client::action(&configuration, &repository_id, request).await
 }
 
 #[tauri::command]
-async fn list_git_credentials(
+async fn get_git_status(
     app: tauri::AppHandle,
-) -> Result<Vec<git_credentials::Metadata>, String> {
-    let directory = config_dir(&app)?;
-    tauri::async_runtime::spawn_blocking(move || git_credentials::list(&directory))
-        .await
-        .map_err(|_| "读取本机 Git 凭据失败")?
+    state: State<'_, AppState>,
+    repository_id: String,
+) -> Result<git_ops::GitStatusResult, String> {
+    ensure_store_initialized(&app, &state)?;
+    let configuration = git_configuration(state.0.clone()).await?;
+    let result = git_ops::get_git_status(&configuration, &repository_id).await?;
+    validate_git_configuration(state.0.clone(), configuration).await?;
+    Ok(result)
 }
 
 #[tauri::command]
-async fn forget_git_credential(
+async fn stage_files(
     app: tauri::AppHandle,
-    origin: Option<String>,
-) -> Result<(), String> {
-    let directory = config_dir(&app)?;
-    tauri::async_runtime::spawn_blocking(move || git_credentials::forget(&directory, origin.as_deref()))
-        .await
-        .map_err(|_| "清除本机 Git 凭据失败")?
+    state: State<'_, AppState>,
+    repository_id: String,
+    paths: Vec<String>,
+) -> Result<String, String> {
+    ensure_store_initialized(&app, &state)?;
+    let configuration = git_configuration(state.0.clone()).await?;
+    let _guard = git_client::repository_lock(&configuration, &repository_id).await?;
+    validate_git_configuration(state.0.clone(), configuration.clone()).await?;
+    git_ops::stage_files(&configuration, &repository_id, paths).await
+}
+
+#[tauri::command]
+async fn unstage_files(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    repository_id: String,
+    paths: Vec<String>,
+) -> Result<String, String> {
+    ensure_store_initialized(&app, &state)?;
+    let configuration = git_configuration(state.0.clone()).await?;
+    let _guard = git_client::repository_lock(&configuration, &repository_id).await?;
+    validate_git_configuration(state.0.clone(), configuration.clone()).await?;
+    git_ops::unstage_files(&configuration, &repository_id, paths).await
+}
+
+#[tauri::command]
+async fn rollback_files(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    repository_id: String,
+    paths: Vec<String>,
+) -> Result<String, String> {
+    ensure_store_initialized(&app, &state)?;
+    let configuration = git_configuration(state.0.clone()).await?;
+    let _guard = git_client::repository_lock(&configuration, &repository_id).await?;
+    validate_git_configuration(state.0.clone(), configuration.clone()).await?;
+    git_ops::rollback_files(&configuration, &repository_id, paths).await
+}
+
+#[tauri::command]
+async fn get_file_diff(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    repository_id: String,
+    path: String,
+    staged: bool,
+    commit: Option<String>,
+) -> Result<git_ops::FileDiffPayload, String> {
+    ensure_store_initialized(&app, &state)?;
+    let configuration = git_configuration(state.0.clone()).await?;
+    let result = git_ops::get_file_diff(
+        &configuration,
+        &repository_id,
+        &path,
+        staged,
+        commit.as_deref().unwrap_or(""),
+    )
+    .await?;
+    validate_git_configuration(state.0.clone(), configuration).await?;
+    Ok(result)
+}
+
+#[tauri::command]
+async fn stage_hunk(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    repository_id: String,
+    patch: String,
+) -> Result<String, String> {
+    ensure_store_initialized(&app, &state)?;
+    let configuration = git_configuration(state.0.clone()).await?;
+    let _guard = git_client::repository_lock(&configuration, &repository_id).await?;
+    validate_git_configuration(state.0.clone(), configuration.clone()).await?;
+    git_ops::apply_hunk(&configuration, &repository_id, "stageHunk", patch).await
+}
+
+#[tauri::command]
+async fn unstage_hunk(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    repository_id: String,
+    patch: String,
+) -> Result<String, String> {
+    ensure_store_initialized(&app, &state)?;
+    let configuration = git_configuration(state.0.clone()).await?;
+    let _guard = git_client::repository_lock(&configuration, &repository_id).await?;
+    validate_git_configuration(state.0.clone(), configuration.clone()).await?;
+    git_ops::apply_hunk(&configuration, &repository_id, "unstageHunk", patch).await
+}
+
+#[tauri::command]
+async fn rollback_hunk(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    repository_id: String,
+    patch: String,
+) -> Result<String, String> {
+    ensure_store_initialized(&app, &state)?;
+    let configuration = git_configuration(state.0.clone()).await?;
+    let _guard = git_client::repository_lock(&configuration, &repository_id).await?;
+    validate_git_configuration(state.0.clone(), configuration.clone()).await?;
+    git_ops::apply_hunk(&configuration, &repository_id, "discardHunk", patch).await
+}
+
+#[tauri::command]
+async fn commit_changes(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    repository_id: String,
+    message: String,
+    amend: bool,
+    no_verify: bool,
+    push: bool,
+) -> Result<git_ops::CommitResult, String> {
+    ensure_store_initialized(&app, &state)?;
+    let configuration = git_configuration(state.0.clone()).await?;
+    let _guard = git_client::repository_lock(&configuration, &repository_id).await?;
+    validate_git_configuration(state.0.clone(), configuration.clone()).await?;
+    git_ops::commit_changes(&configuration, &repository_id, message, amend, no_verify, push).await
+}
+
+#[tauri::command]
+async fn get_git_log(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    repository_id: String,
+    query: Option<git_ops::GitLogQuery>,
+) -> Result<git_ops::GitLogPage, String> {
+    ensure_store_initialized(&app, &state)?;
+    let configuration = git_configuration(state.0.clone()).await?;
+    let result = git_ops::get_git_log(&configuration, &repository_id, query.unwrap_or_default()).await?;
+    validate_git_configuration(state.0.clone(), configuration).await?;
+    Ok(result)
+}
+
+#[tauri::command]
+async fn get_commit_detail(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    repository_id: String,
+    commit: String,
+) -> Result<git_ops::GitCommitDetail, String> {
+    ensure_store_initialized(&app, &state)?;
+    let configuration = git_configuration(state.0.clone()).await?;
+    let result = git_ops::get_commit_detail(&configuration, &repository_id, &commit).await?;
+    validate_git_configuration(state.0.clone(), configuration).await?;
+    Ok(result)
+}
+
+#[tauri::command]
+async fn list_branches(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    repository_id: String,
+) -> Result<git_ops::GitBranchesResult, String> {
+    ensure_store_initialized(&app, &state)?;
+    let configuration = git_configuration(state.0.clone()).await?;
+    let result = git_ops::list_branches(&configuration, &repository_id).await?;
+    validate_git_configuration(state.0.clone(), configuration).await?;
+    Ok(result)
+}
+
+#[tauri::command]
+async fn checkout_branch(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    repository_id: String,
+    reference: String,
+) -> Result<String, String> {
+    ensure_store_initialized(&app, &state)?;
+    let configuration = git_configuration(state.0.clone()).await?;
+    let _guard = git_client::repository_lock(&configuration, &repository_id).await?;
+    validate_git_configuration(state.0.clone(), configuration.clone()).await?;
+    git_ops::checkout_branch(&configuration, &repository_id, reference).await
+}
+
+#[tauri::command]
+async fn create_branch(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    repository_id: String,
+    name: String,
+    start_point: Option<String>,
+    checkout: bool,
+) -> Result<String, String> {
+    ensure_store_initialized(&app, &state)?;
+    let configuration = git_configuration(state.0.clone()).await?;
+    let _guard = git_client::repository_lock(&configuration, &repository_id).await?;
+    validate_git_configuration(state.0.clone(), configuration.clone()).await?;
+    git_ops::create_branch(&configuration, &repository_id, name, start_point, checkout).await
+}
+
+#[tauri::command]
+async fn merge_branch(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    repository_id: String,
+    reference: String,
+    mode: Option<String>,
+) -> Result<String, String> {
+    ensure_store_initialized(&app, &state)?;
+    let configuration = git_configuration(state.0.clone()).await?;
+    let _guard = git_client::repository_lock(&configuration, &repository_id).await?;
+    validate_git_configuration(state.0.clone(), configuration.clone()).await?;
+    git_ops::merge_branch(&configuration, &repository_id, reference, mode).await
+}
+
+#[tauri::command]
+async fn rebase_branch(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    repository_id: String,
+    onto: Option<String>,
+    action_mode: Option<String>,
+) -> Result<String, String> {
+    ensure_store_initialized(&app, &state)?;
+    let configuration = git_configuration(state.0.clone()).await?;
+    let _guard = git_client::repository_lock(&configuration, &repository_id).await?;
+    validate_git_configuration(state.0.clone(), configuration.clone()).await?;
+    git_ops::rebase_branch(&configuration, &repository_id, onto, action_mode).await
+}
+
+#[tauri::command]
+async fn cherry_pick(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    repository_id: String,
+    commit: Option<String>,
+    action_mode: Option<String>,
+) -> Result<String, String> {
+    ensure_store_initialized(&app, &state)?;
+    let configuration = git_configuration(state.0.clone()).await?;
+    let _guard = git_client::repository_lock(&configuration, &repository_id).await?;
+    validate_git_configuration(state.0.clone(), configuration.clone()).await?;
+    git_ops::cherry_pick(&configuration, &repository_id, commit, action_mode).await
+}
+
+#[tauri::command]
+async fn delete_branch(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    repository_id: String,
+    name: String,
+    force: bool,
+) -> Result<String, String> {
+    ensure_store_initialized(&app, &state)?;
+    let configuration = git_configuration(state.0.clone()).await?;
+    let _guard = git_client::repository_lock(&configuration, &repository_id).await?;
+    validate_git_configuration(state.0.clone(), configuration.clone()).await?;
+    git_ops::delete_branch(&configuration, &repository_id, name, force).await
+}
+
+#[tauri::command]
+async fn rename_branch(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    repository_id: String,
+    old_name: String,
+    new_name: String,
+) -> Result<String, String> {
+    ensure_store_initialized(&app, &state)?;
+    let configuration = git_configuration(state.0.clone()).await?;
+    let _guard = git_client::repository_lock(&configuration, &repository_id).await?;
+    validate_git_configuration(state.0.clone(), configuration.clone()).await?;
+    git_ops::rename_branch(&configuration, &repository_id, old_name, new_name).await
+}
+
+#[tauri::command]
+async fn git_fetch(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    repository_id: String,
+    remote: Option<String>,
+    prune: bool,
+) -> Result<String, String> {
+    ensure_store_initialized(&app, &state)?;
+    let configuration = git_configuration(state.0.clone()).await?;
+    let _guard = git_client::repository_lock(&configuration, &repository_id).await?;
+    validate_git_configuration(state.0.clone(), configuration.clone()).await?;
+    git_ops::git_fetch(&configuration, &repository_id, remote, prune).await
+}
+
+#[tauri::command]
+async fn git_pull(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    repository_id: String,
+    rebase: bool,
+) -> Result<String, String> {
+    ensure_store_initialized(&app, &state)?;
+    let configuration = git_configuration(state.0.clone()).await?;
+    let _guard = git_client::repository_lock(&configuration, &repository_id).await?;
+    validate_git_configuration(state.0.clone(), configuration.clone()).await?;
+    git_ops::git_pull(&configuration, &repository_id, rebase).await
+}
+
+#[tauri::command]
+async fn git_push(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    repository_id: String,
+    force_with_lease: bool,
+    set_upstream: bool,
+) -> Result<String, String> {
+    ensure_store_initialized(&app, &state)?;
+    let configuration = git_configuration(state.0.clone()).await?;
+    let _guard = git_client::repository_lock(&configuration, &repository_id).await?;
+    validate_git_configuration(state.0.clone(), configuration.clone()).await?;
+    git_ops::git_push(&configuration, &repository_id, force_with_lease, set_upstream).await
+}
+
+#[tauri::command]
+async fn stash_save(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    repository_id: String,
+    message: Option<String>,
+    include_untracked: bool,
+) -> Result<String, String> {
+    ensure_store_initialized(&app, &state)?;
+    let configuration = git_configuration(state.0.clone()).await?;
+    let _guard = git_client::repository_lock(&configuration, &repository_id).await?;
+    validate_git_configuration(state.0.clone(), configuration.clone()).await?;
+    git_ops::stash_save(&configuration, &repository_id, message, include_untracked).await
+}
+
+#[tauri::command]
+async fn stash_list(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    repository_id: String,
+) -> Result<Vec<git_ops::GitStashEntry>, String> {
+    ensure_store_initialized(&app, &state)?;
+    let configuration = git_configuration(state.0.clone()).await?;
+    let result = git_ops::stash_list(&configuration, &repository_id).await?;
+    validate_git_configuration(state.0.clone(), configuration).await?;
+    Ok(result)
+}
+
+#[tauri::command]
+async fn stash_apply(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    repository_id: String,
+    reference: String,
+) -> Result<String, String> {
+    ensure_store_initialized(&app, &state)?;
+    let configuration = git_configuration(state.0.clone()).await?;
+    let _guard = git_client::repository_lock(&configuration, &repository_id).await?;
+    validate_git_configuration(state.0.clone(), configuration.clone()).await?;
+    git_ops::stash_apply(&configuration, &repository_id, reference).await
+}
+
+#[tauri::command]
+async fn stash_pop(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    repository_id: String,
+    reference: String,
+) -> Result<String, String> {
+    ensure_store_initialized(&app, &state)?;
+    let configuration = git_configuration(state.0.clone()).await?;
+    let _guard = git_client::repository_lock(&configuration, &repository_id).await?;
+    validate_git_configuration(state.0.clone(), configuration.clone()).await?;
+    git_ops::stash_pop(&configuration, &repository_id, reference).await
+}
+
+#[tauri::command]
+async fn stash_drop(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    repository_id: String,
+    reference: String,
+) -> Result<String, String> {
+    ensure_store_initialized(&app, &state)?;
+    let configuration = git_configuration(state.0.clone()).await?;
+    let _guard = git_client::repository_lock(&configuration, &repository_id).await?;
+    validate_git_configuration(state.0.clone(), configuration.clone()).await?;
+    git_ops::stash_drop(&configuration, &repository_id, reference).await
 }
 
 #[tauri::command]
@@ -1800,7 +2170,6 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .manage(ai::Runtime::default())
         .manage(GitCommitRuntime::default())
-        .manage(github_auth::Runtime::default())
         .manage(excel::Runtime::default())
         .manage(holidays::Runtime::default())
         .manage(AppState::default())
@@ -1865,15 +2234,38 @@ pub fn run() {
             read_git_repository,
             read_git_history,
             read_git_diff,
+            read_git_commit_files,
+            read_git_uncommitted_source,
             git_repository_action,
+            get_git_status,
+            stage_files,
+            unstage_files,
+            rollback_files,
+            get_file_diff,
+            stage_hunk,
+            unstage_hunk,
+            rollback_hunk,
+            commit_changes,
+            get_git_log,
+            get_commit_detail,
+            list_branches,
+            checkout_branch,
+            create_branch,
+            merge_branch,
+            rebase_branch,
+            cherry_pick,
+            delete_branch,
+            rename_branch,
+            git_fetch,
+            git_pull,
+            git_push,
+            stash_save,
+            stash_list,
+            stash_apply,
+            stash_pop,
+            stash_drop,
             git_install::detect_git,
             git_install::install_git,
-            github_auth::start_github_login,
-            github_auth::read_github_login,
-            github_auth::cancel_github_login,
-            github_auth::open_github_login_browser,
-            list_git_credentials,
-            forget_git_credential,
             generate_git_commit_message,
             cancel_git_commit_message,
             detect_ai_clis,

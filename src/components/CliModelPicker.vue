@@ -2,6 +2,7 @@
 import { computed, ref, useId, watch } from 'vue'
 import type { ProviderKind } from '../lib/ai'
 import { useCliModels } from '../lib/useCliModels'
+import { watchToast } from '../lib/messages'
 import AppSelect from './AppSelect.vue'
 
 const props = defineProps<{ modelValue: string; kind: ProviderKind; executable: string; disabled: boolean }>()
@@ -13,6 +14,11 @@ const { models, loading, error, queried, fetchModels } = useCliModels(() => ({
   kind: props.kind,
   executable: props.executable,
 }))
+watchToast(
+  () => error.value,
+  (text) => ({ tone: 'error', text }),
+  { immediate: true, dismissOnClear: true },
+)
 const currentListed = computed(() => models.value.some((model) => model.id === props.modelValue))
 const modelOptions = computed(() => [
   { value: '', label: '使用 CLI 默认模型' },
@@ -91,8 +97,7 @@ async function fetch() {
         >
       </div>
       <Transition name="status-fade" mode="out-in">
-        <p v-if="error" key="error" class="model-picker-error" role="alert">{{ error }}</p>
-        <p v-else-if="loading" key="loading" class="field-hint" role="status">正在获取 CLI 模型列表…</p>
+        <p v-if="loading" key="loading" class="field-hint" role="status">正在获取 CLI 模型列表…</p>
         <p v-else-if="queried" key="queried" class="field-hint" role="status">
           {{
             models.length

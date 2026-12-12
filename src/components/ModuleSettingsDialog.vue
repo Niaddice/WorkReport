@@ -8,7 +8,6 @@ import {
   PhFolder,
   PhGearSix,
   PhGitBranch,
-  PhKey,
   PhSliders,
   PhSlidersHorizontal,
   PhSparkle,
@@ -23,6 +22,7 @@ import type { HolidayState } from '../lib/holidays'
 import type { GlobalSettingsSection } from '../lib/settingsSections'
 import { createSurfaceMotion } from '../lib/surfaceMotion'
 import type { WindowMotionRect } from '../lib/windowMotion'
+import { watchToast } from '../lib/messages'
 import SettingsLeaveDialog from './SettingsLeaveDialog.vue'
 
 const props = defineProps<{
@@ -95,20 +95,6 @@ const MODULE_SECTIONS_CONFIG: Record<string, ModuleSectionItem[]> = {
       targetId: 'git-repositories-heading',
     },
     {
-      id: 'git-prompt',
-      title: '提交说明',
-      desc: 'AI 提交说明与风格预设',
-      icon: PhSparkle,
-      targetId: 'prompt-title',
-    },
-    {
-      id: 'git-credentials',
-      title: '认证凭据',
-      desc: 'GitHub 账号与本机凭据',
-      icon: PhKey,
-      targetId: 'git-auth-heading',
-    },
-    {
       id: 'git-advanced',
       title: '高级设置',
       desc: 'Git 程序执行路径',
@@ -156,7 +142,6 @@ const backdrop = ref<HTMLElement>()
 const closeButton = ref<HTMLButtonElement>()
 const body = ref<HTMLElement>()
 const content = ref<{ validate?: () => boolean; focusInvalid?: () => void }>()
-const localError = ref('')
 type CloseTarget = 'settings' | 'close'
 type PendingAction = { kind: 'close'; target: CloseTarget } | { kind: 'global'; section: GlobalSettingsSection }
 const pendingAction = ref<PendingAction | null>(null)
@@ -186,7 +171,6 @@ function afterLeave() {
   pendingAction.value = null
   leaveError.value = ''
   void leaveDialog.value?.close()
-  localError.value = ''
   const focused = document.activeElement
   if (
     !document.querySelector('dialog[open]:not(.is-inline)') &&
@@ -244,8 +228,6 @@ const sectionDirty = computed<Record<string, boolean>>(() => {
 
     // Git
     'git-repositories': differs(current.git.repositories, baseline.git.repositories),
-    'git-prompt': (current.git.commitPrompt ?? '') !== (baseline.git.commitPrompt ?? ''),
-    'git-credentials': false,
     'git-advanced': current.git.executable !== baseline.git.executable,
 
     // Excel
@@ -310,8 +292,15 @@ function onBodyScroll() {
 }
 
 const busy = computed(() => props.busy || saving.value)
-const statusError = computed(() => props.error || localError.value || draftError.value)
 const aiReady = computed(() => aiSettingsReady(draft.value.ai))
+watchToast(
+  () => props.error || draftError.value,
+  (text) => ({ tone: 'error', text }),
+  {
+    immediate: true,
+    dismissOnClear: true,
+  },
+)
 
 function openLeaveConfirm(action: PendingAction) {
   if (pendingAction.value) return
@@ -361,10 +350,8 @@ async function confirmDiscard() {
 }
 /** 校验并保存草稿；校验失败时聚焦到出错的设置项。 */
 async function commitDraft(): Promise<boolean> {
-  localError.value = ''
   const valid = content.value?.validate?.() ?? true
   if (!valid) {
-    localError.value = '请检查标出的设置项后重试。'
     await nextTick()
     content.value?.focusInvalid?.()
     return false
@@ -381,7 +368,6 @@ async function confirmSave() {
     if (!valid) {
       // 回到编辑界面，让用户修正标出的设置项。
       pendingAction.value = null
-      localError.value = '请检查标出的设置项后重试。'
       await leaveDialog.value?.close()
       await nextTick()
       content.value?.focusInvalid?.()
@@ -432,7 +418,6 @@ watch(
       pendingAction.value = null
       leaveError.value = ''
       void leaveDialog.value?.close()
-      localError.value = ''
       displayedModule.value = props.module
       if (!definition.value) {
         emit('close')
@@ -599,12 +584,11 @@ defineExpose({ requestClose, unchanged, isOpen: () => props.visible, navigateToS
           <footer class="module-settings-footer">
             <div
               class="module-settings-status"
-              :class="{ 'has-changes': (savable || !unchanged) && !unchanged, 'has-error': !!statusError }"
+              :class="{ 'has-changes': (savable || !unchanged) && !unchanged }"
               aria-live="polite"
               aria-atomic="true"
             >
-              <p v-if="statusError" class="settings-error" role="alert">{{ statusError }}</p>
-              <p v-else-if="saving">正在保存设置…</p>
+              <p v-if="saving">正在保存设置…</p>
               <p v-else-if="busy">正在读取设置…</p>
               <p v-else-if="!savable && unchanged">同步后立即生效，无需保存。</p>
               <p v-else-if="!unchanged">有未保存的修改</p>

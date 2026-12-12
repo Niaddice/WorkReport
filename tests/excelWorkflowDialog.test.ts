@@ -52,13 +52,17 @@ describe('Excel two-step generation dialog', () => {
   })
 
   it('requires nonempty confirmed content and keeps failed filling editable in one place', async () => {
+    const { clearMessages, messages } = await import('../src/lib/messages')
+    clearMessages()
     const wrapper = dialog({ configuring: false, reviewingContent: true, content: '  ' })
     expect(wrapper.get('.excel-confirm-content').attributes('disabled')).toBeDefined()
-    expect(wrapper.get('[role="alert"]').text()).toContain('请保留需要填入 Excel 的报告内容')
+    expect(messages.value.some((m) => m.tone === 'error' && m.text.includes('请保留需要填入 Excel 的报告内容'))).toBe(
+      true,
+    )
     await wrapper.setProps({ content: '项目 A：完成验收。', error: '模板填充失败，请重试' })
-    expect(wrapper.findAll('[role="alert"]')).toHaveLength(1)
-    expect(wrapper.get('[role="alert"]').text()).toBe('模板填充失败，请重试')
+    expect(messages.value.filter((m) => m.tone === 'error').map((m) => m.text)).toEqual(['模板填充失败，请重试'])
     expect(wrapper.find('.excel-generation-progress').exists()).toBe(false)
+    clearMessages()
     expect(wrapper.get<HTMLTextAreaElement>('#excel-confirmed-content').element.value).toBe('项目 A：完成验收。')
     expect(wrapper.get('.excel-confirm-content').attributes('disabled')).not.toBe('true')
     await wrapper.get('.excel-confirm-content').trigger('click')

@@ -105,19 +105,11 @@ export interface LayoutMetrics {
   gap: number
 }
 
-/** 用户保存的布局快照：名字 + 布局树。 */
-export interface SavedLayout {
-  name: string
-  layout: Layout
-}
-
 /** 与 Rust 侧 ui::Preferences 对应的工作空间界面偏好。 */
 export interface UiPreferences {
   /** 模块板的分栏布局树。 */
   layout: Layout
   skin: SkinId
-  /** 用户保存的布局快照，随界面偏好一起持久化。 */
-  savedLayouts: SavedLayout[]
 }
 
 export const MAX_MODULES = 12

@@ -2,6 +2,7 @@
 import { computed, ref, useId } from 'vue'
 import { useAiModels } from '../lib/useAiModels'
 import type { ProviderKind } from '../lib/ai'
+import { watchToast } from '../lib/messages'
 import AppSelect from './AppSelect.vue'
 
 const props = defineProps<{
@@ -19,6 +20,11 @@ const { models, loading, error, queried, fetchModels } = useAiModels(() => ({
   apiKey: props.apiKey,
   kind: props.kind,
 }))
+watchToast(
+  () => error.value,
+  (text) => ({ tone: 'error', text }),
+  { immediate: true, dismissOnClear: true },
+)
 const currentListed = computed(() => models.value.some((model) => model.id === props.modelValue))
 const modelOptions = computed(() => [
   { value: '', label: '请选择模型', disabled: true },
@@ -83,8 +89,7 @@ async function fetch() {
         >
       </div>
       <Transition name="status-fade" mode="out-in">
-        <p v-if="error" key="error" class="model-picker-error" role="alert">{{ error }}</p>
-        <p v-else-if="loading" key="loading" class="field-hint" role="status">正在获取可用模型列表…</p>
+        <p v-if="loading" key="loading" class="field-hint" role="status">正在获取可用模型列表…</p>
         <p v-else-if="queried" key="queried" class="field-hint" role="status">
           {{
             models.length

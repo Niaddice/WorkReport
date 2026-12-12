@@ -14,7 +14,6 @@ import {
   type ModuleId,
   type ModulePlacement,
   type Rect,
-  type SavedLayout,
   type SplitDirection,
   type UiPreferences,
 } from './types'
@@ -31,9 +30,6 @@ const MAX_SPLIT_RATIO = 0.99
 const DEFAULT_SPLIT_RATIO = 0.5
 /** 归一化新布局时的递归深度上限；合法布局最多 MAX_MODULES 个叶子，远达不到该深度。 */
 const MAX_LAYOUT_DEPTH = MAX_MODULES
-/** 保存布局的数量上限与名称长度上限（按字符数），与 Rust 侧保持一致。 */
-export const MAX_SAVED_LAYOUTS = 20
-export const MAX_LAYOUT_NAME_CHARS = 50
 
 /** 新工作空间默认左右分栏：日历在左、日报在右。 */
 export const DEFAULT_UI_PREFERENCES: UiPreferences = {
@@ -45,7 +41,6 @@ export const DEFAULT_UI_PREFERENCES: UiPreferences = {
     second: { type: 'leaf', id: 'editor' },
   },
   skin: DEFAULT_SKIN,
-  savedLayouts: [],
 }
 
 /** 统一夹紧分栏比例，保证拖动、迁移与持久化后的比例始终可用。 */
@@ -70,12 +65,11 @@ function cloneLayout(layout: Layout): Layout {
   return createSplit(layout.direction, layout.ratio, cloneLayout(layout.first), cloneLayout(layout.second))
 }
 
-/** 深拷贝界面偏好；布局树与保存的布局快照逐层复制，调用方修改结果不会污染默认值或原对象。 */
+/** 深拷贝界面偏好；布局树逐层复制，调用方修改结果不会污染默认值或原对象。 */
 export function cloneUiPreferences(value: UiPreferences): UiPreferences {
   return {
     layout: cloneLayout(value.layout),
     skin: value.skin,
-    savedLayouts: value.savedLayouts.map((saved) => ({ name: saved.name, layout: cloneLayout(saved.layout) })),
   }
 }
 
@@ -208,32 +202,12 @@ function buildLegacyLayout(ids: ModuleId[], columns: 1 | 2): LayoutNode {
 export function normalizeUiPreferences(value: unknown): UiPreferences {
   const raw = value && typeof value === 'object' ? (value as Record<string, unknown>) : {}
   const skin = normalizeSkin(raw.skin)
-  const savedLayouts = normalizeSavedLayouts(raw.savedLayouts)
   const layout = normalizeLayout(raw.layout)
-  if (layout) return { layout, skin, savedLayouts }
+  if (layout) return { layout, skin }
   const modules = collectModuleIds(raw.modules)
   const legacyIds = modules.length ? modules : collectModuleIds(raw.order)
-  if (!legacyIds.length) return { layout: cloneLayout(DEFAULT_UI_PREFERENCES.layout), skin, savedLayouts }
-  return { layout: buildLegacyLayout(legacyIds, legacyColumns(raw)), skin, savedLayouts }
-}
-
-/** 归一化保存的布局快照：过滤空名、超长名、重复名与非法布局树。 */
-function normalizeSavedLayouts(value: unknown): SavedLayout[] {
-  if (!Array.isArray(value)) return []
-  const result: SavedLayout[] = []
-  const seen = new Set<string>()
-  for (const item of value) {
-    if (!item || typeof item !== 'object') continue
-    const candidate = item as { name?: unknown; layout?: unknown }
-    const name = typeof candidate.name === 'string' ? candidate.name.trim() : ''
-    if (!name || [...name].length > MAX_LAYOUT_NAME_CHARS || seen.has(name)) continue
-    const layout = normalizeLayout(candidate.layout)
-    if (!layout) continue
-    seen.add(name)
-    result.push({ name, layout })
-    if (result.length >= MAX_SAVED_LAYOUTS) break
-  }
-  return result
+  if (!legacyIds.length) return { layout: cloneLayout(DEFAULT_UI_PREFERENCES.layout), skin }
+  return { layout: buildLegacyLayout(legacyIds, legacyColumns(raw)), skin }
 }
 
 /** 按视觉顺序（先 first 再 second）展平布局树，得到模块板上的模块顺序。 */

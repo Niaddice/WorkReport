@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
-import { DOMWrapper, flushPromises, mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import dayjs from 'dayjs'
 
 const { nativeRuntime, ipcInvoke } = vi.hoisted(() => ({
@@ -270,7 +270,7 @@ describe('journal history routing', () => {
     const platform = vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Win32')
     const { wrapper, input } = await mountHistoryApp()
     try {
-      const dialog = wrapper.get<HTMLDialogElement>('.layout-dialog')
+      const dialog = wrapper.get<HTMLDialogElement>('.skin-dialog')
       dialog.element.showModal()
       await input.trigger('keydown', { key: 'z', ctrlKey: true })
       expect(input.element.value).toBe('本次编辑')
@@ -409,7 +409,7 @@ describe('calendar month cells', () => {
 })
 
 describe('function rail', () => {
-  it('offers the workspace actions including the module layout entry', async () => {
+  it('offers the workspace actions without the removed refresh and layout entries', async () => {
     const wrapper = mount(AppRail, { props: { disabled: false, active: [] } })
     const buttons = wrapper.findAll('.rail-button')
     expect(buttons.map((button) => button.attributes('aria-label'))).toEqual([
@@ -418,20 +418,18 @@ describe('function rail', () => {
       '数据概览',
       '总结',
       'Git',
-      '布局',
       '切换皮肤',
-      '刷新',
       '设置',
     ])
     expect(wrapper.find('[aria-label="工作空间目录"]').exists()).toBe(false)
+    expect(wrapper.find('[aria-label="布局"]').exists()).toBe(false)
+    expect(wrapper.find('[aria-label="刷新"]').exists()).toBe(false)
 
-    for (const label of ['日历', '数据概览', '布局', '切换皮肤', '刷新', '设置']) {
+    for (const label of ['日历', '数据概览', '切换皮肤', '设置']) {
       await wrapper.get(`[aria-label="${label}"]`).trigger('click')
     }
     expect(wrapper.emitted('module')).toEqual([['calendar'], ['overview']])
-    expect(wrapper.emitted('layout')).toHaveLength(1)
     expect(wrapper.emitted('skin')).toHaveLength(1)
-    expect(wrapper.emitted('refresh')).toHaveLength(1)
     expect(wrapper.emitted('settings')).toHaveLength(1)
     // 设置固定在侧边栏最下方。
     expect(wrapper.find('.rail-bottom .rail-button').attributes('aria-label')).toBe('设置')
@@ -447,42 +445,26 @@ describe('function rail', () => {
     wrapper.unmount()
   })
 
-  it('opens the module menu from the keyboard and restores focus when dismissed', async () => {
+  it('toggles module open/close directly on click without context menus or hold rings', async () => {
     const wrapper = mount(AppRail, {
-      props: { disabled: false, active: ['calendar', 'editor'] },
+      props: { disabled: false, active: ['calendar'] },
       attachTo: document.body,
     })
     try {
       const calendar = wrapper.get<HTMLButtonElement>('[aria-label="日历"]')
-      calendar.element.focus()
+      const editor = wrapper.get<HTMLButtonElement>('[aria-label="编辑"]')
+      expect(calendar.attributes('aria-pressed')).toBe('true')
+      expect(editor.attributes('aria-pressed')).toBe('false')
+
+      await calendar.trigger('contextmenu')
       await calendar.trigger('keydown', { key: 'F10', shiftKey: true })
-      await flushPromises()
-      const menu = new DOMWrapper(document.body.querySelector<HTMLElement>('.module-context-menu')!)
-      expect(menu.attributes('aria-label')).toBe('模块操作')
-      expect(document.activeElement).toBe(menu.get('button').element)
-      expect(calendar.attributes('aria-expanded')).toBe('true')
-      await wrapper.setProps({ active: ['calendar', 'editor'] })
-      expect(document.querySelector('.module-context-menu')).toBe(menu.element)
-      await menu.trigger('keydown', { key: 'Escape' })
       expect(document.querySelector('.module-context-menu')).toBeNull()
-      expect(document.activeElement).toBe(calendar.element)
-      expect(wrapper.emitted('module')).toBeUndefined()
-      expect(wrapper.emitted('remove')).toBeUndefined()
+      expect(document.querySelector('.rail-hold-progress')).toBeNull()
 
-      await wrapper.setProps({ active: ['calendar'] })
-      await calendar.trigger('keydown', { key: 'ContextMenu' })
-      await flushPromises()
-      const lastModuleMenu = new DOMWrapper(document.body.querySelector<HTMLElement>('.module-context-menu')!)
-      expect(lastModuleMenu.get('button').attributes('disabled')).toBeUndefined()
-      expect(document.activeElement).toBe(lastModuleMenu.get('button').element)
-      await lastModuleMenu.trigger('keydown', { key: 'Escape' })
-      expect(document.activeElement).toBe(calendar.element)
-
-      await calendar.trigger('contextmenu')
-      await wrapper.setProps({ disabled: true })
-      expect(document.querySelector('.module-context-menu')).toBeNull()
-      await calendar.trigger('contextmenu')
-      expect(document.querySelector('.module-context-menu')).toBeNull()
+      await calendar.trigger('click')
+      await editor.trigger('click')
+      expect(wrapper.emitted('remove')).toEqual([['calendar']])
+      expect(wrapper.emitted('module')).toEqual([['editor']])
     } finally {
       wrapper.unmount()
     }
@@ -501,7 +483,6 @@ describe('layout preferences', () => {
     expect(normalizeUiPreferences({ layout: tree, skin: 'default' })).toEqual({
       layout: tree,
       skin: 'default',
-      savedLayouts: [],
     })
     // 旧 schema 会迁移成树，不再以 columns/modules 出现在运行时模型中。
     const migrated = normalizeUiPreferences({

@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { PhFileText } from '@phosphor-icons/vue'
 import { createDialogMotion } from '../lib/dialogMotion'
+import { watchToast } from '../lib/messages'
 
 const props = defineProps<{
   kind: 'reload' | 'restore'
@@ -12,6 +13,11 @@ const props = defineProps<{
 const emit = defineEmits<{ confirm: []; cancel: [] }>()
 const dialog = ref<HTMLDialogElement>()
 const motion = createDialogMotion(() => dialog.value)
+watchToast(
+  () => props.error,
+  (text) => ({ tone: 'error', text }),
+  { immediate: true, dismissOnClear: true },
+)
 const title = computed(() => (props.kind === 'restore' ? '恢复润色前的原文？' : '重新载入数据库内容？'))
 function open() {
   motion.open()
@@ -45,7 +51,6 @@ onBeforeUnmount(() => motion.dispose())
         storageMode === 'database' ? '数据库中的内容' : '磁盘文件'
       }}替换。<br />请先复制需要保留的草稿。
     </p>
-    <p v-if="error" class="error-text dialog-error" role="alert">{{ error }}</p>
     <div class="dialog-actions">
       <md-text-button
         class="dialog-button dialog-button-secondary"

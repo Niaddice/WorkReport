@@ -1,6 +1,5 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { ref } from 'vue'
-import { DEFAULT_RAIL_HOLD_MS, normalizeRailHoldMs } from './railHoldSettings'
 
 export const APPEARANCE_SCALES = [80, 90, 100, 110, 120] as const
 export const DEFAULT_APPEARANCE_SCALE = 100
@@ -19,8 +18,6 @@ export const DEFAULT_MODULE_TOOLS_MODE: ModuleToolsMode = 'header'
 export interface AppearanceSettings {
   scale: number
   rail: RailSide
-  railHoldDelayMs?: number
-  railHoldDurationMs?: number
   moduleToolsMode?: ModuleToolsMode
 }
 
@@ -29,8 +26,6 @@ export function normalizeAppearanceSettings(value: unknown): Required<Appearance
   return {
     scale: readScale(settings),
     rail: readRail(settings),
-    railHoldDelayMs: normalizeRailHoldMs(settings.railHoldDelayMs),
-    railHoldDurationMs: normalizeRailHoldMs(settings.railHoldDurationMs),
     moduleToolsMode: readModuleToolsMode(settings),
   }
 }
@@ -67,20 +62,26 @@ async function readSettings(): Promise<AppearanceSettings> {
   if (isTauri()) return invoke<AppearanceSettings>('load_appearance_settings')
   const saved = globalThis.localStorage.getItem(APPEARANCE_STORAGE_KEY)
   if (!saved)
-    return { scale: DEFAULT_APPEARANCE_SCALE, rail: DEFAULT_RAIL_SIDE, moduleToolsMode: DEFAULT_MODULE_TOOLS_MODE }
+    return {
+      scale: DEFAULT_APPEARANCE_SCALE,
+      rail: DEFAULT_RAIL_SIDE,
+      moduleToolsMode: DEFAULT_MODULE_TOOLS_MODE,
+    }
   try {
     const parsed: unknown = JSON.parse(saved)
     return normalizeAppearanceSettings(parsed)
   } catch {
-    return { scale: DEFAULT_APPEARANCE_SCALE, rail: DEFAULT_RAIL_SIDE, moduleToolsMode: DEFAULT_MODULE_TOOLS_MODE }
+    return {
+      scale: DEFAULT_APPEARANCE_SCALE,
+      rail: DEFAULT_RAIL_SIDE,
+      moduleToolsMode: DEFAULT_MODULE_TOOLS_MODE,
+    }
   }
 }
 
 export function useAppearance() {
   const scale = ref<number>(DEFAULT_APPEARANCE_SCALE)
   const rail = ref<RailSide>(DEFAULT_RAIL_SIDE)
-  const railHoldDelayMs = ref(DEFAULT_RAIL_HOLD_MS)
-  const railHoldDurationMs = ref(DEFAULT_RAIL_HOLD_MS)
   const moduleToolsMode = ref<ModuleToolsMode>(DEFAULT_MODULE_TOOLS_MODE)
   const loading = ref(false)
   const error = ref('')
@@ -98,8 +99,6 @@ export function useAppearance() {
         if (scope === currentScope) {
           scale.value = readScale(settings)
           rail.value = readRail(settings)
-          railHoldDelayMs.value = settings.railHoldDelayMs
-          railHoldDurationMs.value = settings.railHoldDurationMs
           moduleToolsMode.value = settings.moduleToolsMode
         }
         return scope === currentScope
@@ -122,8 +121,6 @@ export function useAppearance() {
     loadTask = undefined
     scale.value = DEFAULT_APPEARANCE_SCALE
     rail.value = DEFAULT_RAIL_SIDE
-    railHoldDelayMs.value = DEFAULT_RAIL_HOLD_MS
-    railHoldDurationMs.value = DEFAULT_RAIL_HOLD_MS
     moduleToolsMode.value = DEFAULT_MODULE_TOOLS_MODE
     error.value = ''
     return load()
@@ -136,8 +133,6 @@ export function useAppearance() {
     loadTask = undefined
     scale.value = readScale(value)
     rail.value = readRail(value)
-    railHoldDelayMs.value = settings.railHoldDelayMs
-    railHoldDurationMs.value = settings.railHoldDurationMs
     moduleToolsMode.value = settings.moduleToolsMode
     loading.value = false
     error.value = ''
@@ -146,8 +141,6 @@ export function useAppearance() {
   return {
     scale,
     rail,
-    railHoldDelayMs,
-    railHoldDurationMs,
     moduleToolsMode,
     loading,
     error,

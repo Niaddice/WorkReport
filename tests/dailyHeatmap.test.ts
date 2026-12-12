@@ -6,6 +6,7 @@ import dayjs from 'dayjs'
 import DailyHeatmap from '../src/components/DailyHeatmap.vue'
 import OverviewModule from '../src/components/modules/OverviewModule.vue'
 import { api, type DailyActivity, type Entry } from '../src/lib/workspace'
+import { clearMessages, messages } from '../src/lib/messages'
 import { MODULE_CONTEXT, type ModuleContext } from '../src/modules/context'
 
 vi.mock('../src/lib/workspace', () => ({ api: { dailyActivity: vi.fn() } }))
@@ -14,9 +15,11 @@ const entry = (date: string): Entry => ({ date, filename: `${date}.md`, format: 
 
 beforeEach(() => {
   vi.mocked(api.dailyActivity).mockReset().mockResolvedValue([])
+  clearMessages()
 })
 afterEach(() => {
   wrappers.splice(0).forEach((wrapper) => wrapper.unmount())
+  clearMessages()
   vi.unstubAllGlobals()
 })
 
@@ -249,7 +252,7 @@ describe('daily report heatmap', () => {
     vi.mocked(api.dailyActivity).mockRejectedValue(new Error('统计不可用'))
     const wrapper = heatmap([entry('20261101')])
     await flushPromises()
-    expect(wrapper.get('[role="status"]').text()).toContain('仍显示记录日期')
+    expect(messages.value.some((m) => m.tone === 'warning' && m.text.includes('仍显示记录日期'))).toBe(true)
     expect(cell(wrapper, '20261101').attributes('aria-label')).toContain('已记录，字数暂不可用')
     await wrapper.setProps({ today: '20261102' })
     await flushPromises()

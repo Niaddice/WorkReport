@@ -12,6 +12,7 @@ import {
 import { createDialogMotion } from '../lib/dialogMotion'
 import { api, type Entry } from '../lib/workspace'
 import { searchSettings, SETTING_SEARCH_ENTRIES, type SettingSearchTarget } from '../lib/settingsSearch'
+import { watchToast } from '../lib/messages'
 
 export type SearchItemKind = 'journal' | 'summary' | 'setting'
 
@@ -55,6 +56,15 @@ const activeIndex = ref(0)
 
 let debounceTimer: ReturnType<typeof setTimeout> | undefined
 let searchRevision = 0
+
+watchToast(
+  () => error.value,
+  (text) => ({ tone: 'error', text: `搜索失败：${text}` }),
+  {
+    immediate: true,
+    dismissOnClear: true,
+  },
+)
 
 function formatDateTitle(date: string): string {
   if (date.length === 8) {
@@ -280,6 +290,7 @@ function open() {
 
 function close() {
   clearTimeout(debounceTimer)
+  error.value = ''
   return motion.close()
 }
 
@@ -383,8 +394,7 @@ onBeforeUnmount(() => {
       </header>
 
       <div ref="listRef" class="search-results-body" role="listbox" aria-label="检索结果列表">
-        <p v-if="error" class="search-empty-state is-error" role="alert">{{ error }}</p>
-        <p v-else-if="!filteredItems.length && !loading" class="search-empty-state">
+        <p v-if="!filteredItems.length && !loading" class="search-empty-state">
           {{ isSearching ? '没有找到匹配的设置、日报或总结' : '当前数据库还没有可展示的记录' }}
         </p>
         <ul v-else class="search-result-list">
@@ -603,10 +613,6 @@ onBeforeUnmount(() => {
   text-align: center;
   color: var(--skin-text-muted);
   font-size: var(--text-body);
-}
-
-.search-empty-state.is-error {
-  color: var(--skin-danger, #c62828);
 }
 
 .search-result-list {

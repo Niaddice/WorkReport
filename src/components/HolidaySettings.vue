@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import dayjs from 'dayjs'
 import { PhArrowClockwise, PhCalendarCheck } from '@phosphor-icons/vue'
 import type { HolidayState } from '../lib/holidays'
+import { watchToast } from '../lib/messages'
 import AppSelect from './AppSelect.vue'
 
 const props = defineProps<{
@@ -43,6 +44,14 @@ const daysOff = computed(() => record.value?.days.filter((day) => day.isOffDay).
 const workdays = computed(() => record.value?.days.filter((day) => !day.isOffDay).length ?? 0)
 const status = computed(() =>
   props.loading ? '正在读取…' : failure.value ? '上次同步失败' : record.value ? '已同步到日历' : '尚未同步',
+)
+watchToast(
+  () => props.error || failure.value?.message || '',
+  (text) => ({ tone: 'error', text }),
+  {
+    immediate: true,
+    dismissOnClear: true,
+  },
 )
 function formatTime(value: string) {
   return dayjs(value).format('YYYY 年 M 月 D 日 HH:mm')
@@ -99,10 +108,6 @@ function formatTime(value: string) {
         <p v-else>同步后，日历会显示放假与调休上班安排。</p>
       </div>
     </div>
-    <Transition name="status-fade" mode="out-in">
-      <p v-if="error" key="error" class="settings-error" role="alert">{{ error }}</p>
-      <p v-else-if="failure" :key="failure.attemptedAt" class="settings-error" role="alert">{{ failure.message }}</p>
-    </Transition>
     <div class="settings-details-list">
       <div v-if="record">
         <strong>最近成功同步</strong><span>{{ formatTime(record.syncedAt) }}</span>

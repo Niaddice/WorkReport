@@ -458,7 +458,7 @@ describe('module settings entry in module title bars', () => {
       await dialog.get('.module-settings-save').trigger('click')
       await flushPromises()
       expect(saveCalls()).toHaveLength(0)
-      expect(dialog.text()).toContain('请检查标出的设置项后重试')
+      expect(wrapper.findAll('.app-message').some((m) => m.classes().includes('is-error'))).toBe(true)
 
       const fields = dialog.findAll('.git-repository-form input')
       await fields[0]!.setValue('项目仓库')
@@ -579,7 +579,7 @@ describe('module settings entry in module title bars', () => {
       await flushPromises()
       expect(saveCalls()).toHaveLength(0)
       expect(dialog.isVisible()).toBe(true)
-      expect(dialog.text()).toContain(error)
+      expect(wrapper.findAll('.app-message').some((m) => m.text().includes(error))).toBe(true)
     } finally {
       wrapper.unmount()
     }
@@ -627,11 +627,9 @@ describe('module settings entry in module title bars', () => {
       await openModuleSettings(wrapper, 'git')
       expect(dialog.get('.module-settings-sidebar-title').text()).toBe('Git 设置')
       const gitNavItems = dialog.findAll('.module-settings-nav-item')
-      expect(gitNavItems.length).toBe(4)
+      expect(gitNavItems.length).toBe(2)
       expect(gitNavItems[0]!.text()).toContain('本地仓库')
-      expect(gitNavItems[1]!.text()).toContain('提交说明')
-      expect(gitNavItems[2]!.text()).toContain('认证凭据')
-      expect(gitNavItems[3]!.text()).toContain('高级设置')
+      expect(gitNavItems[1]!.text()).toContain('高级设置')
       await dialog.get('.module-settings-close').trigger('click')
       await flushPromises()
 

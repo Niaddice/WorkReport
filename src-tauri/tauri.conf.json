@@ -14,13 +14,12 @@
       {
         "label": "main",
         "title": "WorkReport",
-        "titleBarStyle": "Overlay",
-        "hiddenTitle": true,
+        "decorations": false,
+        "transparent": true,
         "width": 1320,
         "height": 880,
         "minWidth": 960,
-        "minHeight": 680,
-        "backgroundColor": "#f8fafd"
+        "minHeight": 680
       }
     ],
     "security": {

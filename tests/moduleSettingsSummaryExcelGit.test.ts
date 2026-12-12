@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { computed, nextTick, ref, type Component } from 'vue'
 import SummaryModuleSettings from '../src/components/moduleSettings/SummaryModuleSettings.vue'
@@ -10,14 +10,17 @@ import { cloneAppSettings, type AppSettings } from '../src/lib/settingsDraft'
 import { cloneGitSettings } from '../src/lib/useGit'
 import { cloneDatabaseSettings, DEFAULT_DATABASE_SETTINGS } from '../src/lib/database'
 import { emptyHolidayState } from '../src/lib/holidays'
+import { clearMessages, messages } from '../src/lib/messages'
 
 const { openDialog } = vi.hoisted(() => ({ openDialog: vi.fn() }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(), isTauri: () => true }))
 vi.mock('@tauri-apps/plugin-dialog', () => ({ open: openDialog }))
 
 const wrappers: { unmount(): void }[] = []
+beforeEach(() => clearMessages())
 afterEach(() => {
   wrappers.splice(0).forEach((wrapper) => wrapper.unmount())
+  clearMessages()
   openDialog.mockReset()
 })
 
@@ -107,7 +110,7 @@ describe('SummaryModuleSettings', () => {
 
     draft.value.ai.summaryPrompt = 'x'.repeat(2001)
     await nextTick()
-    expect(wrapper.text()).toContain('不能超过 2000 字')
+    expect(messages.value.some((m) => m.tone === 'error' && m.text.includes('不能超过 2000 字'))).toBe(true)
     expect(exposed(wrapper).validate()).toBe(false)
   })
 
@@ -218,7 +221,9 @@ describe('SummaryModuleSettings', () => {
     expect(exposed(wrapper).validate()).toBe(false)
     exposed(wrapper).focusInvalid()
     expect(document.activeElement).toBe(wrapper.get('#excel-template').element)
-    expect(wrapper.text()).toContain('请选择一个 .xlsx 格式的 Excel 模板')
+    expect(
+      messages.value.some((m) => m.tone === 'error' && m.text.includes('请选择一个 .xlsx 格式的 Excel 模板')),
+    ).toBe(true)
   })
 
   it.each([

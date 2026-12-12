@@ -2,13 +2,10 @@ export type SkinId =
   | 'default'
   | 'islands-light'
   | 'islands-dark'
+  | 'nebula-aura'
   | 'apple'
   | 'frosted-glass'
-  | 'jade'
-  | 'apricot'
-  | 'wisteria'
   | 'midnight'
-  | 'graphite'
   | 'vscode-dark-2026'
   | 'vscode-light-2026'
 
@@ -25,24 +22,31 @@ export interface Skin {
 export const SKINS: readonly Skin[] = [
   {
     id: 'default',
-    name: '默认',
-    description: '清透留白，经典蓝灰。',
+    name: '默认 (Islands 浅色)',
+    description: 'OpenIDEA Islands 浅色，中性灰底座与独立孤岛面板。',
     mode: 'light',
-    swatches: ['#f8fafd', '#ffffff', '#0b57d0'],
+    swatches: ['#ebecf0', '#ffffff', '#3574f0'],
   },
   {
     id: 'islands-light',
-    name: 'Islands 浅色',
-    description: 'IDEA 风格，灰白工具窗口与蓝色活动标签。',
+    name: 'Islands Light',
+    description: 'JetBrains New UI 浅色，灰白工具窗口与经典蓝激活态。',
     mode: 'light',
     swatches: ['#ebecf0', '#ffffff', '#3574f0'],
   },
   {
     id: 'islands-dark',
-    name: 'Islands 深色',
-    description: 'IDEA 风格，石墨工具窗口与独立编辑区。',
+    name: 'Islands Dark',
+    description: 'JetBrains New UI 深色，石墨底座与独立编辑孤岛。',
     mode: 'dark',
-    swatches: ['#2b2d30', '#1e1f22', '#6b9bfa'],
+    swatches: ['#2b2d30', '#1e1f22', '#3574f0'],
+  },
+  {
+    id: 'nebula-aura',
+    name: 'Nebula Aura',
+    description: '星云极光，深邃夜幕蓝紫底座与霓虹柔光点缀。',
+    mode: 'dark',
+    swatches: ['#161826', '#0f111c', '#8b6cff'],
   },
   {
     id: 'apple',
@@ -59,39 +63,11 @@ export const SKINS: readonly Skin[] = [
     swatches: ['#e7edf7', '#ffffffb8', '#315caa'],
   },
   {
-    id: 'jade',
-    name: '青竹',
-    description: '浅青底色，竹绿点缀。',
-    mode: 'light',
-    swatches: ['#f2f8f5', '#fcfffd', '#21745b'],
-  },
-  {
-    id: 'apricot',
-    name: '暖杏',
-    description: '温润纸色，琥珀暖意。',
-    mode: 'light',
-    swatches: ['#fbf6ee', '#fffdf8', '#956019'],
-  },
-  {
-    id: 'wisteria',
-    name: '紫藤',
-    description: '淡紫雾色，柔和安静。',
-    mode: 'light',
-    swatches: ['#f6f4fb', '#fefcff', '#7353a6'],
-  },
-  {
     id: 'midnight',
     name: '午夜蓝',
     description: '深蓝夜色，明净星光。',
     mode: 'dark',
     swatches: ['#111827', '#1b2536', '#a6c8ff'],
-  },
-  {
-    id: 'graphite',
-    name: '石墨',
-    description: '沉稳灰阶，薄荷微光。',
-    mode: 'dark',
-    swatches: ['#191d20', '#242a2e', '#92d4bd'],
   },
   {
     id: 'vscode-dark-2026',

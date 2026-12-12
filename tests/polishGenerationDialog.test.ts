@@ -1,13 +1,16 @@
 // @vitest-environment happy-dom
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import PolishGenerationDialog from '../src/components/PolishGenerationDialog.vue'
 import { DEFAULT_POLISH_PROMPT, POLISH_PRESETS } from '../src/lib/polishPresets'
+import { clearMessages, messages } from '../src/lib/messages'
 
 const wrappers: VueWrapper[] = []
 
+beforeEach(() => clearMessages())
 afterEach(() => {
   wrappers.splice(0).forEach((w) => w.unmount())
+  clearMessages()
   document.body.innerHTML = ''
   vi.restoreAllMocks()
 })
@@ -62,11 +65,12 @@ describe('PolishGenerationDialog', () => {
     await flushPromises()
 
     const dialog = document.querySelector<HTMLDialogElement>('#polish-generation-dialog')!
-    expect(dialog.textContent).toContain('请先在「设置 → 模型配置」中配置并选择默认 AI')
+    const toast = messages.value.find((m) => m.text.includes('请先在「设置 → 模型配置」中配置并选择默认 AI'))
+    expect(toast).toBeDefined()
     const startBtn = dialog.querySelector<HTMLButtonElement>('.polish-start-generation')!
     expect(startBtn.hasAttribute('disabled')).toBe(true)
 
-    dialog.querySelector<HTMLButtonElement>('.settings-error .text-action')!.click()
+    toast!.actions!.find((a) => a.label === '前往 AI 设置')!.run()
     expect(wrapper.emitted('configure')).toHaveLength(1)
   })
 

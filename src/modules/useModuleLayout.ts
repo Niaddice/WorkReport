@@ -2,7 +2,6 @@ import { computed, ref } from 'vue'
 import { uiPreferencesApi } from '../lib/uiPreferences'
 import {
   DEFAULT_UI_PREFERENCES,
-  MAX_SAVED_LAYOUTS,
   appendLayoutModule,
   cloneUiPreferences,
   flattenLayout,
@@ -15,7 +14,6 @@ import {
 } from './layout'
 import type { SkinId } from '../lib/skins'
 import { isModuleId, type DropSide, type LayoutMetrics, type ModuleId, type UiPreferences } from './types'
-import { LAYOUT_PRESETS } from './layoutPresets'
 
 export interface ModuleLayoutOptions {
   /** 读取或保存布局失败时通知页面编排层显示错误。 */
@@ -39,7 +37,6 @@ export function useModuleLayout(options: ModuleLayoutOptions = {}) {
   const layout = computed(() => preferences.value.layout)
   const items = computed(() => flattenLayout(preferences.value.layout))
   const skin = computed(() => preferences.value.skin)
-  const savedLayouts = computed(() => preferences.value.savedLayouts)
   let revision = 0
   let pendingSaves = 0
   let saveChain: Promise<void> = Promise.resolve()
@@ -141,33 +138,6 @@ export function useModuleLayout(options: ModuleLayoutOptions = {}) {
     return true
   }
 
-  /** 把当前布局存成命名快照；同名覆盖，超出数量上限时移除最旧的快照。 */
-  function saveLayout(name: string): boolean {
-    const trimmed = name.trim()
-    if (!trimmed) return false
-    const next = preferences.value.savedLayouts.filter((item) => item.name !== trimmed)
-    next.push({ name: trimmed, layout: preferences.value.layout })
-    if (next.length > MAX_SAVED_LAYOUTS) next.shift()
-    update({ ...preferences.value, savedLayouts: next })
-    return true
-  }
-
-  /** 切换到某个已保存的布局快照。 */
-  function applySavedLayout(name: string): boolean {
-    const saved = preferences.value.savedLayouts.find((item) => item.name === name)
-    if (!saved) return false
-    update({ ...preferences.value, layout: saved.layout })
-    return true
-  }
-
-  /** 删除某个已保存的布局快照。 */
-  function removeSavedLayout(name: string): boolean {
-    const next = preferences.value.savedLayouts.filter((item) => item.name !== name)
-    if (next.length === preferences.value.savedLayouts.length) return false
-    update({ ...preferences.value, savedLayouts: next })
-    return true
-  }
-
   /** 拖动分栏间隙后更新比例。path 是 split 在树中的 0/1 路径。 */
   function resize(path: number[], ratio: number, metrics?: LayoutMetrics) {
     const next = resizeLayoutLocally(preferences.value.layout, path, ratio, metrics)
@@ -179,13 +149,6 @@ export function useModuleLayout(options: ModuleLayoutOptions = {}) {
     update({ ...preferences.value, skin: value })
   }
 
-  function applyPreset(id: string): boolean {
-    const preset = LAYOUT_PRESETS.find((item) => item.id === id)
-    if (!preset) return false
-    update({ ...preferences.value, layout: preset.layout })
-    return true
-  }
-
   function reset() {
     update(normalizeUiPreferences(DEFAULT_UI_PREFERENCES))
   }
@@ -194,7 +157,6 @@ export function useModuleLayout(options: ModuleLayoutOptions = {}) {
     layout,
     items,
     skin,
-    savedLayouts,
     load,
     resetLocal,
     add,
@@ -202,10 +164,6 @@ export function useModuleLayout(options: ModuleLayoutOptions = {}) {
     split,
     insertAtGutter,
     moveToEdge,
-    saveLayout,
-    applySavedLayout,
-    applyPreset,
-    removeSavedLayout,
     resize,
     setSkin,
     reset,

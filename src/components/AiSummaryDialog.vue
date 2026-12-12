@@ -24,6 +24,7 @@ import type { SummaryMode } from '../lib/ai'
 import type { ExcelExportResult, ExcelPreview } from '../lib/useExcel'
 import { MODULE_CONTEXT } from '../modules/context'
 import { useRegisterPanelTools, type PanelToolItem } from '../modules/panelTools'
+import { watchToast } from '../lib/messages'
 import ExcelPreviewDialog from './ExcelPreviewDialog.vue'
 
 const props = defineProps<{
@@ -232,6 +233,39 @@ async function confirmExcel() {
 const moduleContext = inject(MODULE_CONTEXT, null)
 const moduleToolsMode = computed(() =>
   props.inline ? (moduleContext?.moduleToolsMode?.value ?? 'header') : 'floating',
+)
+
+watchToast(
+  () => (props.visible ? props.prepareError || '' : ''),
+  (text) => ({ tone: 'error', text }),
+  {
+    immediate: true,
+    dismissOnClear: true,
+  },
+)
+watchToast(
+  () => (props.visible ? props.error : ''),
+  (text) => ({ tone: 'error', text }),
+  {
+    immediate: true,
+    dismissOnClear: true,
+  },
+)
+watchToast(
+  () => (props.visible ? props.outputError : ''),
+  (text) => ({ tone: 'error', text }),
+  {
+    immediate: true,
+    dismissOnClear: true,
+  },
+)
+watchToast(
+  () => (props.visible ? props.excelError : ''),
+  (text) => ({ tone: 'error', text }),
+  {
+    immediate: true,
+    dismissOnClear: true,
+  },
 )
 
 function runAdditionalTool(item: PanelToolItem) {
@@ -478,19 +512,14 @@ if (props.inline) {
           </div>
           <pre v-else-if="result && mode === 'direct'" key="direct" class="summary-plain">{{ result }}</pre>
           <div v-else-if="result" key="result" class="summary-markdown" v-html="rendered"></div>
-          <div v-else-if="error" key="error" class="summary-empty summary-error" role="alert">{{ error }}</div>
-          <div v-else-if="!prepared" key="prepare" class="summary-empty" :class="{ 'summary-error': !!prepareError }">
-            <template v-if="prepareError">{{ prepareError }}</template>
-            <template v-else-if="preparing">正在读取所选日报原文…</template>
+          <div v-else-if="!prepared" key="prepare" class="summary-empty">
+            <template v-if="preparing">正在读取所选日报原文…</template>
           </div>
           <div v-else key="empty" class="summary-empty">
             <span>暂无总结内容<br />点击右上角「总结」按钮由 AI 生成</span>
           </div>
         </Transition>
       </div>
-      <Transition name="status-fade" mode="out-in">
-        <p v-if="outputError" key="error" class="summary-export-feedback error-text" role="alert">{{ outputError }}</p>
-      </Transition>
       <section v-if="excelEnabled" id="summary-excel-status" class="summary-excel-feedback" aria-live="polite">
         <p v-if="excelPreparing">
           <PhCircleNotch class="spin" :size="14" aria-hidden="true" /><span>正在调用默认 AI，生成 Excel 填充预览…</span
@@ -499,7 +528,6 @@ if (props.inline) {
         <p v-else-if="excelExporting">
           <PhCircleNotch class="spin" :size="14" aria-hidden="true" /><span>正在保存已确认的 Excel…</span>
         </p>
-        <p v-else-if="excelError" class="error-text" role="alert">{{ excelError }}</p>
         <p v-else-if="excelResult" class="settings-success">
           <span :title="excelResult.path">Excel 已输出：{{ excelResult.filename }}</span
           ><button type="button" class="text-action" @click="emit('openExcelDirectory')">

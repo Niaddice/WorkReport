@@ -4,6 +4,7 @@ import { isTauri } from '@tauri-apps/api/core'
 import { PhArrowClockwise, PhPlugsConnected } from '@phosphor-icons/vue'
 import SettingHint from './SettingHint.vue'
 import { cloneProxySettings, proxyApi, validateProxySettings } from '../lib/proxy'
+import { pushMessage, watchToast } from '../lib/messages'
 import AppSelect from './AppSelect.vue'
 
 const props = defineProps<{ busy: boolean }>()
@@ -17,6 +18,21 @@ const error = ref('')
 const needsSave = ref(false)
 const testMessage = ref('')
 const testError = ref('')
+watchToast(
+  () => error.value,
+  (text) => ({ tone: 'error', text }),
+  { immediate: true, dismissOnClear: true },
+)
+watchToast(
+  () => testError.value,
+  (text) => ({ tone: 'error', text }),
+  { immediate: true, dismissOnClear: true },
+)
+watchToast(
+  () => testMessage.value,
+  (text) => ({ tone: 'success', text }),
+  { immediate: true, dismissOnClear: true },
+)
 const unchanged = computed(() => !needsSave.value && JSON.stringify(draft.value) === JSON.stringify(baseline.value))
 const disabled = computed(() => !supported || props.busy || loading.value || saving.value)
 const options = [
@@ -60,6 +76,7 @@ watch(
 )
 function validate() {
   error.value = validateProxySettings(draft.value)
+  if (error.value) pushMessage({ tone: 'error', text: error.value })
   return !error.value
 }
 let pending: Promise<boolean> | undefined
@@ -201,9 +218,6 @@ defineExpose({ unchanged, loading, saving, save, reset, validate, error })
         </div>
       </Transition>
     </div>
-    <p v-if="error" class="settings-error" role="alert">{{ error }}</p>
-    <p v-if="testError" class="settings-error" role="alert">{{ testError }}</p>
-    <p v-if="testMessage" role="status">{{ testMessage }}</p>
     <div class="settings-details-list">
       <div>
         <strong>应用请求</strong

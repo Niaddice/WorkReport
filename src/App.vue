@@ -25,12 +25,11 @@ import { useJournal } from './lib/useJournal'
 import { aiSummarySource, organizeDirectSummary, plainTextSummary } from './lib/summary'
 import { aiProviderReady, useAi } from './lib/ai'
 import ModuleBoard from './components/ModuleBoard.vue'
-import LayoutDialog from './components/LayoutDialog.vue'
 import type { DropSide, LayoutMetrics, ModuleId, ModuleType } from './modules/types'
 import { isModuleId, moduleType } from './modules/types'
 import { MODULE_CONTEXT, type CalendarHandle, type EditorHandle, type ModuleActions } from './modules/context'
 import { useModuleLayout } from './modules/useModuleLayout'
-import type { SkinId } from './lib/skins'
+import { skinById, type SkinId } from './lib/skins'
 import { useAppearance } from './lib/useAppearance'
 import { validExcelDates, useExcel } from './lib/useExcel'
 import { useSummaryOutput } from './lib/useSummaryOutput'
@@ -70,8 +69,6 @@ const {
 const {
   scale: appearanceScale,
   rail: appearanceRail,
-  railHoldDelayMs,
-  railHoldDurationMs,
   moduleToolsMode,
   loading: appearanceLoading,
   error: appearanceError,
@@ -90,7 +87,6 @@ const startupPending = ref(nativeApp)
 const requestingAi = ref(false)
 const excelBusy = computed(() => excelGeneratingContent.value || excelPreparing.value || excelExporting.value)
 const summarySelectionDates = ref<string[]>([])
-const refreshRevision = ref(0)
 const settingsView = ref<InstanceType<typeof SettingsView>>()
 const moduleSettingsDialog = ref<InstanceType<typeof ModuleSettingsDialog>>()
 /** 当前从模块标题栏打开设置的模块；为空表示没有模块设置弹窗。 */
@@ -115,8 +111,6 @@ const appSettings = computed<AppSettings>(() => ({
   appearance: {
     scale: appearanceScale.value,
     rail: appearanceRail.value,
-    railHoldDelayMs: railHoldDelayMs.value,
-    railHoldDurationMs: railHoldDurationMs.value,
     moduleToolsMode: moduleToolsMode.value,
   },
   ai: aiSettings.value,
@@ -168,8 +162,7 @@ const moduleLayout = useModuleLayout({
     layoutError.value = message
   },
 })
-const { layout: layoutTree, items: layoutItems, skin: activeSkin, savedLayouts } = moduleLayout
-const layoutDialog = ref<InstanceType<typeof LayoutDialog>>()
+const { layout: layoutTree, items: layoutItems, skin: activeSkin } = moduleLayout
 const moduleBoard = ref<InstanceType<typeof ModuleBoard>>()
 const calendarHandle = ref<CalendarHandle | null>(null)
 const editorHandle = ref<EditorHandle | null>(null)
@@ -181,12 +174,6 @@ watch(
   },
   { immediate: true },
 )
-function openLayoutDialog() {
-  layoutDialog.value?.open()
-}
-function closeLayoutDialog() {
-  void layoutDialog.value?.close()
-}
 function removeModule(id: ModuleId) {
   moduleLayout.remove(id)
 }
@@ -208,13 +195,6 @@ async function activateModule(id: ModuleId) {
   await nextTick()
   moduleBoard.value?.reveal(existing?.id ?? id)
 }
-async function openLayoutFromRail() {
-  if (page.value !== 'home') {
-    await navigate('home')
-    if ((page.value as string) !== 'home') return
-  }
-  openLayoutDialog()
-}
 function splitModule(dragged: ModuleId, target: ModuleId, side: DropSide) {
   moduleLayout.split(dragged, target, side)
 }
@@ -226,18 +206,6 @@ function moveModuleToEdge(dragged: ModuleId, side: 'left' | 'right') {
 }
 function resizeModules(path: number[], ratio: number, metrics: LayoutMetrics) {
   moduleLayout.resize(path, ratio, metrics)
-}
-function resetLayout() {
-  moduleLayout.reset()
-}
-function saveCurrentLayout(name: string) {
-  moduleLayout.saveLayout(name)
-}
-function applySavedLayout(name: string) {
-  moduleLayout.applySavedLayout(name)
-}
-function removeSavedLayout(name: string) {
-  moduleLayout.removeSavedLayout(name)
 }
 function openSkinDialog() {
   skinDialog.value?.open()
@@ -294,6 +262,10 @@ async function selectReport(date: string) {
 function applySkin(id: SkinId) {
   moduleLayout.setSkin(id)
 }
+const isDarkSkin = computed(() => skinById(activeSkin.value).mode === 'dark')
+function toggleIslandsTheme() {
+  applySkin(isDarkSkin.value ? 'islands-light' : 'islands-dark')
+}
 const rangeDates = ref<string[]>([])
 const rangeDocuments = ref<Document[]>([])
 const rangeLoading = ref(false)
@@ -336,8 +308,10 @@ const greeting = computed(() => (now.value.hour() < 12 ? '上午好' : now.value
 const documentKey = computed(() => selectedDate.value)
 const backups = ref<Record<string, string>>({})
 const canRestore = computed(() => backups.value[documentKey.value] !== undefined)
+const windowMaximized = ref(false)
 let unlistenClose: (() => void) | undefined
 let unlistenHistory: (() => void) | undefined
+let unlistenWindowResize: (() => void) | undefined
 let removeContextMenuGuard: (() => void) | undefined
 let clockTimer: ReturnType<typeof setInterval> | undefined
 let updateTimer: ReturnType<typeof setTimeout> | undefined
@@ -673,12 +647,6 @@ async function loadRange(dates: string[], duringGitAppend = false) {
   } finally {
     if (revision === rangeRevision) rangeLoading.value = false
   }
-}
-async function refreshHome() {
-  if (excelBusy.value) return
-  refreshRevision.value++
-  if (rangeDates.value.length) await loadRange([...rangeDates.value])
-  else await journal.refresh()
 }
 function performHistory(action: 'undo' | 'redo') {
   const active = document.activeElement
@@ -1040,7 +1008,32 @@ watch(error, (value) => {
     tone: 'error',
     text: value,
     duration: dirty.value ? 0 : undefined,
-    actions: dirty.value ? [{ label: '重试保存', run: () => void journal.flush() }] : undefined,
+    actions: dirty.value
+      ? [
+          { label: '重试保存', run: () => void journal.flush() },
+          {
+            label: '复制草稿',
+            keepOpen: true,
+            run: async () => {
+              const draft = journal.draft.value
+              if (!draft) {
+                pushMessage({ tone: 'info', text: '当前草稿为空。' })
+                return
+              }
+              try {
+                await api.copy(draft)
+                pushMessage({ tone: 'success', text: '已复制当前草稿内容。' })
+              } catch (copyError) {
+                pushMessage({
+                  tone: 'error',
+                  text: copyError instanceof Error ? copyError.message : '复制草稿失败。',
+                })
+              }
+            },
+          },
+          { label: '重新载入', run: requestReload },
+        ]
+      : undefined,
   })
 })
 watch(layoutError, (value) => {
@@ -1152,6 +1145,29 @@ onMounted(async () => {
   if (nativeApp) {
     if (import.meta.env.PROD) updateTimer = setTimeout(() => void updater.checkForUpdates(false), 3000)
     try {
+      const currentWindow = getCurrentWindow() as {
+        isMaximized?: () => Promise<boolean>
+        isFullscreen?: () => Promise<boolean>
+        onResized?: (cb: () => void) => Promise<() => void>
+      }
+      const syncWindowMaximizeState = async () => {
+        try {
+          const [maximized, fullscreen] = await Promise.all([
+            currentWindow.isMaximized?.() ?? Promise.resolve(false),
+            currentWindow.isFullscreen?.() ?? Promise.resolve(false),
+          ])
+          windowMaximized.value = Boolean(maximized || fullscreen)
+          document.documentElement.classList.toggle('is-window-maximized', windowMaximized.value)
+        } catch {
+          /* ignore */
+        }
+      }
+      await syncWindowMaximizeState()
+      if (typeof currentWindow.onResized === 'function') {
+        unlistenWindowResize = await currentWindow.onResized(() => {
+          void syncWindowMaximizeState()
+        })
+      }
       unlistenClose = await getCurrentWindow().onCloseRequested(async (event) => {
         event.preventDefault()
         // 模块设置弹窗优先关闭；有未保存修改时先弹出弹窗内的放弃确认。
@@ -1194,6 +1210,8 @@ onBeforeUnmount(() => {
   updater.dispose()
   unlistenClose?.()
   unlistenHistory?.()
+  unlistenWindowResize?.()
+  document.documentElement.classList.remove('is-window-maximized')
   ai.closeSummary()
   void excel.cancel()
   journal.dispose()
@@ -1205,7 +1223,8 @@ onBeforeUnmount(() => {
   <div
     class="app-shell"
     :class="{
-      'has-native-titlebar': nativeApp && isMac,
+      'has-native-titlebar': nativeApp,
+      'is-window-maximized': windowMaximized,
       'rail-left': appearanceRail === 'left',
       'settings-open': page === 'settings',
     }"
@@ -1214,8 +1233,9 @@ onBeforeUnmount(() => {
       <AppToolbar
         :inert="page === 'settings' || moduleSettingsVisible"
         :page="page"
-        :native-titlebar="nativeApp && isMac"
+        :native-titlebar="nativeApp"
         :is-mac="isMac"
+        :is-dark="isDarkSkin"
         :greeting="greeting"
         :date-label="now.format('M 月 D 日 dddd')"
         :busy="busy"
@@ -1224,11 +1244,10 @@ onBeforeUnmount(() => {
         :settings-reading="settingsReading"
         :settings-leave-busy="settingsLeaveBusy"
         :database-busy="databaseBusy"
-        :refresh-revision="refreshRevision"
         @navigate="navigate"
-        @refresh="refreshHome"
         @search="openSearchDialog"
         @shortcuts="shortcutsOpened = true"
+        @toggle-theme="toggleIslandsTheme"
       />
       <div class="app-content">
         <main v-if="startupPending" class="workspace-loading" role="status" aria-live="polite">
@@ -1331,32 +1350,18 @@ onBeforeUnmount(() => {
         @close="closeSearchDialog"
       />
       <ShortcutsDialog :visible="shortcutsOpened" @close="shortcutsOpened = false" />
-      <LayoutDialog
-        ref="layoutDialog"
-        :saved-layouts="savedLayouts"
-        @reset="resetLayout"
-        @save="saveCurrentLayout"
-        @apply="applySavedLayout"
-        @preset="moduleLayout.applyPreset"
-        @remove="removeSavedLayout"
-        @close="closeLayoutDialog"
-      />
     </div>
     <AppRail
       v-if="!startupPending"
       ref="appRail"
       :disabled="busy || excelBusy || moduleSettingsVisible"
       :active="layoutItems.map((item) => item.id)"
-      :hold-delay-ms="railHoldDelayMs"
-      :hold-duration-ms="railHoldDurationMs"
       :settings-active="page === 'settings'"
       :settings-busy="
         settingsLoading || settingsCommitting || settingsLeaveBusy || databaseBusy || moduleSettingsVisible
       "
       @module="activateModule"
       @remove="removeModule"
-      @refresh="refreshHome"
-      @layout="openLayoutFromRail"
       @settings="toggleSettings"
       @skin="openSkinDialog"
     />

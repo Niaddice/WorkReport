@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import dayjs from 'dayjs'
 import { isTauri } from '@tauri-apps/api/core'
-import { PhBroom, PhCloudArrowUp, PhEye, PhEyeSlash, PhWarning } from '@phosphor-icons/vue'
+import { PhCloudArrowUp, PhEye, PhEyeSlash } from '@phosphor-icons/vue'
 import SettingHint from './SettingHint.vue'
 import { createDialogMotion } from '../lib/dialogMotion'
 import {
@@ -23,7 +23,7 @@ import {
   type ICloudStatus,
 } from '../lib/database'
 import { summaryApi, type SummaryStorageStats } from '../lib/summary'
-import { pushMessage } from '../lib/messages'
+import { pushMessage, watchToast } from '../lib/messages'
 
 const props = defineProps<{
   modelValue: DatabaseSettings
@@ -56,6 +56,34 @@ const loadingStats = ref(false)
 const cleaningOldest = ref(false)
 const pendingProbe = ref<CloudBackupProbe | null>(null)
 const pendingCandidate = ref<DatabaseSettings | null>(null)
+
+function setCloudError(message: string) {
+  cloudError.value = message
+  if (message) pushMessage({ tone: 'error', text: message })
+}
+
+watchToast(
+  () => cloudError.value,
+  (text) => ({ tone: 'error', text }),
+  { immediate: true, dismissOnClear: true },
+)
+watchToast(
+  () => syncError.value,
+  (text) => ({ tone: 'error', text }),
+  { immediate: true, dismissOnClear: true },
+)
+watchToast(
+  () =>
+    storageStats.value?.nearLimit
+      ? `历史总结已达上限的 ${storageUsagePercent.value}%（≥ 80%），建议清理最久的历史总结或调高存储上限。`
+      : '',
+  (text) => ({
+    tone: 'warning',
+    text,
+    actions: [{ label: '清理最久历史', run: () => void cleanupOldestSummaries() }],
+  }),
+  { immediate: true, dismissOnClear: true },
+)
 const syncDialog = ref<HTMLDialogElement>()
 const syncMotion = createDialogMotion(() => syncDialog.value)
 
@@ -179,34 +207,34 @@ onBeforeUnmount(() => {
 
 async function runCloudInspection(candidate: DatabaseSettings) {
   if (!isTauri()) {
-    cloudError.value = '请在桌面应用中检测与同步云端备份。'
+    setCloudError('请在桌面应用中检测与同步云端备份。')
     return
   }
   if (candidate.cloudBackupProvider === 'webdav') {
     const urlError = validateWebdavUrl(candidate.webdavUrl)
     if (urlError) {
-      cloudError.value = urlError
+      setCloudError(urlError)
       return
     }
   } else if (candidate.cloudBackupProvider === 'dropbox') {
     if (!candidate.dropboxAccessToken.trim()) {
-      cloudError.value = '请先填写有效的 Dropbox Access Token。'
+      setCloudError('请先填写有效的 Dropbox Access Token。')
       return
     }
     const pathErr = validateDropboxPath(candidate.dropboxPath)
     if (pathErr) {
-      cloudError.value = pathErr
+      setCloudError(pathErr)
       return
     }
   } else if (candidate.cloudBackupProvider === 'github') {
     const repoErr = validateGithubRepo(candidate.githubRepo)
     if (repoErr) {
-      cloudError.value = repoErr
+      setCloudError(repoErr)
       return
     }
     const pathErr = validateGithubPath(candidate.githubPath)
     if (pathErr) {
-      cloudError.value = pathErr
+      setCloudError(pathErr)
       return
     }
   }
@@ -329,7 +357,7 @@ async function confirmUseLocalOverwriteCloud() {
 
 function validate(): boolean {
   const err = validateDatabaseSettings(draft.value)
-  cloudError.value = err
+  setCloudError(err)
   return !err
 }
 
@@ -673,9 +701,7 @@ defineExpose({ validate, refreshStorageStats })
         <div class="settings-form-item is-full">
           <div class="settings-form-label">
             <label for="database-github-token">GitHub Token</label>
-            <SettingHint
-              text="需要具备目标仓库 Contents 读写权限的 Personal Access Token；留空时将自动使用已在 Git 设置中登录的 GitHub 账号凭据。"
-            />
+            <SettingHint text="需要具备目标仓库 Contents 读写权限的 Personal Access Token。" />
           </div>
           <div class="settings-form-control">
             <div class="setting-secret-input-wrap">
@@ -684,7 +710,7 @@ defineExpose({ validate, refreshStorageStats })
                 :value="draft.githubToken"
                 :disabled="formBusy"
                 :type="showGithubToken ? 'text' : 'password'"
-                placeholder="ghp_...（留空则读取 Git 设置中已登录的 GitHub 凭据）"
+                placeholder="ghp_..."
                 spellcheck="false"
                 autocomplete="new-password"
                 @input="update({ githubToken: ($event.target as HTMLInputElement).value })"
@@ -734,28 +760,8 @@ defineExpose({ validate, refreshStorageStats })
             }}
             条）
           </p>
-          <div v-if="storageStats?.nearLimit" class="history-limit-warning" role="alert">
-            <div class="history-limit-warning-copy">
-              <PhWarning :size="15" aria-hidden="true" />
-              <span>
-                历史总结已达上限的 {{ storageUsagePercent }}%（≥ 80%），建议清理最久的历史总结或调高存储上限。
-              </span>
-            </div>
-            <button
-              id="cleanup-oldest-summaries"
-              type="button"
-              class="settings-action-button"
-              :disabled="formBusy"
-              @click="cleanupOldestSummaries"
-            >
-              <PhBroom :size="14" aria-hidden="true" />
-              <span>{{ cleaningOldest ? '清理中…' : '清理最久历史' }}</span>
-            </button>
-          </div>
         </div>
       </div>
-
-      <p v-if="cloudError" class="settings-error settings-form-span-full" role="alert">{{ cloudError }}</p>
     </div>
 
     <dialog
@@ -789,7 +795,6 @@ defineExpose({ validate, refreshStorageStats })
           </strong>
         </div>
       </div>
-      <p v-if="syncError" class="error-text dialog-error" role="alert">{{ syncError }}</p>
       <div class="dialog-actions">
         <md-text-button
           class="dialog-button dialog-button-secondary"

@@ -14,6 +14,7 @@ import AppSelect from './AppSelect.vue'
 import { createDialogMotion } from '../lib/dialogMotion'
 import type { SelectOption } from '../lib/select'
 import type { ExcelPreview } from '../lib/useExcel'
+import { watchToast } from '../lib/messages'
 import ExcelSheetPreview from './ExcelSheetPreview.vue'
 
 type ExcelPreviewStyle = ExcelPreview['styles'][number]
@@ -100,6 +101,32 @@ const contentError = computed(() =>
     : new TextEncoder().encode(props.content).length > 500_000
       ? '报告内容不能超过 500 KB，请精简后再填充。'
       : '',
+)
+watchToast(
+  () => {
+    if (!props.visible) return ''
+    if ((props.configuring || props.reviewingContent) && props.blockedReason) return props.blockedReason
+    if (props.configuring) return promptError.value || props.error
+    if (props.reviewingContent) return contentError.value || promptError.value || props.error
+    return props.error
+  },
+  (text) =>
+    (props.configuring || props.reviewingContent) && props.blockedReason
+      ? {
+          tone: 'error',
+          text,
+          actions: [
+            {
+              label: props.blockedReason.includes('AI') ? '前往 AI 设置' : '前往 Excel 设置',
+              run: () => {
+                if (props.blockedReason?.includes('AI')) emit('configure-ai')
+                else emit('configure')
+              },
+            },
+          ],
+        }
+      : { tone: 'error', text },
+  { immediate: true, dismissOnClear: true },
 )
 watch(
   () => props.preview,
@@ -349,17 +376,6 @@ function styleText(style: ExcelPreviewStyle): string {
             </p>
             <span>{{ activePrompt?.length ?? 0 }} / 6000</span>
           </div>
-          <p v-if="blockedReason" class="settings-error" role="alert">
-            {{ blockedReason }}
-            <button
-              type="button"
-              class="text-action"
-              @click="blockedReason.includes('AI') ? emit('configure-ai') : emit('configure')"
-            >
-              {{ blockedReason.includes('AI') ? '前往 AI 设置' : '前往 Excel 设置' }}
-            </button>
-          </p>
-          <p v-else-if="promptError || error" class="settings-error" role="alert">{{ promptError || error }}</p>
         </div>
         <footer class="excel-generation-actions">
           <div class="excel-preview-directory" :title="outputDirectory">
@@ -478,19 +494,6 @@ function styleText(style: ExcelPreviewStyle): string {
               </button>
             </div>
           </div>
-          <p v-if="blockedReason" class="settings-error" role="alert">
-            {{ blockedReason
-            }}<button
-              type="button"
-              class="text-action"
-              @click="blockedReason.includes('AI') ? emit('configure-ai') : emit('configure')"
-            >
-              {{ blockedReason.includes('AI') ? '前往 AI 设置' : '前往 Excel 设置' }}
-            </button>
-          </p>
-          <p v-else-if="contentError || promptError || error" class="settings-error" role="alert">
-            {{ contentError || promptError || error }}
-          </p>
         </div>
         <footer class="excel-generation-actions">
           <button type="button" class="text-action excel-edit-content" @click="emit('edit-content')">
@@ -628,9 +631,6 @@ function styleText(style: ExcelPreviewStyle): string {
             </div>
           </Transition>
         </div>
-        <Transition name="status-fade"
-          ><p v-if="error" class="settings-error excel-preview-error" role="alert">{{ error }}</p></Transition
-        >
         <footer class="ai-dialog-actions excel-preview-actions">
           <div class="excel-preview-directory" :title="displayed.outputDirectory">
             <PhFolderOpen :size="15" aria-hidden="true" /><span>{{ displayed.outputDirectory }}</span>
@@ -661,7 +661,6 @@ function styleText(style: ExcelPreviewStyle): string {
         </footer>
       </template>
       <div v-else-if="!configuring && !reviewingContent && error" class="excel-generation-progress">
-        <p class="settings-error" role="alert">{{ error }}</p>
         <div class="ai-dialog-confirm-actions">
           <md-text-button class="dialog-button dialog-button-secondary" data-window-close @click="emit('close')"
             >返回</md-text-button

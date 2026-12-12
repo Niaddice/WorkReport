@@ -102,9 +102,7 @@ describe('Git workbench module', () => {
         repositories: configuration.repositories,
       })
       workbench.vm.$emit('configureRepositories')
-      workbench.vm.$emit('configureAi')
       expect(context.actions.openGitSettings).toHaveBeenCalledOnce()
-      expect(context.actions.openAiSettings).toHaveBeenCalledOnce()
       expect(invoke).not.toHaveBeenCalled()
     } finally {
       wrapper.unmount()
@@ -127,15 +125,18 @@ describe('Git workbench module', () => {
     }
   })
   it('shows settings read errors and disables operations while settings are loading', async () => {
+    const { clearMessages, messages } = await import('../src/lib/messages')
+    clearMessages()
     const context = moduleContext()
     context.git.error.value = '读取 Git 设置失败'
     context.git.loading.value = true
     const wrapper = mountWorkbenchModule(context)
     try {
-      expect(wrapper.get('[role="alert"]').text()).toContain('读取 Git 设置失败')
+      expect(messages.value.some((m) => m.tone === 'error' && m.text.includes('读取 Git 设置失败'))).toBe(true)
       expect(wrapper.getComponent({ name: 'GitWorkbench' }).props('disabled')).toBe(true)
     } finally {
       wrapper.unmount()
+      clearMessages()
     }
   })
 })
@@ -187,85 +188,21 @@ describe('Git settings form', () => {
       wrapper.unmount()
     }
   })
-  it('keeps the AI commit prompt as a settings draft and restores the recommended prompt', async () => {
+  it('omits Git authentication, credentials management, and AI commit prompt sections', () => {
     const wrapper = mount(GitSettings, {
       props: {
         modelValue: cloneGitSettings(),
         busy: false,
-        'onUpdate:modelValue': (value) => {
-          void wrapper.setProps({ modelValue: value })
-        },
       },
     })
-    await wrapper.get('[aria-label="Git 提交说明提示词"]').setValue('使用中文，只输出一行 fix: 说明')
-    expect(wrapper.props('modelValue').commitPrompt).toBe('使用中文，只输出一行 fix: 说明')
-    expect(wrapper.vm.validate()).toBe(true)
-    expect(invoke).not.toHaveBeenCalled()
-    await wrapper.get('.git-prompt-heading button').trigger('click')
-    expect(wrapper.props('modelValue').commitPrompt).toBe(cloneGitSettings().commitPrompt)
-    await wrapper.setProps({ modelValue: { ...cloneGitSettings(), commitPrompt: '字'.repeat(2001) } })
-    expect(wrapper.vm.validate()).toBe(false)
-    expect(wrapper.text()).toContain('2000 字')
-    wrapper.unmount()
-  })
-
-  it('switches commit prompt when clicking preset pills', async () => {
-    const wrapper = mount(GitSettings, {
-      props: {
-        modelValue: cloneGitSettings(),
-        busy: false,
-        'onUpdate:modelValue': (value) => {
-          void wrapper.setProps({ modelValue: value })
-        },
-      },
-    })
-    const pills = wrapper.findAll('.prompt-preset-pill')
-    expect(pills.length).toBeGreaterThanOrEqual(4)
-    const gitmojiPill = pills.find((p) => p.text().includes('Gitmoji'))
-    expect(gitmojiPill).toBeDefined()
-    await gitmojiPill!.trigger('click')
-    expect(wrapper.props('modelValue').commitPrompt).toContain('Gitmoji')
-    expect(gitmojiPill!.classes()).toContain('is-active')
-    wrapper.unmount()
-  })
-
-  it('offers a custom prompt option that focuses the editor and stays active for edited prompts', async () => {
-    const wrapper = mount(GitSettings, {
-      attachTo: document.body,
-      props: {
-        modelValue: cloneGitSettings(),
-        busy: false,
-        'onUpdate:modelValue': (value) => {
-          void wrapper.setProps({ modelValue: value })
-        },
-      },
-    })
-    const custom = () => wrapper.get('.prompt-custom-pill')
-    expect(custom().classes()).not.toContain('is-active')
-    await custom().trigger('click')
-    expect(custom().classes()).toContain('is-active')
-    expect(
-      wrapper.findAll('.prompt-preset-pill:not(.prompt-custom-pill)').some((p) => p.classes().includes('is-active')),
-    ).toBe(false)
-    expect(document.activeElement).toBe(wrapper.get('textarea').element)
-    expect(wrapper.props('modelValue').commitPrompt).toBe('')
-    expect(wrapper.get<HTMLTextAreaElement>('textarea').element.value).toBe('')
-    await wrapper.get('textarea').setValue('只输出一行中文提交说明')
-    expect(custom().classes()).toContain('is-active')
-    await wrapper
-      .findAll('.prompt-preset-pill')
-      .find((p) => p.text().includes('Gitmoji'))!
-      .trigger('click')
-    expect(custom().classes()).not.toContain('is-active')
-    await wrapper.get('textarea').setValue('另一个自定义提示词')
-    expect(custom().classes()).toContain('is-active')
-    await wrapper
-      .findAll('.prompt-preset-pill')
-      .find((p) => p.text().includes('Angular'))!
-      .trigger('click')
-    await custom().trigger('click')
-    expect(wrapper.props('modelValue').commitPrompt).toBe('另一个自定义提示词')
-    wrapper.unmount()
+    try {
+      expect(wrapper.text()).not.toContain('认证与凭据')
+      expect(wrapper.text()).not.toContain('GitHub 浏览器授权')
+      expect(wrapper.text()).not.toContain('本机保存的 Git 凭据')
+      expect(wrapper.find('[aria-label="Git 提交说明提示词"]').exists()).toBe(false)
+    } finally {
+      wrapper.unmount()
+    }
   })
 
   it('keeps changes in the parent draft and validates incomplete repositories before saving', async () => {

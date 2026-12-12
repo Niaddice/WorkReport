@@ -263,19 +263,19 @@ describe('plain text editing only', () => {
   it('keeps text history and save shortcuts usable without Markdown tools', async () => {
     const wrapper = await mountEditor('第一行\n第二行')
     await wrapper.setProps({ canUndo: true, canRedo: true })
-    await wrapper.get('[aria-label="撤销"]').trigger('click')
-    await wrapper.get('[aria-label="重做"]').trigger('click')
     const input = wrapper.get('textarea.markdown-editor')
     const modifier = isMacPlatform() ? { metaKey: true } : { ctrlKey: true }
     await input.trigger('keydown', { key: 'z', ...modifier })
     await input.trigger('keydown', { key: 'z', ...modifier, shiftKey: true })
     await input.trigger('keydown', { key: 's', ...modifier })
-    expect(wrapper.emitted('undo')).toHaveLength(2)
-    expect(wrapper.emitted('redo')).toHaveLength(2)
+    expect(wrapper.emitted('undo')).toHaveLength(1)
+    expect(wrapper.emitted('redo')).toHaveLength(1)
     expect(wrapper.emitted('save')).toHaveLength(1)
     await wrapper.setProps({ disabled: true })
-    expect(wrapper.get('[aria-label="撤销"]').attributes('disabled')).toBeDefined()
-    expect(wrapper.get('[aria-label="重做"]').attributes('disabled')).toBeDefined()
+    await input.trigger('keydown', { key: 'z', ...modifier })
+    await input.trigger('keydown', { key: 'z', ...modifier, shiftKey: true })
+    expect(wrapper.emitted('undo')).toHaveLength(1)
+    expect(wrapper.emitted('redo')).toHaveLength(1)
   })
 
   it('polishes a legacy Markdown selection as text and replaces only the captured range', async () => {
@@ -451,40 +451,17 @@ describe('journal actions', () => {
     expect(dialog.querySelector('.polish-apply-button')).not.toBeNull()
   })
 
-  it('renders auto-save indicator, pulse animation on save completion, and character/line statistics', async () => {
+  it('omits the bottom auto-save footer bar from the editor', async () => {
     const savedTime = new Date('2026-11-08T10:30:00')
     const wrapper = await mountEditor('第1行内容\n第2行内容\n第3行内容', 'txt')
-    await wrapper.setProps({ savedAt: savedTime })
+    await wrapper.setProps({ savedAt: savedTime, dirty: true })
     await flushPromises()
 
-    const indicator = wrapper.find('.editor-save-indicator')
-    expect(indicator.exists()).toBe(true)
-    expect(indicator.attributes('title')).toBe('上次保存于 10:30:00')
-
-    const statItem = wrapper.find('.editor-stat-item')
-    expect(statItem.exists()).toBe(true)
-    expect(statItem.text()).toContain('15 字 · 3 行')
-
-    // Test dirty state displays amber pulse dot
-    await wrapper.setProps({ dirty: true })
-    await flushPromises()
-    expect(wrapper.find('.save-dot.amber-pulse').exists()).toBe(true)
-    expect(wrapper.find('.editor-save-indicator').classes()).toContain('is-dirty')
-
-    // Test transition from saving to saved triggers is-just-saved pulse
-    await wrapper.setProps({ saving: true })
-    await flushPromises()
-    expect(wrapper.find('.editor-save-indicator').classes()).toContain('is-saving')
-
-    await wrapper.setProps({ saving: false, dirty: false })
-    await flushPromises()
-    expect(wrapper.find('.editor-save-indicator').classes()).toContain('is-just-saved')
-
-    // Test clicking shortcuts button emits 'shortcuts'
-    const shortcutBtn = wrapper.find('.editor-shortcuts-hint-btn')
-    expect(shortcutBtn.exists()).toBe(true)
-    await shortcutBtn.trigger('click')
-    expect(wrapper.emitted('shortcuts')).toHaveLength(1)
+    expect(wrapper.find('.editor-footer').exists()).toBe(false)
+    expect(wrapper.find('.editor-save-indicator').exists()).toBe(false)
+    expect(wrapper.find('.editor-stat-item').exists()).toBe(false)
+    expect(wrapper.find('.editor-shortcuts-hint-btn').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('编辑后自动保存')
   })
 
   it('opens Git draft popover on click and emits generate-git on confirmation', async () => {

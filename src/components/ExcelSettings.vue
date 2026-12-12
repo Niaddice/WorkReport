@@ -4,6 +4,7 @@ import { isTauri } from '@tauri-apps/api/core'
 import { open } from '@tauri-apps/plugin-dialog'
 import { PhFileXls, PhSparkle } from '@phosphor-icons/vue'
 import SettingHint from './SettingHint.vue'
+import { pushMessage, watchToast } from '../lib/messages'
 import {
   cloneExcelSettings,
   RECOMMENDED_EXCEL_CONTENT_PROMPT,
@@ -28,6 +29,11 @@ const picking = ref(false)
 const localError = ref('')
 const formBusy = computed(() => props.busy || picking.value)
 const nativeApp = isTauri()
+watchToast(
+  () => localError.value,
+  (text) => ({ tone: 'error', text }),
+  { immediate: true, dismissOnClear: true },
+)
 watch(
   () => props.modelValue,
   () => {
@@ -82,27 +88,33 @@ function validate(): boolean {
   localError.value = ''
   if (picking.value) {
     localError.value = '请先完成模板选择。'
+    pushMessage({ tone: 'error', text: localError.value })
     return false
   }
   if (draft.value.enabled) {
     if (!props.aiReady) {
       localError.value = '请先配置并选择默认 AI。'
+      pushMessage({ tone: 'error', text: localError.value })
       return false
     }
     if (!draft.value.templatePath.trim() || !/\.xlsx$/i.test(draft.value.templatePath.trim())) {
       localError.value = '请选择一个 .xlsx 格式的 Excel 模板。'
+      pushMessage({ tone: 'error', text: localError.value })
       return false
     }
     if (contentPrompt.value.length > 6000) {
       localError.value = '内容生成提示词不能超过 6000 字。'
+      pushMessage({ tone: 'error', text: localError.value })
       return false
     }
     if (!draft.value.prompt.trim()) {
       localError.value = '请填写 Excel 填充提示词，说明如何填入模板。'
+      pushMessage({ tone: 'error', text: localError.value })
       return false
     }
     if (draft.value.prompt.length > 6000) {
       localError.value = 'Excel 填充提示词不能超过 6000 字。'
+      pushMessage({ tone: 'error', text: localError.value })
       return false
     }
   }
@@ -259,9 +271,6 @@ defineExpose({ validate, focusInvalid })
           </div>
         </div>
       </div>
-    </Transition>
-    <Transition name="status-fade" mode="out-in">
-      <p v-if="localError" key="error" class="settings-error" role="alert">{{ localError }}</p>
     </Transition>
   </div>
 </template>

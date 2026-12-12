@@ -4,6 +4,7 @@ import dayjs from 'dayjs'
 import { dateKey, rangeDateKeys } from '../lib/calendar'
 import { heatmapGrid, type HeatmapGrid } from '../lib/heatmapLayout'
 import { api, type Entry } from '../lib/workspace'
+import { watchToast } from '../lib/messages'
 import { buttonTooltipPosition } from '../lib/tooltipPosition'
 
 const props = defineProps<{ today: string; entries: Entry[] }>()
@@ -12,6 +13,14 @@ const viewport = ref({ width: 0, height: 0, boxWidth: 0, boxHeight: 0 })
 const counts = shallowRef(new Map<string, number | null>())
 const loading = ref(false)
 const error = ref(false)
+watchToast(
+  () => (error.value ? '字数暂不可用，仍显示记录日期' : ''),
+  (text) => ({ tone: 'warning', text }),
+  {
+    immediate: true,
+    dismissOnClear: true,
+  },
+)
 const tooltipId = `heatmap-tooltip-${useId()}`
 const hoveredDate = ref('')
 const tooltipElement = ref<HTMLElement>()
@@ -264,7 +273,6 @@ watch(
     </div>
     <div class="heatmap-footer">
       <span v-if="loading" role="status">正在统计字数…</span>
-      <span v-else-if="error" role="status">字数暂不可用，仍显示记录日期</span>
       <span v-else>按日报字数</span>
       <div class="heatmap-legend" aria-label="颜色由浅到深：未记录、少于200字、200至499字、500至999字、1000字及以上">
         <span>少</span>
