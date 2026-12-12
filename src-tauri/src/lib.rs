@@ -67,23 +67,30 @@ pub(crate) fn legacy_config_dir(app: &tauri::AppHandle) -> Result<PathBuf, Strin
     config_dir(app)
 }
 
-fn install_dir(app: &tauri::AppHandle) -> PathBuf {
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(parent) = exe.parent() {
-            return parent.to_path_buf();
-        }
-    }
+fn default_data_dir(app: &tauri::AppHandle) -> PathBuf {
     app.path()
-        .app_data_dir()
+        .app_local_data_dir()
+        .or_else(|_| app.path().app_data_dir())
+        .or_else(|_| app.path().app_config_dir())
         .unwrap_or_else(|_| std::env::temp_dir())
+}
+
+fn legacy_install_dir() -> Option<PathBuf> {
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(PathBuf::from))
 }
 
 fn ensure_store_initialized(app: &tauri::AppHandle, state: &State<'_, AppState>) -> Result<(), String> {
     let mut guard = state.0.lock().map_err(|_| "存储服务忙，请重试".to_string())?;
     if guard.is_none() {
         let cfg = config_dir(app)?;
-        let inst = install_dir(app);
-        *guard = Some(AppStore::open(cfg, inst)?);
+        let data_dir = default_data_dir(app);
+        *guard = Some(AppStore::open_with_legacy(
+            cfg,
+            data_dir,
+            legacy_install_dir().as_deref(),
+        )?);
     }
     Ok(())
 }
@@ -2113,8 +2120,12 @@ pub fn run() {
         .setup(|app| {
             if let Ok(directory) = config_dir(app.handle()) {
                 network::initialize(directory.clone());
-                let inst = install_dir(app.handle());
-                if let Ok(store) = AppStore::open(directory, inst) {
+                let data_dir = default_data_dir(app.handle());
+                if let Ok(store) = AppStore::open_with_legacy(
+                    directory,
+                    data_dir,
+                    legacy_install_dir().as_deref(),
+                ) {
                     if let Ok(mut guard) = app.state::<AppState>().0.lock() {
                         *guard = Some(store);
                     }

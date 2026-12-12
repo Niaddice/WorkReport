@@ -1,0 +1,154 @@
+name: Release Windows
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v0.1.12)'
+        required: true
+        type: string
+
+concurrency:
+  group: release-windows-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: 构建并上传 Windows .exe
+    runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG_NAME: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+
+      - name: 配置 Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: 配置 Rust 工具链
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust 构建缓存
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: 安装前端依赖
+        run: npm ci
+
+      - name: 构建 Windows NSIS 安装包 (.exe)
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)) {
+            $noUpdaterConfig = Join-Path $env:RUNNER_TEMP 'no-updater.json'
+            Set-Content -Path $noUpdaterConfig -Value '{"bundle":{"createUpdaterArtifacts":false}}' -Encoding UTF8
+            npm run tauri -- build --ci --bundles nsis --config $noUpdaterConfig -- --locked
+          } else {
+            npm run tauri -- build --ci --bundles nsis -- --locked
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: 收集 .exe 产物并上传至 GitHub Release
+        shell: pwsh
+        run: |
+          $tag = $env:TAG_NAME
+          $repo = $env:GITHUB_REPOSITORY
+          $version = $tag.TrimStart('v')
+          $stage = Join-Path $env:RUNNER_TEMP 'windows-release-assets'
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+
+          $nsisDir = Join-Path $PWD 'src-tauri/target/release/bundle/nsis'
+          $exes = Get-ChildItem -Path $nsisDir -Filter '*.exe' -File
+          if (-not $exes -or $exes.Count -eq 0) {
+            throw "未在 $nsisDir 中找到 .exe 安装包"
+          }
+
+          $uploadFiles = @()
+          foreach ($exe in $exes) {
+            $destExe = Join-Path $stage $exe.Name
+            Copy-Item -Path $exe.FullName -Destination $destExe -Force
+            $uploadFiles += $destExe
+
+            $sigPath = "$($exe.FullName).sig"
+            if (Test-Path $sigPath -PathType Leaf) {
+              $destSig = Join-Path $stage "$($exe.Name).sig"
+              Copy-Item -Path $sigPath -Destination $destSig -Force
+              $uploadFiles += $destSig
+            }
+          }
+
+          # 等待 macOS release.sh 创建（并完成草稿转正）对应 Release，避免并发创建冲突。
+          $releaseReady = $false
+          for ($i = 0; $i -lt 18; $i++) {
+            $viewJson = gh release view $tag --repo $repo --json isDraft 2>$null
+            if ($LASTEXITCODE -eq 0 -and $viewJson) {
+              $releaseReady = $true
+              $parsed = $viewJson | ConvertFrom-Json
+              if (-not $parsed.isDraft -or $i -ge 3) { break }
+            }
+            Start-Sleep -Seconds 10
+          }
+          if (-not $releaseReady) {
+            throw "未找到标签 $tag 对应的 GitHub Release，请先确认 release.command 已创建该 Release。"
+          }
+
+          # 若生成了 .sig 更新签名，则合并 windows-x86_64 条目到 Release 的 latest.json。
+          $sigFile = Get-ChildItem -Path $stage -Filter '*.exe.sig' -File | Select-Object -First 1
+          if ($sigFile) {
+            $exeArtifact = $sigFile.Name -replace '\.sig$', ''
+            $manifestPath = Join-Path $stage 'latest.json'
+            gh release download $tag --repo $repo -p 'latest.json' -O $manifestPath --clobber 2>$null
+            $signatureText = (Get-Content -Path $sigFile.FullName -Raw).Trim()
+            $assetUrl = "https://github.com/$repo/releases/download/$tag/$([System.Uri]::EscapeDataString($exeArtifact))"
+            node -e '
+              const fs = require("fs");
+              const [manifestPath, version, url, signature] = process.argv.slice(1);
+              let manifest = { version, notes: `WorkReport ${version} 更新。`, pub_date: new Date().toISOString(), platforms: {} };
+              if (fs.existsSync(manifestPath)) {
+                try { manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8")); } catch {}
+              }
+              manifest.version = manifest.version || version;
+              manifest.pub_date = manifest.pub_date || new Date().toISOString();
+              manifest.platforms = manifest.platforms || {};
+              manifest.platforms["windows-x86_64"] = { signature, url };
+              fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
+            ' $manifestPath $version $assetUrl $signatureText
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $uploadFiles += $manifestPath
+          }
+
+          # 同步更新 Release 中的 SHA256SUMS。
+          $sumsPath = Join-Path $stage 'SHA256SUMS'
+          gh release download $tag --repo $repo -p 'SHA256SUMS' -O $sumsPath --clobber 2>$null
+          $uploadedNames = $uploadFiles | ForEach-Object { [System.IO.Path]::GetFileName($_) }
+          $existingLines = @()
+          if (Test-Path $sumsPath -PathType Leaf) {
+            $existingLines = Get-Content -Path $sumsPath | Where-Object {
+              $line = $_
+              -not [string]::IsNullOrWhiteSpace($line) -and -not ($uploadedNames | Where-Object { $line -match ("\s" + [regex]::Escape($_) + "$") })
+            }
+          }
+          $newLines = foreach ($file in $uploadFiles) {
+            $hash = (Get-FileHash -Path $file -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $([System.IO.Path]::GetFileName($file))"
+          }
+          Set-Content -Path $sumsPath -Value ($existingLines + $newLines) -Encoding UTF8
+          $uploadFiles += $sumsPath
+
+          gh release upload $tag $uploadFiles --repo $repo --clobber
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

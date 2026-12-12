@@ -42,6 +42,9 @@ elif tool == 'npm':
             app.mkdir(parents=True, exist_ok=True)
             (app / 'Info.plist').write_bytes(plistlib.dumps({'CFBundleShortVersionString': version}))
             (app / 'fake-binary').write_text('local build fixture')
+            dmg = bundle / 'dmg' / f'WorkReport_{version}_arm64.dmg'
+            dmg.parent.mkdir(parents=True, exist_ok=True)
+            dmg.write_text('local dmg fixture')
             archive = bundle / 'macos/WorkReport.app.tar.gz'
             archive.write_text('local signed update fixture')
             archive.with_name(archive.name + '.sig').write_text('fixture-update-signature')
@@ -135,7 +138,7 @@ class ReleaseTest(unittest.TestCase):
         self.initial_commit = self.real_git('--git-dir', str(self.remote), 'rev-parse', 'main').strip()
         tools = self.base / 'bin'
         tools.mkdir()
-        for tool in ('git', 'gh', 'npm', 'cargo', 'rustc', 'uname', 'codesign', 'spctl'):
+        for tool in ('git', 'gh', 'npm', 'cargo', 'rustc', 'uname', 'codesign', 'spctl', 'hdiutil'):
             script = tools / tool
             script.write_text(FAKE_TOOL)
             script.chmod(0o755)
@@ -257,15 +260,16 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn('push 地址不是', output)
         self.assertEqual(set(self.state()), {'v0.8.0'})
 
-    @unittest.skipUnless(Path('/usr/libexec/PlistBuddy').exists() and shutil.which('ditto'), 'macOS packaging tools required')
-    def test_macos_archive_contains_the_app_bundle(self):
+    @unittest.skipUnless(Path('/usr/libexec/PlistBuddy').exists(), 'macOS packaging tools required')
+    def test_macos_release_collects_dmg_and_updater_archive(self):
         output = self.run_release('0.10.0', RELEASE_TEST_PLATFORM='Darwin')
         self.assertIn('ad-hoc', output)
         self.assertIn('xattr -dr com.apple.quarantine', output)
-        import zipfile
-        asset = next(Path(a) for a in self.state()['v0.10.0']['assets'] if a.endswith('.app.zip'))
-        with zipfile.ZipFile(asset) as archive:
-            self.assertIn('WorkReport.app/Contents/Info.plist', archive.namelist())
+        assets = self.state()['v0.10.0']['assets']
+        self.assertTrue(any(a.endswith('.dmg') for a in assets))
+        self.assertFalse(any(a.endswith('.app.zip') for a in assets))
+        self.assertTrue(any(a.endswith('.app.tar.gz') for a in assets))
+        self.assertTrue(any(a.endswith('.app.tar.gz.sig') for a in assets))
 
     @unittest.skipUnless(Path('/usr/libexec/PlistBuddy').exists() and shutil.which('ditto'), 'macOS packaging tools required')
     def test_macos_broken_signature_never_publishes(self):
@@ -285,7 +289,7 @@ class ReleaseTest(unittest.TestCase):
         self.run_release('0.11.0', RELEASE_TEST_PLATFORM='MINGW64_NT')
         assets = self.state()['v0.11.0']['assets']
         self.assertTrue(any(a.endswith('.exe') for a in assets))
-        self.assertTrue(any(a.endswith('.msi') for a in assets))
+        self.assertFalse(any(a.endswith('.msi') for a in assets))
 
     def test_update_manifest_matches_signed_artifact_and_custom_notes(self):
         notes = self.base / 'notes.md'

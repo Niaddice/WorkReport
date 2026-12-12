@@ -847,7 +847,10 @@ async function testConnection(provider: AiProvider) {
               <div class="settings-section-heading">
                 <div>
                   <h3 id="database-settings-title">数据存储、导出与云端备份</h3>
-                  <p>数据默认存储在应用安装目录的 SQLite 数据库中，支持按需导出 ZIP 压缩包与云端自动备份。</p>
+                  <p>
+                    数据默认存储在系统应用数据目录的 SQLite 数据库中（删除或重装应用不会丢失），支持按需导出 ZIP
+                    压缩包与 iCloud 等云端并行自动备份。
+                  </p>
                 </div>
               </div>
               <div class="settings-form-grid">

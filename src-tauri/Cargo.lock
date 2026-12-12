@@ -6271,7 +6271,7 @@ dependencies = [
 
 [[package]]
 name = "work-report"
-version = "0.1.11"
+version = "0.1.12"
 dependencies = [
  "calamine",
  "chrono",

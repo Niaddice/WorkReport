@@ -292,12 +292,97 @@ pub fn merge_db_settings_with_connection(
     db_settings
 }
 
+fn copy_regular_file_if_present(source: &Path, target: &Path) -> Result<bool, String> {
+    let meta = match fs::symlink_metadata(source) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(format!("无法读取旧版数据库文件：{error}")),
+    };
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Ok(false);
+    }
+    let parent = target
+        .parent()
+        .ok_or_else(|| "无法确定目标数据库目录".to_string())?;
+    let mut temp = NamedTempFile::new_in(parent)
+        .map_err(|error| format!("无法创建迁移临时文件：{error}"))?;
+    let mut reader =
+        fs::File::open(source).map_err(|error| format!("无法打开旧版数据库文件：{error}"))?;
+    std::io::copy(&mut reader, temp.as_file_mut())
+        .map_err(|error| format!("复制旧版数据库文件失败：{error}"))?;
+    temp.as_file()
+        .sync_all()
+        .map_err(|error| format!("同步迁移数据库文件失败：{error}"))?;
+    temp.persist(target)
+        .map_err(|error| format!("写入新位置数据库文件失败：{}", error.error))?;
+    Ok(true)
+}
+
+/// 当新默认数据目录尚无数据库时，自动从旧版应用安装目录迁移 `workreport.sqlite`（含 `-wal`），避免升级后数据不可见。
+fn migrate_legacy_default_sqlite(
+    data_dir: &Path,
+    database_settings: &DatabaseSettings,
+    legacy_root: &Path,
+) {
+    if !database_settings.sqlite_path.trim().is_empty() {
+        return;
+    }
+    let legacy_file = database::default_sqlite_path(legacy_root);
+    let Ok(legacy_meta) = fs::symlink_metadata(&legacy_file) else {
+        return;
+    };
+    if legacy_meta.file_type().is_symlink() || !legacy_meta.is_file() {
+        return;
+    }
+    let target_file = database::default_sqlite_path(data_dir);
+    if fs::symlink_metadata(&target_file).is_ok() {
+        return;
+    }
+    if fs::create_dir_all(data_dir).is_err() {
+        return;
+    }
+    if let (Ok(canon_data), Ok(canon_legacy)) =
+        (fs::canonicalize(data_dir), fs::canonicalize(legacy_root))
+    {
+        if canon_data == canon_legacy {
+            return;
+        }
+    }
+    let wal_source = PathBuf::from(format!("{}-wal", legacy_file.display()));
+    let wal_target = PathBuf::from(format!("{}-wal", target_file.display()));
+    let wal_copied = match copy_regular_file_if_present(&wal_source, &wal_target) {
+        Ok(copied) => copied,
+        Err(_) => {
+            let _ = fs::remove_file(&wal_target);
+            return;
+        }
+    };
+    if copy_regular_file_if_present(&legacy_file, &target_file).is_err() {
+        let _ = fs::remove_file(&target_file);
+        if wal_copied {
+            let _ = fs::remove_file(&wal_target);
+        }
+    }
+}
+
 impl AppStore {
+    #[allow(dead_code)]
     pub fn open(config_dir: PathBuf, install_dir: PathBuf) -> Result<Self, String> {
+        Self::open_with_legacy(config_dir, install_dir, None)
+    }
+
+    pub fn open_with_legacy(
+        config_dir: PathBuf,
+        install_dir: PathBuf,
+        legacy_dir: Option<&Path>,
+    ) -> Result<Self, String> {
         fs::create_dir_all(&config_dir)
             .map_err(|error| format!("无法创建应用配置目录：{error}"))?;
         let stored = load_or_init_settings(&config_dir)?;
         let mut database_settings = database::validate(&stored.database).unwrap_or_default();
+        if let Some(legacy_root) = legacy_dir {
+            migrate_legacy_default_sqlite(&install_dir, &database_settings, legacy_root);
+        }
         let connection =
             database::run_blocking(|| Database::connect(&install_dir, &database_settings));
         let (database_pool, database_error) = match connection {
@@ -1414,6 +1499,80 @@ mod tests {
         let history = store.list_history(Some("20261120")).unwrap();
         assert_eq!(history.len(), 1);
         assert_eq!(store.read_history("20261120", &history[0].id).unwrap(), "# 日报\n\n完成模块重构");
+    }
+
+    #[test]
+    fn migrates_legacy_default_sqlite_into_new_data_dir_and_keeps_existing_targets() {
+        let cfg = tempfile::tempdir().unwrap();
+        let legacy = tempfile::tempdir().unwrap();
+        let data_dir = tempfile::tempdir().unwrap();
+
+        {
+            let legacy_store = AppStore::open(cfg.path().to_path_buf(), legacy.path().to_path_buf()).unwrap();
+            legacy_store
+                .create_with_content("20261212", Format::Txt, "旧安装目录中的日报")
+                .unwrap();
+        }
+        assert!(legacy.path().join(database::DEFAULT_SQLITE_FILENAME).is_file());
+
+        let migrated = AppStore::open_with_legacy(
+            cfg.path().to_path_buf(),
+            data_dir.path().to_path_buf(),
+            Some(legacy.path()),
+        )
+        .unwrap();
+        assert!(data_dir.path().join(database::DEFAULT_SQLITE_FILENAME).is_file());
+        assert_eq!(
+            migrated.read("20261212", Format::Txt).unwrap().content,
+            "旧安装目录中的日报"
+        );
+
+        migrated
+            .create_with_content("20261213", Format::Txt, "新数据目录的新日报")
+            .unwrap();
+        drop(migrated);
+
+        let reopened = AppStore::open_with_legacy(
+            cfg.path().to_path_buf(),
+            data_dir.path().to_path_buf(),
+            Some(legacy.path()),
+        )
+        .unwrap();
+        assert_eq!(
+            reopened.read("20261213", Format::Txt).unwrap().content,
+            "新数据目录的新日报"
+        );
+    }
+
+    #[test]
+    fn skips_legacy_migration_when_custom_sqlite_path_is_configured() {
+        let cfg = tempfile::tempdir().unwrap();
+        let legacy = tempfile::tempdir().unwrap();
+        let data_dir = tempfile::tempdir().unwrap();
+        let custom_dir = tempfile::tempdir().unwrap();
+        let custom_file = custom_dir.path().join("custom.sqlite");
+
+        {
+            let defaults = DatabaseSettings::default();
+            let legacy_db = database::run_blocking(|| Database::connect(legacy.path(), &defaults))
+                .unwrap();
+            let record = JournalRecord::new("20261211", Format::Txt, "旧默认库数据");
+            database::run_blocking(|| legacy_db.save(&record, None)).unwrap();
+        }
+
+        let mut stored = crate::settings::StoredSettings::default();
+        stored.database.sqlite_path = custom_file.to_string_lossy().into_owned();
+        crate::settings::save(&cfg.path().join(crate::settings::FILE_NAME), &stored).unwrap();
+
+        let store = AppStore::open_with_legacy(
+            cfg.path().to_path_buf(),
+            data_dir.path().to_path_buf(),
+            Some(legacy.path()),
+        )
+        .unwrap();
+        assert!(!data_dir.path().join(database::DEFAULT_SQLITE_FILENAME).exists());
+        assert!(custom_file.is_file());
+        assert!(store.list().unwrap().is_empty());
     }
 
     #[test]

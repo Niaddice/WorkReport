@@ -1143,7 +1143,7 @@ onMounted(async () => {
   }
 
   if (nativeApp) {
-    if (import.meta.env.PROD) updateTimer = setTimeout(() => void updater.checkForUpdates(false), 3000)
+    if (import.meta.env.PROD) updateTimer = setTimeout(() => void updater.checkForUpdates(false), 30000)
     try {
       const currentWindow = getCurrentWindow() as {
         isMaximized?: () => Promise<boolean>
