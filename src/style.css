@@ -6864,7 +6864,7 @@ body.is-module-maximized * {
   padding: 8px 10px 8px 12px;
   border: 1px solid color-mix(in srgb, var(--message-accent) 26%, var(--border-subtle, var(--skin-border)));
   border-radius: var(--desktop-radius, 10px);
-  background: color-mix(in srgb, var(--bg-island, var(--skin-surface)) 94%, transparent);
+  background: color-mix(in srgb, var(--bg-island, var(--skin-surface)) 98%, transparent);
   -webkit-backdrop-filter: blur(16px);
   backdrop-filter: blur(16px);
   color: var(--skin-text);

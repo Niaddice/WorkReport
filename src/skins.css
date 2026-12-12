@@ -2,18 +2,10 @@
    默认根主题即 Islands Light，Islands Dark 作为标准暗色对照，其他皮肤同步映射至相同语义变量。 */
 :root {
   color-scheme: light;
-  --bg-frame: #ebecf0;
-  --bg-island: #ffffff;
-  --bg-toolwindow: #f7f8fa;
-  --border-subtle: #dddfe5;
-  --accent-primary: #3574f0;
-  --bg-selection-active: #dce8ff;
-  --bg-selection-inactive: #ebedf0;
-
-  --skin-canvas: var(--bg-frame);
-  --skin-surface: var(--bg-island);
+  --skin-canvas: #ebecf0;
+  --skin-surface: #ffffff;
   --skin-subtle: #f2f3f5;
-  --skin-subtle-strong: var(--bg-selection-inactive);
+  --skin-subtle-strong: #ebedf0;
   --skin-text: #27282e;
   --skin-text-body: #383a42;
   --skin-text-secondary: #626570;
@@ -21,13 +13,21 @@
   --skin-text-faint: #898c96;
   --skin-accent: #315fbd;
   --skin-accent-strong: #254c9f;
-  --skin-accent-fill: var(--accent-primary);
+  --skin-accent-fill: #3574f0;
   --skin-accent-fill-hover: #2864db;
   --skin-on-accent: #ffffff;
   --skin-accent-soft: #edf3ff;
-  --skin-accent-container: var(--bg-selection-active);
+  --skin-accent-container: #dce8ff;
   --skin-accent-border: #b7c9ed;
-  --skin-border: var(--border-subtle);
+  --skin-border: #dddfe5;
+
+  --bg-frame: var(--skin-canvas);
+  --bg-island: var(--skin-surface);
+  --bg-toolwindow: #f7f8fa;
+  --border-subtle: var(--skin-border);
+  --accent-primary: var(--skin-accent-fill, var(--skin-accent));
+  --bg-selection-active: var(--skin-accent-container);
+  --bg-selection-inactive: var(--skin-subtle-strong);
   --skin-outline: #b7b9c1;
   --skin-success: #28774b;
   --skin-success-soft: #edf7ef;
@@ -104,6 +104,8 @@
   --skin-subtle: #222f43;
   --skin-text: #e3ecfa;
   --skin-accent: #a6c8ff;
+  --skin-accent-fill: #a6c8ff;
+  --skin-accent-fill-hover: #bed8ff;
   --skin-on-accent: #152c4b;
 }
 
@@ -205,6 +207,7 @@
   --skin-text-faint: #85858b;
   --skin-accent: #0066cc;
   --skin-accent-strong: #0055ad;
+  --skin-accent-fill: #0066cc;
   --skin-accent-fill-hover: #005bb8;
   --skin-accent-soft: #edf4ff;
   --skin-accent-container: #dceaff;
@@ -281,6 +284,8 @@
   --skin-text-faint: #718198;
   --skin-accent: #315caa;
   --skin-accent-strong: #224784;
+  --skin-accent-fill: #315caa;
+  --skin-accent-fill-hover: #284f96;
   --skin-accent-soft: #e9effb;
   --skin-accent-container: #d8e4fb;
   --skin-accent-border: #a6bbdf;
