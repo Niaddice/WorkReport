@@ -5,6 +5,7 @@ use tokio::process::Command;
 
 const FILE_NAME: &str = "proxy-settings.json";
 const DEFAULT_BYPASS: &str = "localhost,127.0.0.1,::1";
+const PROXY_TEST_URL: &str = "https://github.com/robots.txt";
 static DIRECTORY: OnceLock<PathBuf> = OnceLock::new();
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -147,16 +148,28 @@ pub fn load_proxy_settings(app: tauri::AppHandle) -> Result<Settings, String> { 
 #[tauri::command]
 pub fn save_proxy_settings(app: tauri::AppHandle, settings: Settings) -> Result<Settings, String> { save(&crate::legacy_config_dir(&app)?, &settings) }
 
-#[tauri::command]
-pub async fn test_proxy_settings(settings: Settings) -> Result<String, String> {
-    let client = Policy::new(&settings)?.client(reqwest::Client::builder())
+async fn probe_proxy(settings: &Settings, url: &str) -> Result<String, String> {
+    let client = Policy::new(settings)?.client(reqwest::Client::builder())
         .timeout(Duration::from_secs(12)).connect_timeout(Duration::from_secs(8))
         .redirect(reqwest::redirect::Policy::none()).user_agent("WorkReport/proxy-test")
         .build().map_err(|_| "无法初始化代理测试")?;
-    let response = client.get("https://api.github.com").send().await
+    let response = client.head(url).send().await
         .map_err(|_| "连接测试失败，请检查代理服务、端口或网络连接")?;
-    if !response.status().is_success() { return Err(format!("测试站点返回 HTTP {}，请检查代理或稍后重试", response.status().as_u16())); }
+    let rate_limited = matches!(response.status().as_u16(), 403 | 429)
+        && response
+            .headers()
+            .get("x-ratelimit-remaining")
+            .and_then(|value| value.to_str().ok())
+            == Some("0");
+    if !response.status().is_success() && !rate_limited {
+        return Err(format!("测试站点返回 HTTP {}，请检查代理或稍后重试", response.status().as_u16()));
+    }
     Ok("连接测试成功；保存设置后用于后续请求。".into())
+}
+
+#[tauri::command]
+pub async fn test_proxy_settings(settings: Settings) -> Result<String, String> {
+    probe_proxy(&settings, PROXY_TEST_URL).await
 }
 
 #[cfg(test)]
@@ -289,5 +302,44 @@ mod tests {
         let _output = tokio::time::timeout(Duration::from_secs(5), command.args(["-c", "credential.helper=", "ls-remote", "http://unresolvable.invalid/project.git"])
             .env("GIT_TERMINAL_PROMPT", "0").kill_on_drop(true).output()).await.unwrap().unwrap();
         assert!(request.await.unwrap().starts_with("GET http://unresolvable.invalid/project.git/info/refs?service=git-upload-pack HTTP/1.1"));
+    }
+
+    async fn status_server(response: &'static str) -> (String, tokio::task::JoinHandle<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let task = tokio::spawn(async move {
+            let (mut stream, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept()).await.unwrap().unwrap();
+            let mut data = Vec::new();
+            loop {
+                let mut chunk = [0; 1024];
+                let size = stream.read(&mut chunk).await.unwrap();
+                if size == 0 { break; }
+                data.extend_from_slice(&chunk[..size]);
+                if data.windows(4).any(|part| part == b"\r\n\r\n") { break; }
+            }
+            stream.write_all(response.as_bytes()).await.unwrap();
+            String::from_utf8(data).unwrap()
+        });
+        (url, task)
+    }
+
+    #[tokio::test]
+    async fn proxy_probe_uses_head_and_handles_rate_limit_vs_forbidden() {
+        let direct = Settings { mode: Mode::Direct, ..Settings::default() };
+        let (ok_url, ok_req) = status_server("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
+        assert!(probe_proxy(&direct, &format!("{ok_url}/robots.txt")).await.is_ok());
+        assert!(ok_req.await.unwrap().starts_with("HEAD /robots.txt HTTP/1.1"));
+
+        let (limited_url, _) = status_server(
+            "HTTP/1.1 403 Forbidden\r\nX-RateLimit-Remaining: 0\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        )
+        .await;
+        assert!(probe_proxy(&direct, &limited_url).await.is_ok());
+
+        let (blocked_url, _) = status_server("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
+        assert_eq!(
+            probe_proxy(&direct, &blocked_url).await.unwrap_err(),
+            "测试站点返回 HTTP 403，请检查代理或稍后重试"
+        );
     }
 }

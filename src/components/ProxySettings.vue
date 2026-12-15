@@ -172,7 +172,7 @@ defineExpose({ unchanged, loading, saving, save, reset, validate, error })
             <PhPlugsConnected v-else :size="16" aria-hidden="true" />
             {{ testing ? '正在测试…' : '测试连接' }}
           </button>
-          <SettingHint text="使用当前填写的配置连接 GitHub API；测试不会保存设置。" />
+          <SettingHint text="使用当前填写的配置测试连接 GitHub；测试不会保存设置。" />
         </div>
       </div>
       <Transition name="settings-reveal">
