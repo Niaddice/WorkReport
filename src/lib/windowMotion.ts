@@ -1,8 +1,8 @@
-/** 弹窗、浮窗与模块最大化共用的动效节奏。 */
-export const MAXIMIZE_DURATION = 360
-export const RESTORE_DURATION = 280
-export const MAXIMIZE_EASING = 'cubic-bezier(0.2, 0.8, 0.2, 1)'
-export const RESTORE_EASING = 'cubic-bezier(0.4, 0, 0.2, 1)'
+/** 弹窗、浮窗与模块最大化共用的动效节奏（进入舒缓减速，收起更利落）。 */
+export const MAXIMIZE_DURATION = 340
+export const RESTORE_DURATION = 240
+export const MAXIMIZE_EASING = 'cubic-bezier(0.16, 1, 0.3, 1)'
+export const RESTORE_EASING = 'cubic-bezier(0.32, 0, 0.67, 0)'
 
 export interface WindowMotionRect {
   left: number

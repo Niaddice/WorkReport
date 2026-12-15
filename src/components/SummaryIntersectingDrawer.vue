@@ -75,10 +75,10 @@ function saveDrawerHeight(height: number | null) {
 
 const customHeight = ref<number | null>(loadSavedHeight())
 
-const OPEN_DURATION_MS = 260
-const CLOSE_DURATION_MS = 220
-const OPEN_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)'
-const CLOSE_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)'
+const OPEN_DURATION_MS = 250
+const CLOSE_DURATION_MS = 190
+const OPEN_EASING = 'cubic-bezier(0.16, 1, 0.3, 1)'
+const CLOSE_EASING = 'cubic-bezier(0.32, 0, 0.67, 0)'
 
 let activeMotion: { animations: Animation[]; timer?: ReturnType<typeof setTimeout> } | null = null
 let motionRevision = 0
@@ -288,8 +288,8 @@ function runDrawerMotion(el: Element, opening: boolean, done: () => void) {
             { transform: 'translate3d(0, 14px, 0)', opacity: 0 },
           ],
       {
-        duration: opening ? OPEN_DURATION_MS : 190,
-        easing: opening ? OPEN_EASING : 'cubic-bezier(0.32, 0, 0.24, 1)',
+        duration: opening ? OPEN_DURATION_MS : CLOSE_DURATION_MS,
+        easing: opening ? OPEN_EASING : CLOSE_EASING,
         fill: 'both',
       },
     ),
@@ -650,10 +650,11 @@ onBeforeUnmount(() => {
           </div>
           <ul v-else ref="drawerList" class="summary-drawer-list">
             <li
-              v-for="entry in drawerItems"
+              v-for="(entry, index) in drawerItems"
               :key="entry.record.id"
               class="summary-drawer-item"
               :class="{ 'is-active': entry.record.id === currentRecordId }"
+              :style="{ '--item-index': Math.min(index, 5) }"
             >
               <button
                 type="button"

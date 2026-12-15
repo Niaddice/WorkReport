@@ -299,7 +299,11 @@ function onKeydown(event: KeyboardEvent) {
   background: transparent;
   color: var(--skin-text-muted);
   cursor: pointer;
-  transition: all 140ms ease;
+  transition:
+    background-color var(--motion-fast) ease,
+    border-color var(--motion-fast) ease,
+    color var(--motion-fast) ease,
+    transform var(--motion-fast) var(--motion-ease-spring);
 }
 
 .shortcuts-close-btn:hover {
@@ -341,8 +345,8 @@ function onKeydown(event: KeyboardEvent) {
   font-size: var(--text-body);
   outline: none;
   transition:
-    border-color 140ms ease,
-    box-shadow 140ms ease;
+    border-color var(--motion-fast) ease,
+    box-shadow var(--motion-fast) ease;
 }
 
 .shortcuts-search-input:focus {
@@ -388,7 +392,11 @@ function onKeydown(event: KeyboardEvent) {
   font-size: var(--text-small);
   cursor: pointer;
   white-space: nowrap;
-  transition: all 140ms ease;
+  transition:
+    background-color var(--motion-fast) ease,
+    border-color var(--motion-fast) ease,
+    color var(--motion-fast) ease,
+    transform var(--motion-fast) var(--motion-ease-spring);
 }
 
 .category-tab-btn:hover {

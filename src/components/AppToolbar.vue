@@ -255,7 +255,7 @@ function onToolbarDoubleClick(event: MouseEvent) {
 
 .traffic-light > svg {
   opacity: 0;
-  transition: opacity 100ms ease;
+  transition: opacity var(--motion-instant) ease;
 }
 
 .window-traffic-lights:hover .traffic-light > svg,
@@ -322,9 +322,10 @@ function onToolbarDoubleClick(event: MouseEvent) {
   font-size: var(--text-small);
   cursor: pointer;
   transition:
-    border-color 140ms ease,
-    background-color 140ms ease,
-    color 140ms ease;
+    border-color var(--motion-fast) ease,
+    background-color var(--motion-fast) ease,
+    color var(--motion-fast) ease,
+    transform var(--motion-fast) var(--motion-ease-spring);
 }
 
 .toolbar-search-button:hover:not(:disabled) {
@@ -351,9 +352,10 @@ function onToolbarDoubleClick(event: MouseEvent) {
   color: var(--skin-text-muted);
   cursor: pointer;
   transition:
-    border-color 140ms ease,
-    background-color 140ms ease,
-    color 140ms ease;
+    border-color var(--motion-fast) ease,
+    background-color var(--motion-fast) ease,
+    color var(--motion-fast) ease,
+    transform var(--motion-fast) var(--motion-ease-spring);
 }
 
 .toolbar-shortcuts-button:hover:not(:disabled),

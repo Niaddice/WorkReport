@@ -31,7 +31,11 @@ defineProps<{
   line-height: 1;
   cursor: help;
   vertical-align: middle;
-  transition: all 120ms ease;
+  transition:
+    background-color var(--motion-fast) ease,
+    border-color var(--motion-fast) ease,
+    color var(--motion-fast) ease,
+    transform var(--motion-fast) var(--motion-ease-spring);
   flex-shrink: 0;
   outline: none;
 }

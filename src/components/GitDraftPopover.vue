@@ -539,7 +539,10 @@ onBeforeUnmount(() => {
   background: transparent;
   color: var(--skin-text-muted);
   cursor: pointer;
-  transition: all 120ms ease;
+  transition:
+    background-color var(--motion-fast) ease,
+    color var(--motion-fast) ease,
+    transform var(--motion-fast) var(--motion-ease-spring);
 }
 
 .popover-close-btn:hover {
@@ -785,7 +788,9 @@ onBeforeUnmount(() => {
   border: 1px solid var(--skin-border);
   background: var(--skin-canvas);
   cursor: pointer;
-  transition: all 120ms ease;
+  transition:
+    background-color var(--motion-fast) ease,
+    border-color var(--motion-fast) ease;
 }
 
 .mode-option-label:hover {
@@ -913,7 +918,12 @@ onBeforeUnmount(() => {
   font-size: var(--text-small);
   font-weight: 500;
   cursor: pointer;
-  transition: all 120ms ease;
+  transition:
+    background-color var(--motion-fast) ease,
+    border-color var(--motion-fast) ease,
+    color var(--motion-fast) ease,
+    opacity var(--motion-fast) ease,
+    transform var(--motion-fast) var(--motion-ease-spring);
   user-select: none;
 }
 

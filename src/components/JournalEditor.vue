@@ -236,18 +236,19 @@ watch(
 )
 watch(
   () => props.date,
-  () => {
+  (nextDate, previousDate) => {
     closePopovers()
     dateAnimation?.cancel()
     const body = editorBody.value
     if (!body || typeof body.animate !== 'function' || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
       return
+    const offsetY = previousDate && nextDate < previousDate ? -6 : 6
     dateAnimation = body.animate(
       [
-        { opacity: 0.35, transform: 'translateY(4px)' },
+        { opacity: 0.32, transform: `translateY(${offsetY}px)` },
         { opacity: 1, transform: 'translateY(0)' },
       ],
-      { duration: 160, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' },
+      { duration: 180, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' },
     )
     // 切换日期或进入框选预览时会取消动画，处理 finished 的 AbortError。
     void dateAnimation.finished.catch(() => {})

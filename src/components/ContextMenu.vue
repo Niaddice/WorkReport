@@ -92,7 +92,7 @@ onBeforeUnmount(() => {
     <div
       ref="panel"
       class="app-context-menu"
-      :class="`${kind}-context-menu`"
+      :class="[`${kind}-context-menu`, { 'is-ready': ready }]"
       role="menu"
       tabindex="-1"
       :aria-label="menuLabels[kind]"
@@ -131,6 +131,25 @@ onBeforeUnmount(() => {
   background: var(--skin-surface);
   box-shadow: 0 8px 28px var(--skin-shadow-color, #172b4d26);
   color: var(--skin-text);
+  transform-origin: top left;
+}
+.app-context-menu.is-ready {
+  animation: context-menu-enter var(--motion-fast, 140ms) var(--motion-ease-enter, cubic-bezier(0.16, 1, 0.3, 1)) both;
+}
+@keyframes context-menu-enter {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-context-menu.is-ready {
+    animation: none;
+  }
 }
 .app-context-menu button {
   border: 0;

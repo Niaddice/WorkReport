@@ -41,10 +41,15 @@
   --md-sys-color-outline-variant: var(--skin-border);
   --md-ref-typeface-brand: 'Google Sans', 'PingFang SC', system-ui, sans-serif;
   --md-ref-typeface-plain: 'Google Sans', 'PingFang SC', system-ui, sans-serif;
-  --motion-fast: 130ms;
-  --motion-duration: 200ms;
-  --motion-page: 240ms;
-  --motion-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --motion-instant: 85ms;
+  --motion-fast: 140ms;
+  --motion-duration: 210ms;
+  --motion-page: 260ms;
+  --motion-ease-enter: cubic-bezier(0.16, 1, 0.3, 1);
+  --motion-ease-exit: cubic-bezier(0.32, 0, 0.67, 0);
+  --motion-ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
+  --motion-ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
+  --motion-ease: var(--motion-ease-enter);
   --control-border: var(--skin-border);
   --control-border-hover: var(--skin-accent-border);
   --control-surface: var(--skin-canvas);
@@ -871,16 +876,33 @@ md-filled-tonal-button svg[slot='icon'] {
   background: transparent;
   overflow: hidden;
   min-width: 0;
-  transition: background 0.15s;
+  transition:
+    background-color var(--motion-fast) ease,
+    border-color var(--motion-fast) ease,
+    border-radius var(--motion-fast) var(--motion-ease-standard),
+    transform var(--motion-fast) var(--motion-ease-spring);
 }
 .day-cell:hover {
   background: var(--skin-surface);
   border-radius: 12px;
 }
+.day-cell:active:not(:disabled) {
+  transform: scale(0.975);
+  transition-duration: var(--motion-instant);
+}
 .day-cell.selected {
   background: var(--skin-accent-soft);
   border-radius: 13px;
   border-color: var(--skin-accent);
+  animation: day-select-pop var(--motion-duration) var(--motion-ease-spring);
+}
+@keyframes day-select-pop {
+  0% {
+    transform: scale(0.96);
+  }
+  100% {
+    transform: scale(1);
+  }
 }
 /* 选中态由四边一致的实线边框绘制，键盘焦点使用同一主题色的内描边。 */
 .day-cell:focus-visible {
@@ -1287,7 +1309,29 @@ md-filled-tonal-button svg[slot='icon'] {
   pointer-events: none;
   user-select: none;
   overflow: visible;
-  animation: button-tooltip-appear 100ms ease-out;
+  --tooltip-enter-x: 0px;
+  --tooltip-enter-y: 4px;
+  animation: button-tooltip-appear var(--motion-fast) var(--motion-ease-enter) both;
+}
+.button-tooltip[data-placement='top'] {
+  transform-origin: bottom center;
+  --tooltip-enter-x: 0px;
+  --tooltip-enter-y: 5px;
+}
+.button-tooltip[data-placement='bottom'] {
+  transform-origin: top center;
+  --tooltip-enter-x: 0px;
+  --tooltip-enter-y: -5px;
+}
+.button-tooltip[data-placement='left'] {
+  transform-origin: right center;
+  --tooltip-enter-x: 5px;
+  --tooltip-enter-y: 0px;
+}
+.button-tooltip[data-placement='right'] {
+  transform-origin: left center;
+  --tooltip-enter-x: -5px;
+  --tooltip-enter-y: 0px;
 }
 .button-tooltip-text {
   display: block;
@@ -1330,9 +1374,11 @@ md-filled-tonal-button svg[slot='icon'] {
 @keyframes button-tooltip-appear {
   from {
     opacity: 0;
+    transform: translate3d(var(--tooltip-enter-x), var(--tooltip-enter-y), 0) scale(0.96);
   }
   to {
     opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -2951,7 +2997,7 @@ input[type='radio'] {
   border-radius: 50%;
   background: var(--skin-accent);
   transform: scale(0);
-  transition: transform var(--motion-fast) var(--motion-ease);
+  transition: transform var(--motion-duration) var(--motion-ease-spring);
 }
 :is(.settings-page, .module-settings-body) input[type='radio']:checked::after {
   transform: scale(1);
@@ -2965,7 +3011,7 @@ input[type='radio'] {
   border-top: 0;
   border-left: 0;
   transform: rotate(45deg) scale(0);
-  transition: transform var(--motion-fast) var(--motion-ease);
+  transition: transform var(--motion-duration) var(--motion-ease-spring);
 }
 :is(.settings-page, .module-settings-body) input[type='checkbox']:checked {
   background: var(--skin-accent);
@@ -3015,7 +3061,7 @@ input[type='radio'] {
   height: 13px;
   color: var(--skin-text-muted);
   transition:
-    transform var(--motion-duration) var(--motion-ease),
+    transform var(--motion-duration) var(--motion-ease-spring),
     color var(--motion-fast) ease;
 }
 .app-select-trigger[aria-expanded='true'] .app-select-chevron {
@@ -3117,22 +3163,26 @@ input[type='radio'] {
   text-align: center;
   line-height: 1.6;
 }
-.select-popover-enter-active,
+.select-popover-enter-active {
+  transition:
+    opacity var(--motion-fast) var(--motion-ease-enter),
+    transform var(--motion-fast) var(--motion-ease-enter);
+}
 .select-popover-leave-active {
   transition:
-    opacity var(--motion-fast) ease,
-    transform var(--motion-fast) var(--motion-ease);
+    opacity var(--motion-instant) var(--motion-ease-exit),
+    transform var(--motion-instant) var(--motion-ease-exit);
 }
 .select-popover-enter-from,
 .select-popover-leave-to {
   opacity: 0;
-  transform: translateY(-3px) scale(0.985);
+  transform: translateY(-4px) scale(0.975);
 }
 .app-select-menu[data-placement='top'].select-popover-enter-from,
 .app-select-menu[data-placement='top'].select-popover-leave-to,
 .module-help-popover[data-placement='top'].select-popover-enter-from,
 .module-help-popover[data-placement='top'].select-popover-leave-to {
-  transform: translateY(3px) scale(0.985);
+  transform: translateY(4px) scale(0.975);
 }
 .custom-ai-add {
   display: flex;
@@ -4854,7 +4904,11 @@ input[type='radio'] {
   font-size: var(--text-body);
   font-weight: 500;
   cursor: pointer;
-  transition: all 140ms ease;
+  transition:
+    background-color var(--motion-fast) ease,
+    border-color var(--motion-fast) ease,
+    color var(--motion-fast) ease,
+    transform var(--motion-fast) var(--motion-ease-spring);
   white-space: nowrap;
 }
 .settings-action-button:hover:not(:disabled) {
@@ -5344,15 +5398,18 @@ dialog.summary-history-dialog::backdrop {
     border-color var(--motion-fast) ease,
     box-shadow var(--motion-fast) ease,
     opacity var(--motion-fast) ease,
-    transform var(--motion-fast) var(--motion-ease);
+    transform var(--motion-fast) var(--motion-ease-spring);
 }
 :is(button, md-icon-button, md-filled-button, md-filled-tonal-button, md-outlined-button, md-text-button):not(
     :disabled
   ):not([disabled]):not(.day-cell):not(.app-select-trigger):not(.app-select-option):active {
-  transform: scale(0.96);
+  transform: scale(0.965, 0.945);
+  transition-duration: var(--motion-instant);
+  transition-timing-function: var(--motion-ease-exit);
 }
-.mini-days button:active {
-  transform: none;
+.mini-days button:active:not(:disabled) {
+  transform: scale(0.93);
+  transition-duration: var(--motion-instant);
 }
 .day-cell,
 .mini-days button {
@@ -5360,8 +5417,9 @@ dialog.summary-history-dialog::backdrop {
     background-color var(--motion-fast) ease,
     color var(--motion-fast) ease,
     border-color var(--motion-fast) ease,
-    border-radius var(--motion-fast) ease,
-    box-shadow var(--motion-fast) ease;
+    border-radius var(--motion-fast) var(--motion-ease-standard),
+    box-shadow var(--motion-fast) ease,
+    transform var(--motion-fast) var(--motion-ease-spring);
 }
 .settings-nav-icon,
 .settings-nav-copy small,
@@ -5374,36 +5432,54 @@ dialog.summary-history-dialog::backdrop {
     box-shadow var(--motion-duration) ease;
 }
 .settings-section-highlight {
-  border-color: var(--skin-border);
+  border-color: var(--skin-accent-border);
   box-shadow: 0 0 0 3px var(--skin-accent-border);
+  animation: settings-highlight-pulse 640ms var(--motion-ease-standard);
 }
-.settings-panel-enter-active,
+@keyframes settings-highlight-pulse {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--skin-accent) 34%, transparent);
+  }
+  45% {
+    box-shadow: 0 0 0 6px color-mix(in srgb, var(--skin-accent) 18%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 3px var(--skin-accent-border);
+  }
+}
+.settings-panel-enter-active {
+  transition:
+    opacity var(--motion-page) var(--motion-ease-enter),
+    transform var(--motion-page) var(--motion-ease-enter);
+}
 .settings-panel-leave-active {
   transition:
-    opacity var(--motion-page) ease,
-    transform var(--motion-page) var(--motion-ease);
+    opacity var(--motion-fast) var(--motion-ease-exit),
+    transform var(--motion-fast) var(--motion-ease-exit);
+  pointer-events: none;
 }
 .settings-panel-enter-from {
   opacity: 0;
-  transform: translateY(7px);
+  transform: translateY(8px);
 }
 .settings-panel-leave-to {
   opacity: 0;
-  transform: translateY(-5px);
-}
-.settings-panel-leave-active {
-  pointer-events: none;
+  transform: translateY(-4px);
 }
 .toolbar-action-group {
   display: flex;
   align-items: center;
   gap: inherit;
 }
-.toolbar-switch-enter-active,
+.toolbar-switch-enter-active {
+  transition:
+    opacity var(--motion-fast) var(--motion-ease-enter),
+    transform var(--motion-fast) var(--motion-ease-enter);
+}
 .toolbar-switch-leave-active {
   transition:
-    opacity var(--motion-fast) ease,
-    transform var(--motion-fast) var(--motion-ease);
+    opacity var(--motion-instant) var(--motion-ease-exit),
+    transform var(--motion-instant) var(--motion-ease-exit);
 }
 .toolbar-switch-enter-from {
   opacity: 0;
@@ -5411,17 +5487,20 @@ dialog.summary-history-dialog::backdrop {
 }
 .toolbar-switch-leave-to {
   opacity: 0;
-  transform: translateY(-4px) scale(0.96);
+  transform: translateY(-3px) scale(0.97);
 }
 .refresh-feedback {
-  animation: refresh-turn calc(var(--motion-page) * 2) var(--motion-ease);
+  animation: refresh-turn calc(var(--motion-page) * 2) var(--motion-ease-standard);
 }
 @keyframes refresh-turn {
-  from {
-    transform: rotate(0);
+  0% {
+    transform: rotate(0) scale(1);
   }
-  to {
-    transform: rotate(360deg);
+  45% {
+    transform: rotate(210deg) scale(1.08);
+  }
+  100% {
+    transform: rotate(360deg) scale(1);
   }
 }
 input[type='radio'] {
@@ -5431,24 +5510,26 @@ input[type='radio'] {
 .provider-choice input[type='radio']:checked:not(:focus-visible) {
   box-shadow: 0 0 0 3px var(--skin-accent-border);
 }
-.page-switch-enter-active,
-.page-switch-leave-active {
+.page-switch-enter-active {
   transition:
-    opacity var(--motion-page) ease,
-    transform var(--motion-page) var(--motion-ease);
+    opacity var(--motion-page) var(--motion-ease-enter),
+    transform var(--motion-page) var(--motion-ease-enter);
 }
 .page-switch-leave-active {
   position: absolute;
   inset: 0;
   pointer-events: none;
+  transition:
+    opacity var(--motion-fast) var(--motion-ease-exit),
+    transform var(--motion-fast) var(--motion-ease-exit);
 }
 .page-switch-enter-from {
   opacity: 0;
-  transform: translateY(10px);
+  transform: translateY(10px) scale(0.992);
 }
 .page-switch-leave-to {
   opacity: 0;
-  transform: translateY(-6px);
+  transform: translateY(-5px) scale(0.995);
 }
 
 .view-switch {
@@ -5465,7 +5546,7 @@ input[type='radio'] {
   border-radius: 18px;
   background: var(--skin-accent-container);
   transform: translateX(calc(var(--view-index, 1) * (100% + 2px)));
-  transition: transform var(--motion-duration) var(--motion-ease);
+  transition: transform var(--motion-duration) var(--motion-ease-spring);
   pointer-events: none;
   z-index: -1;
 }
@@ -5483,29 +5564,59 @@ input[type='radio'] {
   width: 100%;
 }
 .calendar-period-enter-active,
-.calendar-period-leave-active {
+.calendar-period-next-enter-active,
+.calendar-period-prev-enter-active,
+.calendar-period-zoom-enter-active {
   transition:
-    opacity var(--motion-fast) ease,
-    transform var(--motion-fast) var(--motion-ease);
+    opacity var(--motion-duration) var(--motion-ease-enter),
+    transform var(--motion-duration) var(--motion-ease-enter);
 }
-.calendar-period-enter-from {
+.calendar-period-leave-active,
+.calendar-period-next-leave-active,
+.calendar-period-prev-leave-active,
+.calendar-period-zoom-leave-active {
+  pointer-events: none;
+  transition:
+    opacity var(--motion-instant) var(--motion-ease-exit),
+    transform var(--motion-instant) var(--motion-ease-exit);
+}
+.calendar-period-enter-from,
+.calendar-period-next-enter-from {
+  opacity: 0;
+  transform: translateX(12px);
+}
+.calendar-period-leave-to,
+.calendar-period-next-leave-to {
+  opacity: 0;
+  transform: translateX(-8px);
+}
+.calendar-period-prev-enter-from {
+  opacity: 0;
+  transform: translateX(-12px);
+}
+.calendar-period-prev-leave-to {
   opacity: 0;
   transform: translateX(8px);
 }
-.calendar-period-leave-to {
+.calendar-period-zoom-enter-from {
   opacity: 0;
-  transform: translateX(-6px);
+  transform: scale(0.975);
 }
-.calendar-period-leave-active {
-  pointer-events: none;
+.calendar-period-zoom-leave-to {
+  opacity: 0;
+  transform: scale(1.015);
 }
 .inline-fade-enter-active,
+.button-label-enter-active {
+  transition:
+    opacity var(--motion-fast) var(--motion-ease-enter),
+    transform var(--motion-fast) var(--motion-ease-enter);
+}
 .inline-fade-leave-active,
-.button-label-enter-active,
 .button-label-leave-active {
   transition:
-    opacity var(--motion-fast) ease,
-    transform var(--motion-fast) var(--motion-ease);
+    opacity var(--motion-instant) var(--motion-ease-exit),
+    transform var(--motion-instant) var(--motion-ease-exit);
 }
 .inline-fade-enter-from,
 .button-label-enter-from {
@@ -5515,7 +5626,7 @@ input[type='radio'] {
 .inline-fade-leave-to,
 .button-label-leave-to {
   opacity: 0;
-  transform: translateY(-3px);
+  transform: translateY(-2px);
 }
 .button-label-enter-active,
 .button-label-leave-active {
@@ -5555,14 +5666,18 @@ input[type='radio'] {
   height: 100%;
 }
 .editor-state-enter-active,
-.editor-state-leave-active,
 .editor-mode-enter-active,
+.content-fade-enter-active {
+  transition:
+    opacity var(--motion-duration) var(--motion-ease-enter),
+    transform var(--motion-duration) var(--motion-ease-enter);
+}
+.editor-state-leave-active,
 .editor-mode-leave-active,
-.content-fade-enter-active,
 .content-fade-leave-active {
   transition:
-    opacity var(--motion-duration) ease,
-    transform var(--motion-duration) var(--motion-ease);
+    opacity var(--motion-fast) var(--motion-ease-exit),
+    transform var(--motion-fast) var(--motion-ease-exit);
 }
 .editor-state-leave-active {
   pointer-events: none;
@@ -5608,11 +5723,15 @@ input[type='radio'] {
   min-height: 0;
   overflow: hidden;
 }
-.settings-reveal-enter-active,
+.settings-reveal-enter-active {
+  transition:
+    grid-template-rows var(--motion-duration) var(--motion-ease-enter),
+    opacity var(--motion-duration) var(--motion-ease-enter);
+}
 .settings-reveal-leave-active {
   transition:
-    grid-template-rows var(--motion-duration) var(--motion-ease),
-    opacity var(--motion-duration) ease;
+    grid-template-rows var(--motion-fast) var(--motion-ease-exit),
+    opacity var(--motion-fast) var(--motion-ease-exit);
 }
 .settings-reveal-enter-from,
 .settings-reveal-leave-to {
@@ -5625,30 +5744,38 @@ input[type='radio'] {
 .provider-list {
   position: relative;
 }
-.provider-list-enter-active,
-.provider-list-leave-active,
-.provider-list-move {
+.provider-list-enter-active {
   transition:
-    opacity var(--motion-duration) ease,
-    transform var(--motion-duration) var(--motion-ease);
-}
-.provider-list-enter-from,
-.provider-list-leave-to {
-  opacity: 0;
-  transform: translateY(8px) scale(0.99);
+    opacity var(--motion-duration) var(--motion-ease-enter),
+    transform var(--motion-duration) var(--motion-ease-enter);
 }
 .provider-list-leave-active {
   position: absolute;
   width: 100%;
   pointer-events: none;
+  transition:
+    opacity var(--motion-fast) var(--motion-ease-exit),
+    transform var(--motion-fast) var(--motion-ease-exit);
+}
+.provider-list-move {
+  transition: transform var(--motion-duration) var(--motion-ease-standard);
+}
+.provider-list-enter-from,
+.provider-list-leave-to {
+  opacity: 0;
+  transform: translateY(8px) scale(0.985);
 }
 .control-switch-enter-active,
+.status-fade-enter-active {
+  transition:
+    opacity var(--motion-fast) var(--motion-ease-enter),
+    transform var(--motion-fast) var(--motion-ease-enter);
+}
 .control-switch-leave-active,
-.status-fade-enter-active,
 .status-fade-leave-active {
   transition:
-    opacity var(--motion-fast) ease,
-    transform var(--motion-fast) var(--motion-ease);
+    opacity var(--motion-instant) var(--motion-ease-exit),
+    transform var(--motion-instant) var(--motion-ease-exit);
 }
 .control-switch-enter-from,
 .status-fade-enter-from {
@@ -5662,27 +5789,27 @@ input[type='radio'] {
 }
 
 dialog[open] {
-  animation: dialog-enter var(--motion-page) var(--motion-ease) both;
+  animation: dialog-enter var(--motion-page) var(--motion-ease-enter) both;
 }
 dialog[open]::backdrop {
-  animation: backdrop-enter var(--motion-page) ease both;
+  animation: backdrop-enter var(--motion-page) var(--motion-ease-enter) both;
 }
 dialog[open].is-closing {
-  animation: dialog-exit var(--motion-duration) ease both;
+  animation: dialog-exit var(--motion-fast) var(--motion-ease-exit) both;
   pointer-events: none;
 }
 dialog[open].is-closing::backdrop {
-  animation: backdrop-exit var(--motion-duration) ease both;
+  animation: backdrop-exit var(--motion-fast) var(--motion-ease-exit) both;
 }
 dialog[open].has-window-motion,
 dialog[open].has-window-motion.is-closing {
   animation: none;
 }
 dialog[open].has-window-motion::backdrop {
-  animation-duration: 360ms;
+  animation-duration: 340ms;
 }
 dialog[open].has-window-motion.is-closing::backdrop {
-  animation-duration: 280ms;
+  animation-duration: 240ms;
 }
 .is-surface-closing {
   pointer-events: none;
@@ -5690,7 +5817,7 @@ dialog[open].has-window-motion.is-closing::backdrop {
 @keyframes dialog-enter {
   from {
     opacity: 0;
-    transform: translateY(12px) scale(0.98);
+    transform: translateY(12px) scale(0.975);
   }
   to {
     opacity: 1;
@@ -5704,7 +5831,7 @@ dialog[open].has-window-motion.is-closing::backdrop {
   }
   to {
     opacity: 0;
-    transform: translateY(8px) scale(0.98);
+    transform: translateY(7px) scale(0.98);
   }
 }
 @keyframes backdrop-enter {
@@ -5725,9 +5852,18 @@ dialog[open].has-window-motion.is-closing::backdrop {
 }
 @media (prefers-reduced-motion: reduce) {
   :root {
+    --motion-instant: 0ms;
     --motion-fast: 0ms;
     --motion-duration: 0ms;
     --motion-page: 0ms;
+  }
+  .settings-section-highlight,
+  .day-cell.selected,
+  .module-drag-ghost,
+  .app-message.is-error,
+  .app-message.is-success .app-message-icon,
+  .summary-drawer-item {
+    animation: none !important;
   }
 }
 
@@ -5783,6 +5919,7 @@ dialog[open].has-window-motion.is-closing::backdrop {
 .skin-card:hover {
   border-color: var(--skin-accent-border);
   background: var(--skin-accent-soft);
+  transform: translateY(-1px);
 }
 .skin-card.active {
   border-color: var(--skin-accent);
@@ -6463,6 +6600,17 @@ body.is-module-dragging * {
   text-overflow: ellipsis;
   box-shadow: 0 8px 24px rgba(23, 42, 70, 0.24);
   pointer-events: none;
+  animation: drag-ghost-lift var(--motion-fast) var(--motion-ease-spring) both;
+}
+@keyframes drag-ghost-lift {
+  from {
+    opacity: 0.7;
+    transform: scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
 }
 
 /* 模块浮层最大化：遮罩置于模块板之上，被放大的模块固定在 App 可视区域内。 */
@@ -6939,16 +7087,57 @@ body.is-module-maximized * {
   background: color-mix(in srgb, var(--skin-text) 8%, transparent);
   color: var(--skin-text-body);
 }
-.message-enter-active,
+.message-enter-active {
+  transition:
+    opacity var(--motion-duration) var(--motion-ease-enter),
+    transform var(--motion-duration) var(--motion-ease-enter);
+}
 .message-leave-active {
   transition:
-    opacity 0.18s ease,
-    transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+    opacity var(--motion-fast) var(--motion-ease-exit),
+    transform var(--motion-fast) var(--motion-ease-exit);
 }
-.message-enter-from,
+.message-move {
+  transition: transform var(--motion-duration) var(--motion-ease-standard);
+}
+.message-enter-from {
+  opacity: 0;
+  transform: translateY(-10px) scale(0.96);
+}
 .message-leave-to {
   opacity: 0;
-  transform: translateY(-10px) scale(0.97);
+  transform: translateY(-6px) scale(0.97);
+}
+.app-message.is-success .app-message-icon {
+  animation: message-icon-pop 320ms var(--motion-ease-spring) 45ms both;
+}
+.app-message.is-error {
+  animation: message-error-shake 300ms var(--motion-ease-standard) 40ms;
+}
+@keyframes message-icon-pop {
+  0% {
+    opacity: 0.4;
+    transform: scale(0.65);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+@keyframes message-error-shake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  22% {
+    transform: translateX(-3px);
+  }
+  48% {
+    transform: translateX(3px);
+  }
+  74% {
+    transform: translateX(-1.5px);
+  }
 }
 
 /* 模块内嵌的总结/Excel 预览：复用 dialog 内容，但改为文档流布局。 */
@@ -8087,7 +8276,7 @@ body.is-module-maximized * {
   cursor: pointer;
   touch-action: none;
   user-select: none;
-  transition: background-color 140ms ease;
+  transition: background-color var(--motion-fast) ease;
 }
 .summary-drawer-bar.is-leaving-underlay {
   position: absolute;
@@ -8097,6 +8286,14 @@ body.is-module-maximized * {
 }
 .summary-drawer-bar:hover:not(:disabled) {
   background: var(--skin-subtle);
+}
+.summary-drawer-bar:hover:not(:disabled) .summary-drawer-grip {
+  width: 36px;
+  background: color-mix(in srgb, var(--skin-accent) 55%, transparent);
+}
+.summary-drawer-bar:hover:not(:disabled) .summary-drawer-chevron {
+  transform: translateY(-1.5px);
+  color: var(--skin-accent);
 }
 .summary-drawer-bar:focus-visible {
   outline: 2px solid var(--skin-accent);
@@ -8113,6 +8310,9 @@ body.is-module-maximized * {
   border-radius: 999px;
   background: color-mix(in srgb, var(--skin-text-muted) 35%, transparent);
   flex-shrink: 0;
+  transition:
+    width var(--motion-fast) var(--motion-ease-spring),
+    background-color var(--motion-fast) ease;
 }
 .summary-drawer-bar-row {
   display: flex;
@@ -8170,7 +8370,9 @@ body.is-module-maximized * {
 .summary-drawer-chevron {
   flex-shrink: 0;
   color: var(--skin-text-secondary);
-  transition: transform 180ms ease;
+  transition:
+    transform var(--motion-fast) var(--motion-ease-spring),
+    color var(--motion-fast) ease;
 }
 .summary-drawer {
   position: relative;
@@ -8209,6 +8411,12 @@ body.is-module-maximized * {
 .summary-drawer-resize-handle:hover::after,
 .summary-drawer-resize-handle:focus-visible::after,
 .summary-drawer-dock.is-resizing .summary-drawer-resize-handle::after {
+  background: var(--skin-accent);
+}
+.summary-drawer-resize-handle:hover .summary-drawer-grip,
+.summary-drawer-resize-handle:focus-visible .summary-drawer-grip,
+.summary-drawer-dock.is-resizing .summary-drawer-resize-handle .summary-drawer-grip {
+  width: 38px;
   background: var(--skin-accent);
 }
 .summary-drawer-resize-handle:focus-visible {
@@ -8330,11 +8538,25 @@ body.is-module-maximized * {
   background: var(--skin-surface);
   contain: layout style;
   transition:
-    border-color 140ms ease,
-    background-color 140ms ease;
+    border-color var(--motion-fast) ease,
+    background-color var(--motion-fast) ease,
+    transform var(--motion-fast) var(--motion-ease-spring);
+  animation: summary-drawer-item-enter var(--motion-duration) var(--motion-ease-enter) calc(var(--item-index, 0) * 24ms)
+    both;
+}
+@keyframes summary-drawer-item-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 7px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
 }
 .summary-drawer-item:hover {
   border-color: var(--skin-accent-border);
+  transform: translateY(-1px);
 }
 .summary-drawer-item.is-active {
   border-color: var(--skin-accent);

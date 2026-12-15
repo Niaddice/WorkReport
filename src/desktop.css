@@ -207,10 +207,17 @@ dialog::backdrop {
 .app-shell .rail-button > svg {
   display: block;
   flex-shrink: 0;
+  transition: transform var(--motion-fast) var(--motion-ease-spring);
 }
 .app-shell .rail-button:hover:not(:disabled) {
   background: var(--desktop-hover);
   color: var(--skin-text);
+}
+.app-shell .rail-button:hover:not(:disabled) > svg {
+  transform: scale(1.07);
+}
+.app-shell .rail-button:active:not(:disabled) > svg {
+  transform: scale(0.94);
 }
 .app-shell .rail-button.is-active:not(:disabled) {
   background: var(--bg-selection-active);
@@ -258,6 +265,9 @@ dialog::backdrop {
   border-radius: var(--desktop-radius);
   background: var(--bg-toolwindow);
   box-shadow: none;
+  transition:
+    border-color var(--motion-duration) var(--motion-ease-standard),
+    box-shadow var(--motion-duration) var(--motion-ease-standard);
 }
 :root .app-shell .module-panel.is-dragging {
   border-style: dashed;

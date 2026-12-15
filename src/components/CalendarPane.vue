@@ -25,6 +25,9 @@ const props = defineProps<{
 const emit = defineEmits<{ select: [date: string]; previews: [dates: string[]]; range: [dates: string[]] }>()
 const current = ref(dayjs())
 const view = ref<ViewMode>('month')
+const periodTransition = ref<'calendar-period-next' | 'calendar-period-prev' | 'calendar-period-zoom'>(
+  'calendar-period-next',
+)
 const modes = [
   { value: 'week', label: '周' },
   { value: 'month', label: '月' },
@@ -66,23 +69,28 @@ function move(step: number) {
   if (props.disabled) return
   pendingOutsideSelection = ''
   clearSelection()
+  periodTransition.value = step < 0 ? 'calendar-period-prev' : 'calendar-period-next'
   current.value = movePeriod(current.value, view.value, step)
 }
 function setView(mode: ViewMode) {
   if (props.disabled || view.value === mode) return
   pendingOutsideSelection = ''
+  periodTransition.value = 'calendar-period-zoom'
   view.value = mode
 }
 function goToday() {
   if (props.disabled) return
   pendingOutsideSelection = ''
   clearSelection()
-  current.value = dayjs()
+  const now = dayjs()
+  periodTransition.value = now.isBefore(current.value) ? 'calendar-period-prev' : 'calendar-period-next'
+  current.value = now
   emit('select', dateKey(current.value))
 }
 function openMonth(month: Dayjs) {
   if (props.disabled) return
   pendingOutsideSelection = ''
+  periodTransition.value = 'calendar-period-zoom'
   current.value = month
   view.value = 'month'
 }
@@ -165,7 +173,11 @@ watch(
   () => props.selected,
   (value) => {
     // 相邻月份日期的点击只更新选中项；外部选择仍会定位日历。
-    if (value !== pendingOutsideSelection) current.value = dayjs(value)
+    if (value !== pendingOutsideSelection) {
+      const target = dayjs(value)
+      periodTransition.value = target.isBefore(current.value) ? 'calendar-period-prev' : 'calendar-period-next'
+      current.value = target
+    }
     pendingOutsideSelection = ''
     if (!dragging.value) clearSelection()
   },
@@ -223,7 +235,7 @@ watch(
     </div>
 
     <div class="calendar-stage">
-      <Transition name="calendar-period" mode="out-in">
+      <Transition :name="periodTransition" mode="out-in">
         <div
           v-if="view !== 'year'"
           :key="periodKey"

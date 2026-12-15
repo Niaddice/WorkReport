@@ -178,7 +178,7 @@ function cancelLayoutAnimations() {
   layoutAnimations.clear()
 }
 /** 布局树变化（分栏、增删、比例提交）后让模块从旧矩形平滑过渡到新矩形。 */
-async function animateLayoutChange(previous: Map<ModuleId, DOMRect>, immediate = false, duration = 280) {
+async function animateLayoutChange(previous: Map<ModuleId, DOMRect>, immediate = false, duration = 260) {
   if (!immediate) await nextTick()
   cancelLayoutAnimations()
   if (!previous.size || prefersReducedMotion()) return
@@ -204,7 +204,7 @@ async function animateLayoutChange(previous: Map<ModuleId, DOMRect>, immediate =
         },
         { transformOrigin: 'top left', transform: 'translate(0px, 0px) scale(1, 1)' },
       ],
-      { duration, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)', fill: 'none' },
+      { duration, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', fill: 'none' },
     )
     layoutAnimations.add(animation)
     animation.finished.catch(() => {}).finally(() => layoutAnimations.delete(animation))

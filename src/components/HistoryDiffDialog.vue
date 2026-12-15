@@ -487,7 +487,10 @@ onBeforeUnmount(() => {
   font: inherit;
   font-size: var(--text-caption);
   cursor: pointer;
-  transition: all 120ms ease;
+  transition:
+    background-color var(--motion-fast) ease,
+    color var(--motion-fast) ease,
+    transform var(--motion-fast) var(--motion-ease-spring);
 }
 
 .mode-btn:hover {
@@ -511,7 +514,10 @@ onBeforeUnmount(() => {
   background: transparent;
   color: var(--skin-text-muted);
   cursor: pointer;
-  transition: all 120ms ease;
+  transition:
+    background-color var(--motion-fast) ease,
+    color var(--motion-fast) ease,
+    transform var(--motion-fast) var(--motion-ease-spring);
 }
 
 .history-diff-close-btn:hover {
@@ -784,7 +790,12 @@ onBeforeUnmount(() => {
   border: 1px solid var(--skin-border);
   background: var(--skin-surface);
   color: var(--skin-text);
-  transition: all 120ms ease;
+  transition:
+    background-color var(--motion-fast) ease,
+    border-color var(--motion-fast) ease,
+    color var(--motion-fast) ease,
+    opacity var(--motion-fast) ease,
+    transform var(--motion-fast) var(--motion-ease-spring);
 }
 
 .btn:hover:not(:disabled) {
