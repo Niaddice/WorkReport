@@ -33,15 +33,25 @@
   --control-height: var(--density-control-height);
   --control-small-height: var(--density-icon-btn-size);
 
-  font-family:
+  font-family: var(
+    --app-font-family,
     Inter,
     -apple-system,
     BlinkMacSystemFont,
     'Segoe UI',
     'PingFang SC',
     'Microsoft YaHei',
-    sans-serif;
-  --md-ref-typeface-brand: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif;
+    sans-serif
+  );
+  --md-ref-typeface-brand: var(
+    --app-font-family,
+    Inter,
+    -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    'PingFang SC',
+    sans-serif
+  );
   --md-ref-typeface-plain: var(--md-ref-typeface-brand);
   --md-filled-button-container-shape: var(--desktop-control-radius);
   --md-filled-tonal-button-container-shape: var(--desktop-control-radius);
@@ -261,17 +271,19 @@ dialog::backdrop {
   gap: var(--desktop-gap);
 }
 :root .app-shell .module-panel {
-  border: 1px solid transparent;
+  border: 0;
   border-radius: var(--desktop-radius);
+  outline: none;
   background: var(--bg-toolwindow);
   box-shadow: none;
-  transition:
-    border-color var(--motion-duration) var(--motion-ease-standard),
-    box-shadow var(--motion-duration) var(--motion-ease-standard);
+  transition: box-shadow var(--motion-duration) var(--motion-ease-standard);
+}
+:root .app-shell .module-panel:focus,
+:root .app-shell .module-panel:focus-visible {
+  outline: none;
 }
 :root .app-shell .module-panel.is-dragging {
-  border-style: dashed;
-  border-color: var(--skin-accent-border);
+  border: 0;
 }
 :root .app-shell .module-panel > .module-panel-header {
   gap: 4px;
@@ -898,41 +910,41 @@ dialog::backdrop {
 
 :root :is(.settings-leave-dialog, .module-settings-leave-dialog) .dialog-button-cancel {
   background: var(--skin-surface);
-  border: 1px solid var(--skin-border);
+  border: 0;
   border-radius: 7px;
   --md-text-button-label-text-color: var(--skin-text-secondary);
 }
 
 :root :is(.settings-leave-dialog, .module-settings-leave-dialog) .dialog-button-cancel:hover:not(:disabled) {
   background: var(--skin-hover);
-  border-color: var(--control-border-hover);
+  border-color: transparent;
   --md-text-button-label-text-color: var(--skin-text);
 }
 
 :root :is(.settings-leave-dialog, .module-settings-leave-dialog) .dialog-button-discard {
   background: var(--skin-danger-soft);
-  border: 1px solid var(--skin-danger-border);
+  border: 0;
   border-radius: 7px;
   --md-text-button-label-text-color: var(--skin-danger);
 }
 
 :root :is(.settings-leave-dialog, .module-settings-leave-dialog) .dialog-button-discard:hover:not(:disabled) {
   background: color-mix(in srgb, var(--skin-danger-soft) 70%, var(--skin-danger) 30%);
-  border-color: var(--skin-danger);
+  border-color: transparent;
   --md-text-button-label-text-color: var(--skin-danger);
 }
 
 :root :is(.settings-leave-dialog, .module-settings-leave-dialog) .dialog-button-primary {
   --md-filled-button-container-color: var(--skin-accent-fill);
   --md-filled-button-label-text-color: var(--skin-on-accent, #ffffff);
-  border: 1px solid var(--skin-accent-fill);
+  border: 0;
   border-radius: var(--desktop-control-radius);
   box-shadow: none;
 }
 
 :root :is(.settings-leave-dialog, .module-settings-leave-dialog) .dialog-button-primary:hover:not(:disabled) {
   --md-filled-button-container-color: var(--skin-accent-fill-hover, var(--skin-accent-strong));
-  border-color: var(--skin-accent-fill-hover, var(--skin-accent-strong));
+  border-color: transparent;
   box-shadow: none;
 }
 

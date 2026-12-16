@@ -310,17 +310,17 @@ textarea {
 .primary-action-btn {
   background: var(--skin-accent-fill);
   color: var(--skin-on-accent);
-  border-color: var(--skin-accent-fill);
+  border-color: transparent;
 }
 .primary-action-btn:hover:not(:disabled) {
   background: var(--skin-accent-fill-hover);
-  border-color: var(--skin-accent-fill-hover);
+  border-color: transparent;
   color: var(--skin-on-accent);
 }
 .primary-action-btn.is-cancelling {
   background: var(--skin-surface);
   color: var(--skin-danger);
-  border-color: var(--skin-danger);
+  border-color: transparent;
 }
 .spin {
   animation: spin 1s linear infinite;

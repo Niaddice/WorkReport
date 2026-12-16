@@ -25,7 +25,7 @@ const initialLayout = {
     first: leaf('calendar'),
     second: leaf('editor'),
   },
-  skin: 'default',
+  skin: 'islands-light',
 }
 
 function commandResult(command: string): unknown {

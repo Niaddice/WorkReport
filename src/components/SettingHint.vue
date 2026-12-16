@@ -23,7 +23,7 @@ defineProps<{
   height: 16px;
   padding: 0;
   margin-left: 5px;
-  border: 1px solid var(--skin-border, rgba(0, 0, 0, 0.14));
+  border: 0;
   border-radius: 50%;
   background: var(--skin-subtle, rgba(127, 127, 127, 0.08));
   color: var(--skin-text-muted, #71717a);
@@ -42,7 +42,7 @@ defineProps<{
 
 .setting-hint-trigger:hover,
 .setting-hint-trigger:focus-visible {
-  border-color: var(--skin-accent, #2563eb);
+  border-color: transparent;
   background: var(--skin-accent-soft, rgba(59, 130, 246, 0.14));
   color: var(--skin-accent, #2563eb);
 }

@@ -433,12 +433,12 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onOutsidePoint
   color: var(--skin-accent);
 }
 .commit-primary-btn {
-  border: 1px solid var(--skin-accent-fill);
+  border: 0;
   background: var(--skin-accent-fill);
   color: var(--skin-on-accent);
 }
 .commit-primary-btn:hover:not(:disabled) {
-  border-color: var(--skin-accent-fill-hover);
+  border-color: transparent;
   background: var(--skin-accent-fill-hover);
 }
 .commit-secondary-btn:disabled,

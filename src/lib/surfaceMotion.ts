@@ -11,11 +11,13 @@ interface Anchor {
   element: Element
   rect: WindowMotionRect
   sequence: number
+  kind: 'pointer' | 'keyboard'
 }
 interface TriggerTracker {
   users: number
   sequence: number
   latest: Anchor | null
+  lastKind: 'pointer' | 'keyboard' | null
   remember: (event: Event) => void
 }
 const trackers = new WeakMap<Document, TriggerTracker>()
@@ -36,22 +38,31 @@ function rectOf(element: Element | null | undefined): WindowMotionRect | null {
 
 /** 在 WebKit 不聚焦点击按钮、或异步操作移除按钮前记录真实触发位置。 */
 function trackTriggers(ownerDocument?: Document) {
-  if (!ownerDocument?.addEventListener) return { current: () => null as Anchor | null, release() {} }
+  if (!ownerDocument?.addEventListener)
+    return {
+      current: () => null as Anchor | null,
+      lastKind: () => null as 'pointer' | 'keyboard' | null,
+      release() {},
+    }
   let tracker = trackers.get(ownerDocument)
   if (!tracker) {
     const state: TriggerTracker = {
       users: 0,
       sequence: 0,
       latest: null,
+      lastKind: null,
       remember(event) {
         if (event.type === 'keydown' && !['Enter', ' '].includes((event as KeyboardEvent).key)) {
+          if ((event as KeyboardEvent).key === 'Tab') state.lastKind = 'keyboard'
           state.latest = null
           return
         }
+        const kind = event.type === 'keydown' ? 'keyboard' : 'pointer'
+        state.lastKind = kind
         const target = event.target
         const element = target instanceof Element ? target.closest(triggers) : null
         const rect = rectOf(element)
-        if (element && rect) state.latest = { element, rect, sequence: ++state.sequence }
+        if (element && rect) state.latest = { element, rect, sequence: ++state.sequence, kind }
       },
     }
     tracker = state
@@ -65,6 +76,7 @@ function trackTriggers(ownerDocument?: Document) {
   let released = false
   return {
     current: () => active.latest,
+    lastKind: () => active.lastKind,
     release() {
       if (released) return
       released = true
@@ -211,5 +223,8 @@ export function createSurfaceMotion(options: SurfaceMotionOptions = {}) {
     cancel(false)
     tracker.release()
   }
-  return { captureOpening, animate, enter, leave, cancel, dispose }
+  function isPointerTriggered() {
+    return tracker.lastKind() === 'pointer'
+  }
+  return { captureOpening, animate, enter, leave, cancel, isPointerTriggered, dispose }
 }

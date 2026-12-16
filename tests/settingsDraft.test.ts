@@ -16,6 +16,7 @@ function initialSettings(): AppSettings {
       scale: 100,
       rail: 'right',
       moduleToolsMode: 'header',
+      fontFamily: 'system',
     },
     git: cloneGitSettings(),
     database: cloneDatabaseSettings(DEFAULT_DATABASE_SETTINGS),

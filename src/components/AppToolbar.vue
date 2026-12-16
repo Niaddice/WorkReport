@@ -171,7 +171,7 @@ function onToolbarDoubleClick(event: MouseEvent) {
             type="button"
             class="toolbar-shortcuts-button"
             aria-label="切换明暗主题"
-            :title="isDark ? '切换到 Islands Light 浅色主题' : '切换到 Islands Dark 深色主题'"
+            :title="isDark ? '切换到当前皮肤的浅色模式' : '切换到当前皮肤的深色模式'"
             :disabled="busy || excelBusy || settingsSaving || settingsReading || settingsLeaveBusy || databaseBusy"
             @click="emit('toggle-theme')"
           >
@@ -244,7 +244,7 @@ function onToolbarDoubleClick(event: MouseEvent) {
   width: 12px;
   height: 12px;
   padding: 0;
-  border: 1px solid rgba(0, 0, 0, 0.14);
+  border: 0;
   border-radius: 50%;
   display: inline-flex;
   align-items: center;
@@ -329,7 +329,7 @@ function onToolbarDoubleClick(event: MouseEvent) {
 }
 
 .toolbar-search-button:hover:not(:disabled) {
-  border-color: var(--accent-primary);
+  border-color: transparent;
   background: var(--bg-selection-active);
   color: var(--skin-text);
 }
@@ -360,7 +360,7 @@ function onToolbarDoubleClick(event: MouseEvent) {
 
 .toolbar-shortcuts-button:hover:not(:disabled),
 .toolbar-shortcuts-button.is-active {
-  border-color: var(--accent-primary);
+  border-color: transparent;
   background: var(--bg-selection-active);
   color: var(--accent-primary);
 }

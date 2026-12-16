@@ -303,7 +303,7 @@ mod tests {
             serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(written["ui"]["columns"], 1);
         assert_eq!(written["ui"]["modules"][0]["id"], "editor");
-        assert_eq!(written["ui"]["skin"], "default");
+        assert_eq!(written["ui"]["skin"], crate::ui::DEFAULT_SKIN);
         assert!(written["ui"]["modules"][0].get("span").is_none());
         assert!(written["ui"].get("axis").is_none());
         assert!(written["ui"].get("order").is_none());

@@ -14,8 +14,22 @@ fn default_module_tools_mode() -> String {
     "header".into()
 }
 
+fn default_font_family() -> String {
+    "system".into()
+}
+
 pub const RAIL_SIDES: [&str; 2] = ["left", "right"];
 pub const MODULE_TOOLS_MODES: [&str; 2] = ["floating", "header"];
+pub const FONT_FAMILIES: [&str; 8] = [
+    "system",
+    "jetbrains-mono",
+    "pingfang-sc",
+    "microsoft-yahei",
+    "source-han-sans",
+    "songti-simsun",
+    "kaiti",
+    "monospace",
+];
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -28,6 +42,9 @@ pub struct Settings {
     /// 模块悬浮功能按钮显示逻辑：floating（悬浮在模块内）或 header（收起在标题栏齿轮左侧下拉菜单）。
     #[serde(default = "default_module_tools_mode")]
     pub module_tools_mode: String,
+    /// 界面字体 id：system、jetbrains-mono、pingfang-sc、microsoft-yahei、source-han-sans、songti-simsun、kaiti 或 monospace。
+    #[serde(default = "default_font_family")]
+    pub font_family: String,
 }
 
 impl Default for Settings {
@@ -36,6 +53,7 @@ impl Default for Settings {
             scale: default_scale(),
             rail: default_rail(),
             module_tools_mode: default_module_tools_mode(),
+            font_family: default_font_family(),
         }
     }
 }
@@ -49,6 +67,9 @@ pub fn validate(settings: &Settings) -> Result<(), String> {
     }
     if !MODULE_TOOLS_MODES.contains(&settings.module_tools_mode.as_str()) {
         return Err("模块悬浮按钮显示方式仅支持悬浮显示或标题栏收起".into());
+    }
+    if !FONT_FAMILIES.contains(&settings.font_family.as_str()) {
+        return Err("请选择受支持的界面字体".into());
     }
     Ok(())
 }
@@ -145,6 +166,26 @@ mod tests {
         for invalid in ["", "sidebar", "Header"] {
             let settings = Settings {
                 module_tools_mode: invalid.into(),
+                ..Default::default()
+            };
+            assert!(validate(&settings).is_err());
+        }
+    }
+
+    #[test]
+    fn font_family_round_trips_and_validates() {
+        let root = tempfile::tempdir().unwrap();
+        for font_family in FONT_FAMILIES {
+            let settings = Settings {
+                font_family: font_family.into(),
+                ..Default::default()
+            };
+            save(root.path(), &settings).unwrap();
+            assert_eq!(load(root.path()).unwrap().font_family, font_family);
+        }
+        for invalid in ["", "Comic Sans", "System"] {
+            let settings = Settings {
+                font_family: invalid.into(),
                 ..Default::default()
             };
             assert!(validate(&settings).is_err());

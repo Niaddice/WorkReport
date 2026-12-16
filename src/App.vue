@@ -29,8 +29,8 @@ import type { DropSide, LayoutMetrics, ModuleId, ModuleType } from './modules/ty
 import { isModuleId, moduleType } from './modules/types'
 import { MODULE_CONTEXT, type CalendarHandle, type EditorHandle, type ModuleActions } from './modules/context'
 import { useModuleLayout } from './modules/useModuleLayout'
-import { skinById, type SkinId } from './lib/skins'
-import { useAppearance } from './lib/useAppearance'
+import { skinById, toggleSkinMode, type SkinId } from './lib/skins'
+import { resolveFontFamilyStack, useAppearance } from './lib/useAppearance'
 import { validExcelDates, useExcel } from './lib/useExcel'
 import { useSummaryOutput } from './lib/useSummaryOutput'
 import { settingsApi, type AppSettings } from './lib/settingsDraft'
@@ -70,6 +70,7 @@ const {
   scale: appearanceScale,
   rail: appearanceRail,
   moduleToolsMode,
+  fontFamily: appearanceFontFamily,
   loading: appearanceLoading,
   error: appearanceError,
 } = appearance
@@ -77,6 +78,13 @@ watch(
   appearanceScale,
   (scale) => {
     document.documentElement.style.setProperty('--font-scale', String(scale / 100))
+  },
+  { immediate: true, flush: 'sync' },
+)
+watch(
+  appearanceFontFamily,
+  (fontFamily) => {
+    document.documentElement.style.setProperty('--app-font-family', resolveFontFamilyStack(fontFamily))
   },
   { immediate: true, flush: 'sync' },
 )
@@ -112,6 +120,7 @@ const appSettings = computed<AppSettings>(() => ({
     scale: appearanceScale.value,
     rail: appearanceRail.value,
     moduleToolsMode: moduleToolsMode.value,
+    fontFamily: appearanceFontFamily.value,
   },
   ai: aiSettings.value,
   excel: excelSettings.value,
@@ -263,8 +272,8 @@ function applySkin(id: SkinId) {
   moduleLayout.setSkin(id)
 }
 const isDarkSkin = computed(() => skinById(activeSkin.value).mode === 'dark')
-function toggleIslandsTheme() {
-  applySkin(isDarkSkin.value ? 'islands-light' : 'islands-dark')
+function toggleTheme() {
+  applySkin(toggleSkinMode(activeSkin.value))
 }
 const rangeDates = ref<string[]>([])
 const rangeDocuments = ref<Document[]>([])
@@ -442,7 +451,7 @@ async function openAiSettings() {
 }
 async function openDatabaseSettings() {
   await navigate('settings')
-  if ((page.value as string) === 'settings') await settingsView.value?.navigate('database', 'history-limit')
+  if ((page.value as string) === 'settings') await settingsView.value?.navigate('database')
 }
 async function openExcelSettings() {
   await openModuleSettings('summary', 'summary', 'excel-export')
@@ -1247,7 +1256,7 @@ onBeforeUnmount(() => {
         @navigate="navigate"
         @search="openSearchDialog"
         @shortcuts="shortcutsOpened = true"
-        @toggle-theme="toggleIslandsTheme"
+        @toggle-theme="toggleTheme"
       />
       <div class="app-content">
         <main v-if="startupPending" class="workspace-loading" role="status" aria-live="polite">

@@ -17,7 +17,6 @@ import OverviewModule from '../components/modules/OverviewModule.vue'
 import GitModule from '../components/modules/GitModule.vue'
 import CalendarModuleSettings from '../components/moduleSettings/CalendarModuleSettings.vue'
 import EditorModuleSettings from '../components/moduleSettings/EditorModuleSettings.vue'
-import HistoryModuleSettings from '../components/moduleSettings/HistoryModuleSettings.vue'
 import SummaryModuleSettings from '../components/moduleSettings/SummaryModuleSettings.vue'
 import ExcelModuleSettings from '../components/moduleSettings/ExcelModuleSettings.vue'
 import GitModuleSettings from '../components/moduleSettings/GitModuleSettings.vue'
@@ -91,16 +90,11 @@ export const MODULE_REGISTRY: readonly ModuleDefinition[] = [
     icon: PhClockCounterClockwise,
     component: HistoryModule,
     hidden: true,
-    settings: {
-      title: '历史记录设置',
-      description: '调整历史版本占用的存储上限，并查看快照生成与清理规则。',
-      component: HistoryModuleSettings,
-    },
     help: [
       '自动保存的历史快照每分钟最多生成一份；手动保存、切换日报或关闭应用时补存最终版本，相同内容与格式不重复记录。',
+      '历史记录与总结历史不设存储容量上限，保留全部版本以便随时回溯。',
       '鼠标指向或键盘聚焦某个版本可预览全文，右侧复制图标可复制该版本原文。',
       '右键历史版本可预览、复制内容、查看当日日报或刷新；空白处右键可刷新，也支持 Shift + F10 打开菜单。',
-      '标题栏的齿轮按钮可调整历史版本存储上限。',
     ],
     defaultEnabled: false,
   },

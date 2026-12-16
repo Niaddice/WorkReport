@@ -855,7 +855,7 @@ mod tests {
 
     #[test]
     fn reports_truncation_and_rejects_malformed_log_output() {
-        let record = "abcdef\0作者\0me@example.test\0时间\010\0提交\0\n";
+        let record = "abcdef\0作者\0me@example.test\0时间\x0010\0提交\0\n";
         let (commits, truncated) =
             parse_log(record.repeat(MAX_COMMITS + 1).as_bytes(), 10, 20).unwrap();
         assert_eq!(commits.len(), MAX_COMMITS);

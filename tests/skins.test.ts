@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { SKINS } from '../src/lib/skins'
+import { DEFAULT_SKIN, normalizeSkinId, SKINS, toggleSkinMode } from '../src/lib/skins'
 
 const CRITICAL_TOKENS = [
   '--skin-canvas',
@@ -117,4 +117,46 @@ describe('skins.css token graph', () => {
       }
     },
   )
+
+  it('provides paired light and dark modes for every skin family and removes midnight/default', () => {
+    expect(DEFAULT_SKIN).toBe('islands-light')
+    expect(SKINS.some((s) => (s.id as string) === 'default' || (s.id as string) === 'midnight')).toBe(false)
+    expect(normalizeSkinId('default')).toBe('islands-light')
+    expect(normalizeSkinId('midnight')).toBe('islands-light')
+
+    const families = new Set(SKINS.map((skin) => skin.family))
+    for (const family of families) {
+      const variants = SKINS.filter((skin) => skin.family === family)
+      const light = variants.find((skin) => skin.mode === 'light')
+      const dark = variants.find((skin) => skin.mode === 'dark')
+      expect(light, `missing light mode for family ${family}`).toBeDefined()
+      expect(dark, `missing dark mode for family ${family}`).toBeDefined()
+      expect(toggleSkinMode(light!.id)).toBe(dark!.id)
+      expect(toggleSkinMode(dark!.id)).toBe(light!.id)
+    }
+  })
+
+  it('removes visible border token colors across every skin', () => {
+    const resolveVar = (vars: Record<string, string>, name: string): string => {
+      let current = vars[name] ?? ''
+      for (let i = 0; i < 4; i++) {
+        const match = current.match(/^var\(\s*(--[a-zA-Z0-9_-]+)\s*\)$/)
+        if (!match) break
+        current = vars[match[1]!] ?? ''
+      }
+      return current
+    }
+    for (const skin of SKINS) {
+      const mergedVars: Record<string, string> = {}
+      for (const rule of rules) {
+        if (matchesSkinSelector(rule.selector, skin.id)) {
+          Object.assign(mergedVars, rule.vars)
+        }
+      }
+      expect(resolveVar(mergedVars, '--skin-border')).toBe('transparent')
+      expect(resolveVar(mergedVars, '--skin-accent-border')).toBe('transparent')
+      expect(resolveVar(mergedVars, '--skin-danger-border')).toBe('transparent')
+      expect(resolveVar(mergedVars, '--skin-warning-border')).toBe('transparent')
+    }
+  })
 })

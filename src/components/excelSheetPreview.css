@@ -179,7 +179,7 @@
   padding: 0 5px;
   color: #75828a;
   background: #f3f5f5;
-  border: 1px solid #d9dfe0;
+  border: 0;
   text-align: center;
   font-size: var(--text-caption);
   font-weight: 400;
@@ -209,7 +209,7 @@
 .excel-sheet-grid td {
   position: relative;
   box-sizing: border-box;
-  border: 1px solid #e0e4e4;
+  border: 0;
   padding: 1px 3px;
   overflow: hidden;
   outline: none;
@@ -281,7 +281,7 @@
 }
 .excel-sheet-tabs button.is-active {
   color: var(--skin-success);
-  border-bottom-color: var(--skin-success);
+  border-bottom-color: transparent;
   background: var(--skin-surface);
   font-weight: 600;
 }

@@ -25,15 +25,7 @@ export interface SummaryRecord {
 
 export interface SummaryStorageStats {
   usedBytes: number
-  limitBytes: number
   count: number
-  nearLimit: boolean
-}
-
-export interface CleanupSummaryResult {
-  deletedCount: number
-  freedBytes: number
-  stats: SummaryStorageStats
 }
 
 export const summaryApi = {
@@ -44,14 +36,7 @@ export const summaryApi = {
     }),
   save: (record: SummaryRecord) => invoke<SummaryRecord>('save_summary', { record }),
   delete: (id: string) => invoke<void>('delete_summary', { id }),
-  storageStats: (limitBytes?: number) =>
-    invoke<SummaryStorageStats>('get_summary_storage_stats', {
-      limitBytes: limitBytes ?? null,
-    }),
-  cleanupOldest: (limitBytes?: number) =>
-    invoke<CleanupSummaryResult>('cleanup_oldest_summary_history', {
-      limitBytes: limitBytes ?? null,
-    }),
+  storageStats: () => invoke<SummaryStorageStats>('get_summary_storage_stats'),
 }
 
 const LIST_PREFIX = /^([-*+]|\d+[.)])\s+/

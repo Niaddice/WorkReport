@@ -5,15 +5,12 @@ import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import { PhClockCounterClockwise, PhX } from '@phosphor-icons/vue'
 import { createDialogMotion } from '../lib/dialogMotion'
-import { formatHistoryLimitBytes, formatStorageBytes } from '../lib/database'
-import { watchToast } from '../lib/messages'
 import {
   formatSummaryModeLabel,
   formatSummaryRange,
   formatSummaryTimestamp,
   summaryContentSnippet,
   type SummaryRecord,
-  type SummaryStorageStats,
 } from '../lib/summary'
 
 const props = defineProps<{
@@ -23,15 +20,11 @@ const props = defineProps<{
   currentRecordId: string | null
   loading: boolean
   replacing: boolean
-  storageStats: SummaryStorageStats | null
-  cleaning: boolean
 }>()
 
 const emit = defineEmits<{
   close: []
   replace: [record: SummaryRecord]
-  cleanup: []
-  openStorageSettings: []
 }>()
 
 const dialog = ref<HTMLDialogElement>()
@@ -50,28 +43,6 @@ const renderedMarkdown = computed(() => {
     FORBID_ATTR: ['style'],
   })
 })
-
-const usagePercent = computed(() => {
-  const stats = props.storageStats
-  if (!stats || !stats.limitBytes) return 0
-  return Math.min(100, Math.round((stats.usedBytes / stats.limitBytes) * 100))
-})
-
-watchToast(
-  () =>
-    props.visible && props.storageStats?.nearLimit
-      ? `历史总结存储已用 ${usagePercent.value}%（${formatStorageBytes(props.storageStats.usedBytes)} / ${formatHistoryLimitBytes(props.storageStats.limitBytes)}），已达上限 80%，建议清理最久数据或增加上限。`
-      : '',
-  (text) => ({
-    tone: 'warning',
-    text,
-    actions: [
-      { label: '清理最久历史', run: () => emit('cleanup') },
-      { label: '增加上限', run: () => emit('openStorageSettings') },
-    ],
-  }),
-  { immediate: true, dismissOnClear: true },
-)
 
 const formatRange = formatSummaryRange
 const formatModeLabel = formatSummaryModeLabel

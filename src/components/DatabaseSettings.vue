@@ -1,17 +1,13 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import dayjs from 'dayjs'
 import { isTauri } from '@tauri-apps/api/core'
 import { PhCloudArrowUp, PhEye, PhEyeSlash } from '@phosphor-icons/vue'
 import SettingHint from './SettingHint.vue'
 import { createDialogMotion } from '../lib/dialogMotion'
 import {
-  bytesToHistoryLimitStep,
   cloneDatabaseSettings,
   databaseApi,
-  formatHistoryLimitBytes,
-  formatStorageBytes,
-  historyLimitStepToBytes,
   validateDatabaseSettings,
   validateDropboxPath,
   validateGithubPath,
@@ -22,7 +18,6 @@ import {
   type DatabaseSettings,
   type ICloudStatus,
 } from '../lib/database'
-import { summaryApi, type SummaryStorageStats } from '../lib/summary'
 import { pushMessage, watchToast } from '../lib/messages'
 
 const props = defineProps<{
@@ -51,9 +46,6 @@ const checkingCloud = ref(false)
 const syncingAction = ref<'' | 'restore' | 'upload'>('')
 const cloudError = ref('')
 const syncError = ref('')
-const storageStats = ref<SummaryStorageStats | null>(null)
-const loadingStats = ref(false)
-const cleaningOldest = ref(false)
 const pendingProbe = ref<CloudBackupProbe | null>(null)
 const pendingCandidate = ref<DatabaseSettings | null>(null)
 
@@ -72,79 +64,11 @@ watchToast(
   (text) => ({ tone: 'error', text }),
   { immediate: true, dismissOnClear: true },
 )
-watchToast(
-  () =>
-    storageStats.value?.nearLimit
-      ? `历史总结已达上限的 ${storageUsagePercent.value}%（≥ 80%），建议清理最久的历史总结或调高存储上限。`
-      : '',
-  (text) => ({
-    tone: 'warning',
-    text,
-    actions: [{ label: '清理最久历史', run: () => void cleanupOldestSummaries() }],
-  }),
-  { immediate: true, dismissOnClear: true },
-)
 const syncDialog = ref<HTMLDialogElement>()
 const syncMotion = createDialogMotion(() => syncDialog.value)
 
-const formBusy = computed(() => props.busy || checkingCloud.value || syncingAction.value !== '' || cleaningOldest.value)
-const historyLimitStep = computed(() => bytesToHistoryLimitStep(draft.value.historyLimitBytes))
-const historyLimitLabel = computed(() => formatHistoryLimitBytes(draft.value.historyLimitBytes))
-const storageUsagePercent = computed(() => {
-  const stats = storageStats.value
-  if (!stats || !stats.limitBytes) return 0
-  return Math.min(100, Math.round((stats.usedBytes / stats.limitBytes) * 100))
-})
+const formBusy = computed(() => props.busy || checkingCloud.value || syncingAction.value !== '')
 let mounted = true
-let statsToken = 0
-
-function onHistoryLimitInput(event: Event) {
-  const step = Number((event.target as HTMLInputElement).value)
-  update({ historyLimitBytes: historyLimitStepToBytes(step) })
-}
-
-async function refreshStorageStats() {
-  if (!isTauri()) {
-    storageStats.value = null
-    return
-  }
-  const token = ++statsToken
-  loadingStats.value = true
-  try {
-    const stats = await summaryApi.storageStats(draft.value.historyLimitBytes)
-    if (mounted && token === statsToken && stats) {
-      storageStats.value = stats
-    }
-  } catch {
-    if (mounted && token === statsToken) {
-      storageStats.value = null
-    }
-  } finally {
-    if (mounted && token === statsToken) loadingStats.value = false
-  }
-}
-
-async function cleanupOldestSummaries() {
-  if (formBusy.value || !isTauri()) return
-  cleaningOldest.value = true
-  try {
-    const res = await summaryApi.cleanupOldest(draft.value.historyLimitBytes)
-    if (!mounted) return
-    storageStats.value = res.stats
-    if (res.deletedCount > 0) {
-      pushMessage({
-        tone: 'success',
-        text: `已清理 ${res.deletedCount} 条最久的历史总结数据，释放 ${formatStorageBytes(res.freedBytes)} 空间。`,
-      })
-    } else {
-      pushMessage({ tone: 'info', text: '暂无可清理的历史总结数据。' })
-    }
-  } catch (cause) {
-    pushMessage({ tone: 'error', text: `清理历史总结失败：${String(cause)}` })
-  } finally {
-    if (mounted) cleaningOldest.value = false
-  }
-}
 
 function update(value: Partial<DatabaseSettings>) {
   if (formBusy.value) return
@@ -192,14 +116,7 @@ async function refreshIcloudStatus() {
 
 onMounted(() => {
   void refreshIcloudStatus()
-  void refreshStorageStats()
 })
-watch(
-  () => draft.value.historyLimitBytes,
-  () => {
-    void refreshStorageStats()
-  },
-)
 onBeforeUnmount(() => {
   mounted = false
   syncMotion.dispose()
@@ -321,7 +238,6 @@ async function confirmUseCloudOverwriteLocal() {
     pendingCandidate.value = null
     emit('update:modelValue', cloneDatabaseSettings({ ...candidate, cloudBackupEnabled: true }))
     emit('restored')
-    void refreshStorageStats()
     pushMessage({
       tone: 'success',
       text: `已从 ${providerLabel(result.provider)} 恢复备份覆盖本地（日报 ${result.counts.journals} 篇 · 总结 ${result.counts.summaries} 份 · 历史 ${result.counts.history} 条）。`,
@@ -361,7 +277,7 @@ function validate(): boolean {
   return !err
 }
 
-defineExpose({ validate, refreshStorageStats })
+defineExpose({ validate })
 </script>
 
 <template>
@@ -732,36 +648,6 @@ defineExpose({ validate, refreshStorageStats })
           </div>
         </div>
       </template>
-
-      <div class="settings-form-item">
-        <div class="settings-form-label">
-          <label for="history-limit">历史存储上限</label>
-          <SettingHint
-            text="默认 100 MB，范围 100 MB – 1 GB，滑块每次步进 100 MB。当历史总结数据达到上限 80% 时，将提示清理最久的历史总结或调高上限。"
-          />
-        </div>
-        <div class="settings-form-control">
-          <div class="history-limit">
-            <input
-              id="history-limit"
-              type="range"
-              min="1"
-              max="10"
-              step="1"
-              :value="historyLimitStep"
-              :disabled="formBusy"
-              :aria-valuetext="historyLimitLabel"
-              @input="onHistoryLimitInput"
-            /><output for="history-limit">{{ historyLimitLabel }}</output>
-          </div>
-          <p v-if="storageStats" class="field-hint">
-            当前总结历史已用 {{ formatStorageBytes(storageStats.usedBytes) }} / {{ historyLimitLabel }}（{{
-              storageStats.count
-            }}
-            条）
-          </p>
-        </div>
-      </div>
     </div>
 
     <dialog

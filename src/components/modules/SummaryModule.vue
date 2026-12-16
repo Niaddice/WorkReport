@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { isTauri } from '@tauri-apps/api/core'
 import { PhClockCounterClockwise, PhFloppyDisk } from '@phosphor-icons/vue'
 import AiSummaryDialog from '../AiSummaryDialog.vue'
@@ -8,10 +8,9 @@ import SummaryGenerationDialog from '../SummaryGenerationDialog.vue'
 import SummaryHistoryDialog from '../SummaryHistoryDialog.vue'
 import SummaryIntersectingDrawer from '../SummaryIntersectingDrawer.vue'
 import { DEFAULT_SUMMARY_PROMPT, aiProviderReady } from '../../lib/ai'
-import { formatHistoryLimitBytes, formatStorageBytes } from '../../lib/database'
-import { summaryApi, summaryIntersectsBounds, type SummaryRecord, type SummaryStorageStats } from '../../lib/summary'
+import { summaryApi, summaryIntersectsBounds, type SummaryRecord } from '../../lib/summary'
 import type { FileFormat } from '../../lib/workspace'
-import { pushMessage, watchToast } from '../../lib/messages'
+import { pushMessage } from '../../lib/messages'
 import { useModuleContext } from '../../modules/context'
 import { useRegisterPanelHeaderActions, type PanelHeaderActionItem } from '../../modules/panelTools'
 
@@ -45,13 +44,10 @@ const historyOpen = ref(false)
 const replacingHistory = ref(false)
 const drawerOpen = ref(false)
 const deletingSavedId = ref<string | null>(null)
-const storageStats = ref<SummaryStorageStats | null>(null)
-const cleaningHistory = ref(false)
 const loadedScopeKey = ref<string | null>(null)
 const summaryQueryCache = new Map<string, SummaryRecord[]>()
 const MAX_SUMMARY_QUERY_CACHE = 24
 let savedQueryToken = 0
-let storageStatsToken = 0
 
 function invalidateSummaryCache() {
   summaryQueryCache.clear()
@@ -83,11 +79,6 @@ const scopeBounds = computed<{ minDate: string; maxDate: string } | null>(() => 
   return minDate ? { minDate, maxDate } : null
 })
 const isSingleDateSelection = computed(() => context.rangeDates.value.length === 0 && scopeDates.value.length === 1)
-const storageUsagePercent = computed(() => {
-  const stats = storageStats.value
-  if (!stats || !stats.limitBytes) return 0
-  return Math.min(100, Math.round((stats.usedBytes / stats.limitBytes) * 100))
-})
 
 const scopeKey = computed(() => scopeDates.value.join(','))
 const summaryScopeKey = computed(() => summaryScopeDates.value.join(','))
@@ -104,14 +95,20 @@ const intersectingSummaries = computed(() => {
 const activeSaved = computed(
   () => intersectingSummaries.value.find((item) => item.id === selectedSavedId.value) ?? null,
 )
+const editedDraft = ref<string | null>(null)
 const displayedDates = computed(() =>
   activeSaved.value ? activeSaved.value.dates : prepared.value ? summaryDates.value : scopeDates.value,
 )
-const displayedResult = computed(() => {
+const baseDisplayedResult = computed(() => {
   if (summaryGenerating.value) return prepared.value ? summaryResult.value : ''
   if (activeSaved.value) return activeSaved.value.content
   return prepared.value ? summaryResult.value : ''
 })
+const displayedResult = computed(() => {
+  if (summaryGenerating.value) return baseDisplayedResult.value
+  return editedDraft.value ?? baseDisplayedResult.value
+})
+const hasUnsavedEdit = computed(() => editedDraft.value !== null && editedDraft.value !== baseDisplayedResult.value)
 const displayedMode = computed<'ai' | 'direct' | ''>(() => {
   if (summaryGenerating.value) return summaryMode.value
   if (activeSaved.value) return activeSaved.value.mode === 'direct' ? 'direct' : 'ai'
@@ -119,6 +116,7 @@ const displayedMode = computed<'ai' | 'direct' | ''>(() => {
 })
 const displayedProvider = computed(() => activeSaved.value?.providerName || providerName.value)
 const hasMatchingSaved = computed(() => {
+  if (hasUnsavedEdit.value) return false
   const text = summaryResult.value.trim()
   if (!text) return false
   const datesKey = [...new Set(summaryDates.value.length ? summaryDates.value : scopeDates.value)].sort().join(',')
@@ -127,16 +125,11 @@ const hasMatchingSaved = computed(() => {
     (item) => item.mode === mode && item.content.trim() === text && item.dates.join(',') === datesKey,
   )
 })
-const canSaveDirect = computed(
-  () =>
-    !activeSaved.value &&
-    !summaryGenerating.value &&
-    !savingSaved.value &&
-    prepared.value &&
-    summaryMode.value === 'direct' &&
-    !!summaryResult.value.trim() &&
-    !hasMatchingSaved.value,
-)
+const canSaveDirect = computed(() => {
+  if (summaryGenerating.value || savingSaved.value || !displayedResult.value.trim()) return false
+  if (hasUnsavedEdit.value) return true
+  return !activeSaved.value && prepared.value && summaryMode.value === 'direct' && !hasMatchingSaved.value
+})
 
 useRegisterPanelHeaderActions(() => {
   const items: PanelHeaderActionItem[] = [
@@ -273,29 +266,14 @@ async function refreshSavedSummaries(preferId?: string | null, autoSelectFirst =
   }
 }
 
-async function refreshStorageStats() {
-  if (!isTauri()) {
-    storageStats.value = null
-    return
-  }
-  const token = ++storageStatsToken
-  try {
-    const stats = await summaryApi.storageStats()
-    if (token === storageStatsToken && stats) storageStats.value = stats
-  } catch {
-    if (token === storageStatsToken) storageStats.value = null
-  }
-}
-
 async function openHistoryDialog() {
   if (!isSingleDateSelection.value || disabled.value) return
   drawerOpen.value = false
   historyOpen.value = true
   if (loadedScopeKey.value === scopeKey.value && !loadingSaved.value) {
-    await refreshStorageStats()
     return
   }
-  await Promise.all([refreshSavedSummaries(undefined, false), refreshStorageStats()])
+  await refreshSavedSummaries(undefined, false)
 }
 
 function closeHistoryDialog() {
@@ -320,8 +298,14 @@ function toggleDrawer() {
   else openDrawer()
 }
 
+function onEditSummaryResult(value: string) {
+  if (summaryGenerating.value || disabled.value) return
+  editedDraft.value = value
+}
+
 function selectDrawerSummary(record: SummaryRecord) {
   if (summaryGenerating.value || disabled.value) return
+  editedDraft.value = null
   selectedSavedId.value = record.id
 }
 
@@ -333,7 +317,7 @@ async function deleteSavedSummary(record: SummaryRecord) {
     invalidateSummaryCache()
     const wasSelected = selectedSavedId.value === record.id
     if (wasSelected) selectedSavedId.value = null
-    await Promise.all([refreshSavedSummaries(undefined, false, true), refreshStorageStats()])
+    await refreshSavedSummaries(undefined, false, true)
     if (wasSelected && !summaryResult.value) {
       actions.directSummary()
     }
@@ -384,7 +368,6 @@ async function persistSummaryRecord(params: {
     const saved = await summaryApi.save(record)
     invalidateSummaryCache()
     await refreshSavedSummaries(saved.id, true, true)
-    await refreshStorageStats()
     return saved
   } catch (cause) {
     pushMessage({ tone: 'error', text: `保存总结到数据库失败：${String(cause)}` })
@@ -433,7 +416,6 @@ async function replaceWithHistoryRecord(chosen: SummaryRecord) {
     invalidateSummaryCache()
     historyOpen.value = false
     await refreshSavedSummaries(promoted.id, true, true)
-    await refreshStorageStats()
     pushMessage({ tone: 'success', text: '已替换为所选历史总结，原总结已保留在历史中。' })
   } catch (cause) {
     pushMessage({ tone: 'error', text: `替换历史总结失败：${String(cause)}` })
@@ -442,51 +424,57 @@ async function replaceWithHistoryRecord(chosen: SummaryRecord) {
   }
 }
 
-async function cleanupOldestSummaryHistory() {
-  if (!isTauri() || cleaningHistory.value) return
-  cleaningHistory.value = true
-  try {
-    const result = await summaryApi.cleanupOldest()
-    storageStats.value = result.stats
-    invalidateSummaryCache()
-    await refreshSavedSummaries(undefined, true, true)
-    if (result.deletedCount > 0) {
-      pushMessage({
-        tone: 'success',
-        text: `已清理 ${result.deletedCount} 条最久的历史总结，释放 ${formatStorageBytes(result.freedBytes)} 空间。`,
-      })
-    } else {
-      pushMessage({ tone: 'info', text: '暂无可清理的历史总结数据。' })
-    }
-  } catch (cause) {
-    pushMessage({ tone: 'error', text: `清理历史总结失败：${String(cause)}` })
-  } finally {
-    cleaningHistory.value = false
-  }
-}
-
-function openStorageSettings() {
-  historyOpen.value = false
-  actions.openDatabaseSettings?.()
-}
-
 async function saveCurrentDirectSummary() {
   if (!canSaveDirect.value) return
-  await persistSummaryRecord({
+  if (activeSaved.value) {
+    savingSaved.value = true
+    try {
+      const updated = await summaryApi.save({
+        ...activeSaved.value,
+        content: displayedResult.value,
+        updatedAt: Date.now(),
+      })
+      editedDraft.value = null
+      invalidateSummaryCache()
+      await refreshSavedSummaries(updated.id, true, true)
+      pushMessage({ tone: 'success', text: '已更新并保存总结到数据库。' })
+    } catch (cause) {
+      pushMessage({ tone: 'error', text: `保存总结到数据库失败：${String(cause)}` })
+    } finally {
+      savingSaved.value = false
+    }
+    return
+  }
+  const mode = displayedMode.value === 'ai' ? 'ai' : 'direct'
+  const saved = await persistSummaryRecord({
     dates: summaryDates.value.length ? summaryDates.value : scopeDates.value,
-    mode: 'direct',
-    prompt: '',
-    providerName: directKind.value === 'organized' ? '直接总结' : '',
-    content: summaryResult.value,
+    mode,
+    prompt: mode === 'ai' ? sessionPrompt.value : '',
+    providerName:
+      mode === 'ai'
+        ? selectedProvider.value?.name || providerName.value
+        : directKind.value === 'organized'
+          ? '直接总结'
+          : '',
+    content: displayedResult.value,
   })
-  pushMessage({
-    tone: 'success',
-    text: directKind.value === 'organized' ? '已保存直接总结到数据库。' : '已保存合并总结到数据库。',
-  })
+  if (saved) {
+    editedDraft.value = null
+    pushMessage({
+      tone: 'success',
+      text:
+        mode === 'ai'
+          ? '已保存修改后的 AI 总结到数据库。'
+          : directKind.value === 'organized'
+            ? '已保存直接总结到数据库。'
+            : '已保存合并总结到数据库。',
+    })
+  }
 }
 
 function runDirectOrganizedSummary() {
   if (!prepared.value || preparing.value || disabled.value || summaryGenerating.value) return
+  editedDraft.value = null
   selectedSavedId.value = null
   directKind.value = 'organized'
   if (actions.organizedDirectSummary) actions.organizedDirectSummary()
@@ -504,14 +492,20 @@ function runDirectOrganizedSummary() {
 }
 
 function switchToMergedSummary() {
+  editedDraft.value = null
   selectedSavedId.value = null
   directKind.value = 'merge'
   actions.directSummary()
 }
 
 function handleExport(format: FileFormat) {
-  if (activeSaved.value) {
-    void summaryOutput.exportSummary(displayedDates.value, displayedResult.value, format, displayedMode.value)
+  if (activeSaved.value || hasUnsavedEdit.value) {
+    void summaryOutput.exportSummary(
+      displayedDates.value,
+      displayedResult.value,
+      format,
+      displayedMode.value || 'direct',
+    )
     return
   }
   actions.exportSummary(format)
@@ -594,6 +588,7 @@ watch(
   scopeKey,
   () => {
     if (sessionOpen.value) closeGeneration()
+    editedDraft.value = null
     selectedSavedId.value = null
     directKind.value = 'merge'
     void refreshSavedSummaries()
@@ -604,6 +599,7 @@ watch(
 watch([summaryGenerating, summaryMode, summaryResult, summaryError], ([generating, mode, result, error]) => {
   if (generating && mode === 'ai') {
     wasGeneratingAi = true
+    editedDraft.value = null
     return
   }
   if (!generating && wasGeneratingAi) {
@@ -667,28 +663,9 @@ watch(disabled, (nowDisabled, prevDisabled) => {
   if (prevDisabled && !nowDisabled) {
     invalidateSummaryCache()
     void refreshSavedSummaries(undefined, true, true)
-    void refreshStorageStats()
   }
 })
 
-onMounted(() => {
-  void refreshStorageStats()
-})
-watchToast(
-  () =>
-    storageStats.value?.nearLimit
-      ? `历史总结存储已用 ${storageUsagePercent.value}%（${formatStorageBytes(storageStats.value.usedBytes)} / ${formatHistoryLimitBytes(storageStats.value.limitBytes)}），已达上限 80%，建议清理最久数据或增加上限。`
-      : '',
-  (text) => ({
-    tone: 'warning',
-    text,
-    actions: [
-      { label: '清理最久历史', run: () => void cleanupOldestSummaryHistory() },
-      { label: '增加上限', run: openStorageSettings },
-    ],
-  }),
-  { immediate: true, dismissOnClear: true },
-)
 onBeforeUnmount(() => {
   prepareToken++
   if (sessionOpen.value && sessionBusy.value) actions.cancelSummary()
@@ -736,6 +713,8 @@ watch(
           :excel-error="''"
           can-direct-organize
           :can-switch-merged="!!activeSaved || directKind === 'organized'"
+          :editable="!disabled"
+          @update:result="onEditSummaryResult"
           @close="stopSummary"
           @ai="openGeneration"
           @direct-organize="runDirectOrganizedSummary"
@@ -796,12 +775,8 @@ watch(
       :current-record-id="activeSaved?.id ?? null"
       :loading="loadingSaved"
       :replacing="replacingHistory"
-      :storage-stats="storageStats"
-      :cleaning="cleaningHistory"
       @close="closeHistoryDialog"
       @replace="replaceWithHistoryRecord"
-      @cleanup="cleanupOldestSummaryHistory"
-      @open-storage-settings="openStorageSettings"
     />
   </div>
 </template>

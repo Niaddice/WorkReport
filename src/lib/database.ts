@@ -7,37 +7,9 @@ export const DEFAULT_DROPBOX_PATH = '/WorkReport'
 export const DEFAULT_GITHUB_BRANCH = 'main'
 export const DEFAULT_GITHUB_PATH = 'workreport-backup.sqlite'
 
-/** 历史总结存储上限的可配置范围：100 MB – 1 GB，滑块步进 100 MB，默认 100 MB。 */
-export const MIN_HISTORY_LIMIT_BYTES = 100 * 1024 * 1024
-export const MAX_HISTORY_LIMIT_BYTES = 1024 * 1024 * 1024
-export const DEFAULT_HISTORY_LIMIT_BYTES = 100 * 1024 * 1024
-export const HISTORY_LIMIT_STEP_BYTES = 100 * 1024 * 1024
 export const MIN_ICLOUD_RETENTION = 1
 export const MAX_ICLOUD_RETENTION = 50
 export const DEFAULT_ICLOUD_RETENTION = 10
-
-export function clampHistoryLimit(value: unknown): number {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return DEFAULT_HISTORY_LIMIT_BYTES
-  return Math.min(MAX_HISTORY_LIMIT_BYTES, Math.max(MIN_HISTORY_LIMIT_BYTES, Math.round(value)))
-}
-
-export function bytesToHistoryLimitStep(bytes: number): number {
-  const clamped = clampHistoryLimit(bytes)
-  if (clamped >= MAX_HISTORY_LIMIT_BYTES) return 10
-  return Math.min(9, Math.max(1, Math.round(clamped / HISTORY_LIMIT_STEP_BYTES)))
-}
-
-export function historyLimitStepToBytes(step: number): number {
-  if (!Number.isFinite(step) || step <= 1) return MIN_HISTORY_LIMIT_BYTES
-  if (step >= 10) return MAX_HISTORY_LIMIT_BYTES
-  return Math.round(step) * HISTORY_LIMIT_STEP_BYTES
-}
-
-export function formatHistoryLimitBytes(bytes: number): string {
-  const clamped = clampHistoryLimit(bytes)
-  if (clamped >= MAX_HISTORY_LIMIT_BYTES) return '1 GB'
-  return `${Math.round(clamped / (1024 * 1024))} MB`
-}
 
 export function formatStorageBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 KB'
@@ -57,8 +29,6 @@ export interface DatabaseSettings {
   enabled: boolean
   engine: DatabaseEngine
   sqlitePath: string
-  /** 历史版本最大占用空间；超出后从最旧的一天开始清理。 */
-  historyLimitBytes: number
   /** 是否开启云端自动备份。 */
   cloudBackupEnabled: boolean
   /** 云端备份方式：iCloud、WebDAV、Dropbox 或 GitHub。 */
@@ -190,7 +160,6 @@ export const DEFAULT_DATABASE_SETTINGS: DatabaseSettings = {
   enabled: true,
   engine: 'sqlite',
   sqlitePath: '',
-  historyLimitBytes: DEFAULT_HISTORY_LIMIT_BYTES,
   cloudBackupEnabled: false,
   cloudBackupProvider: 'icloud',
   icloudBackupDirectory: '',
@@ -217,7 +186,6 @@ export function cloneDatabaseSettings(settings: DatabaseSettings): DatabaseSetti
     enabled: true,
     engine: 'sqlite',
     sqlitePath: '',
-    historyLimitBytes: clampHistoryLimit(settings.historyLimitBytes),
     cloudBackupEnabled: Boolean(settings.cloudBackupEnabled ?? legacy.icloudBackupEnabled),
     cloudBackupProvider: normalizeProvider(settings.cloudBackupProvider),
     icloudBackupDirectory: '',
@@ -373,6 +341,7 @@ export function databaseError(cause: unknown): string {
 export const databaseApi = {
   load: () => invoke<DatabaseSettings>('load_database_settings'),
   counts: () => invoke<DatabaseCounts>('get_database_counts'),
+  openDirectory: () => invoke<void>('open_sqlite_directory'),
   icloudStatus: (settings?: DatabaseSettings) =>
     invoke<ICloudStatus>('get_sqlite_icloud_status', settings ? { settings: cloneDatabaseSettings(settings) } : {}),
   inspectCloudBackup: (settings?: DatabaseSettings) =>

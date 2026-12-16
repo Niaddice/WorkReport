@@ -4,9 +4,6 @@ import {
   databaseApi,
   databaseError,
   DEFAULT_DATABASE_SETTINGS,
-  DEFAULT_HISTORY_LIMIT_BYTES,
-  MAX_HISTORY_LIMIT_BYTES,
-  MIN_HISTORY_LIMIT_BYTES,
   validateDatabaseSettings,
   type DatabaseSettings,
 } from '../src/lib/database'
@@ -52,27 +49,19 @@ describe('database configuration', () => {
     expect(migrated.cloudBackupEnabled).toBe(true)
   })
 
-  it('ignores the removed legacy default format without changing other database preferences', () => {
+  it('ignores the removed legacy default format and history limit without changing other database preferences', () => {
     const legacy = { ...DEFAULT_DATABASE_SETTINGS, defaultFormat: 'md', historyLimitBytes: 500 * 1024 * 1024 }
     const normalized = cloneDatabaseSettings(legacy)
     expect(normalized).not.toHaveProperty('defaultFormat')
+    expect(normalized).not.toHaveProperty('historyLimitBytes')
     expect(DEFAULT_DATABASE_SETTINGS).not.toHaveProperty('defaultFormat')
-    expect(normalized.historyLimitBytes).toBe(legacy.historyLimitBytes)
+    expect(DEFAULT_DATABASE_SETTINGS).not.toHaveProperty('historyLimitBytes')
   })
 
-  it('defaults the history limit to 100 MB and clamps custom values between 100 MB and 1 GB', () => {
-    expect(DEFAULT_DATABASE_SETTINGS.historyLimitBytes).toBe(100 * 1024 * 1024)
-    expect(DEFAULT_DATABASE_SETTINGS.historyLimitBytes).toBe(DEFAULT_HISTORY_LIMIT_BYTES)
-    expect(
-      cloneDatabaseSettings({ ...DEFAULT_DATABASE_SETTINGS, historyLimitBytes: 32 * 1024 * 1024 }).historyLimitBytes,
-    ).toBe(MIN_HISTORY_LIMIT_BYTES)
-    expect(
-      cloneDatabaseSettings({ ...DEFAULT_DATABASE_SETTINGS, historyLimitBytes: 500 * 1024 * 1024 * 1024 })
-        .historyLimitBytes,
-    ).toBe(MAX_HISTORY_LIMIT_BYTES)
-    expect(
-      cloneDatabaseSettings({ ...DEFAULT_DATABASE_SETTINGS, historyLimitBytes: Number.NaN }).historyLimitBytes,
-    ).toBe(DEFAULT_HISTORY_LIMIT_BYTES)
+  it('exposes openDirectory command to open the sqlite storage directory', async () => {
+    invokeMock.mockResolvedValueOnce(undefined)
+    await databaseApi.openDirectory()
+    expect(invokeMock).toHaveBeenCalledWith('open_sqlite_directory')
   })
 
   it('validates sqlite engine and WebDAV settings without invoking the backend', () => {

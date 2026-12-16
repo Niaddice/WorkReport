@@ -281,11 +281,11 @@ fn cleanup_legacy_backups(dir: &Path) -> usize {
     };
     let mut removed = 0;
     for entry in entries {
-        if entry.filename != SINGLE_BACKUP_FILENAME && entry.filename.starts_with(BACKUP_FILE_PREFIX)
+        if entry.filename != SINGLE_BACKUP_FILENAME
+            && entry.filename.starts_with(BACKUP_FILE_PREFIX)
+            && fs::remove_file(&entry.path).is_ok()
         {
-            if fs::remove_file(&entry.path).is_ok() {
-                removed += 1;
-            }
+            removed += 1;
         }
     }
     removed

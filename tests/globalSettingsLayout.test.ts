@@ -17,7 +17,7 @@ import { cloneGitSettings } from '../src/lib/useGit'
 import type { AppSettings } from '../src/lib/settingsDraft'
 import { cloneProxySettings } from '../src/lib/proxy'
 import type { AppUpdater } from '../src/lib/useUpdater'
-import { clearMessages, messages } from '../src/lib/messages'
+import { clearMessages } from '../src/lib/messages'
 
 const { invoke, saveDialog, openDialog } = vi.hoisted(() => ({
   invoke: vi.fn(),
@@ -139,24 +139,6 @@ beforeEach(() => {
         reason: '未检测到 iCloud Drive',
       }
     if (command === 'list_sqlite_icloud_backups') return []
-    if (command === 'get_summary_storage_stats')
-      return {
-        usedBytes: 85 * 1024 * 1024,
-        limitBytes: 100 * 1024 * 1024,
-        count: 12,
-        nearLimit: true,
-      }
-    if (command === 'cleanup_oldest_summary_history')
-      return {
-        deletedCount: 5,
-        freedBytes: 40 * 1024 * 1024,
-        stats: {
-          usedBytes: 45 * 1024 * 1024,
-          limitBytes: 100 * 1024 * 1024,
-          count: 7,
-          nearLimit: false,
-        },
-      }
     return undefined
   })
 })
@@ -181,10 +163,12 @@ describe('Global settings label:form-item 12/24 and 24/24 grid layout', () => {
 
     const appearancePanel = wrapper.get('#settings-panel-appearance')
     const appearanceItems = appearancePanel.findAll('.settings-form-grid > .settings-form-item')
-    expect(appearanceItems).toHaveLength(4)
-    expect(appearanceItems.slice(0, 3).every((item) => !item.classes('is-full'))).toBe(true)
-    expect(appearanceItems[3]!.classes('is-full')).toBe(true)
+    expect(appearanceItems).toHaveLength(5)
+    expect(appearanceItems.slice(0, 4).every((item) => !item.classes('is-full'))).toBe(true)
+    expect(appearanceItems[4]!.classes('is-full')).toBe(true)
     expect(appearanceItems.every((item) => item.find('.settings-form-label').exists())).toBe(true)
+    expect(appearancePanel.text()).toContain('界面字体')
+    expect(appearancePanel.find('#appearance-font-family').exists()).toBe(true)
 
     const databasePanel = wrapper.get('#settings-panel-database')
     const dbItems = databasePanel.findAll('.settings-form-item')
@@ -195,15 +179,14 @@ describe('Global settings label:form-item 12/24 and 24/24 grid layout', () => {
     expect(databasePanel.text()).not.toContain('数据库引擎')
     expect(databasePanel.text()).not.toContain('连接检测')
     expect(databasePanel.text()).not.toContain('SQLite 路径')
+    expect(databasePanel.text()).not.toContain('历史存储上限')
+    expect(databasePanel.find('#history-limit').exists()).toBe(false)
+    expect(databasePanel.text()).toContain('数据存储位置')
+    expect(databasePanel.text()).toContain('打开数据存储位置')
     expect(databasePanel.text()).toContain('导出数据')
     expect(databasePanel.text()).toContain('历史数据导入')
     expect(databasePanel.text()).toContain('云端备份')
     expect(databasePanel.text()).toContain('备份方式')
-    expect(databasePanel.text()).toContain('历史存储上限')
-    expect(databasePanel.get('#history-limit + output').text()).toBe('100 MB')
-    const limitToast = messages.value.find((m) => m.tone === 'warning' && m.text.includes('已达上限的'))
-    expect(limitToast).toBeDefined()
-    expect(limitToast!.actions?.some((a) => a.label === '清理最久历史')).toBe(true)
     clearMessages()
 
     const proxyPanel = wrapper.get('#settings-panel-proxy')
@@ -237,7 +220,7 @@ describe('Global settings label:form-item 12/24 and 24/24 grid layout', () => {
     wrappers.push(wrapper)
     await flushPromises()
 
-    const exportButton = wrapper.get('#settings-panel-database button.settings-action-button')
+    const exportButton = wrapper.get('#export-data-button')
     expect(exportButton.text()).toContain('导出数据')
     await exportButton.trigger('click')
     await flushPromises()
@@ -316,7 +299,7 @@ describe('Global settings label:form-item 12/24 and 24/24 grid layout', () => {
     expect(wrapper.emitted('restored')).toHaveLength(1)
   })
 
-  it('adjusts history limit from 100 MB to 1 GB by 100 MB steps and triggers oldest summary cleanup at >= 80%', async () => {
+  it('opens sqlite storage directory without showing removed history storage limit', async () => {
     const save = vi.fn(async () => true)
     const wrapper = mount(SettingsView, {
       props: {
@@ -334,26 +317,9 @@ describe('Global settings label:form-item 12/24 and 24/24 grid layout', () => {
     await flushPromises()
 
     const databasePanel = wrapper.get('#settings-panel-database')
-    const warningToast = messages.value.find((m) => m.tone === 'warning' && m.text.includes('≥ 80%'))
-    expect(warningToast).toBeDefined()
-    await warningToast!.actions!.find((action) => action.label === '清理最久历史')!.run()
+    expect(databasePanel.find('#history-limit').exists()).toBe(false)
+    await databasePanel.get('#open-sqlite-directory-button').trigger('click')
     await flushPromises()
-
-    expect(invoke).toHaveBeenCalledWith('cleanup_oldest_summary_history', {
-      limitBytes: 100 * 1024 * 1024,
-    })
-    expect(messages.value.some((m) => m.tone === 'warning' && m.text.includes('≥ 80%'))).toBe(false)
-    clearMessages()
-
-    const slider = databasePanel.get<HTMLInputElement>('#history-limit')
-    slider.element.value = '5'
-    await slider.trigger('input')
-    await flushPromises()
-    expect(databasePanel.get('#history-limit + output').text()).toBe('500 MB')
-
-    slider.element.value = '10'
-    await slider.trigger('input')
-    await flushPromises()
-    expect(databasePanel.get('#history-limit + output').text()).toBe('1 GB')
+    expect(invoke).toHaveBeenCalledWith('open_sqlite_directory')
   })
 })

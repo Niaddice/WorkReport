@@ -15,10 +15,71 @@ export const MODULE_TOOLS_MODES = ['floating', 'header'] as const
 export type ModuleToolsMode = (typeof MODULE_TOOLS_MODES)[number]
 export const DEFAULT_MODULE_TOOLS_MODE: ModuleToolsMode = 'header'
 
+/** 界面可选字体：涵盖系统默认、macOS / Windows 常用字体与 JetBrains Mono。 */
+export const APPEARANCE_FONT_FAMILIES = [
+  {
+    id: 'system',
+    label: '系统默认',
+    detail: 'Inter / SF Pro / 微软雅黑',
+    stack: "Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif",
+  },
+  {
+    id: 'jetbrains-mono',
+    label: 'JetBrains Mono',
+    detail: 'IDE 等宽编程字体',
+    stack: "'JetBrains Mono', 'JetBrainsMono Nerd Font', 'PingFang SC', 'Microsoft YaHei', ui-monospace, monospace",
+  },
+  {
+    id: 'pingfang-sc',
+    label: '苹方 / SF Pro (macOS)',
+    detail: 'macOS 原生字体',
+    stack: "'SF Pro Text', 'PingFang SC', -apple-system, BlinkMacSystemFont, sans-serif",
+  },
+  {
+    id: 'microsoft-yahei',
+    label: '微软雅黑 / Segoe UI (Windows)',
+    detail: 'Windows 原生字体',
+    stack: "'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif",
+  },
+  {
+    id: 'source-han-sans',
+    label: '思源黑体 / Noto Sans SC',
+    detail: '现代无衬线字体',
+    stack: "'Noto Sans SC', 'Source Han Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif",
+  },
+  {
+    id: 'songti-simsun',
+    label: '宋体 / SimSun',
+    detail: '跨平台衬线阅读字体',
+    stack: "'Songti SC', 'SimSun', 'Noto Serif SC', Georgia, serif",
+  },
+  {
+    id: 'kaiti',
+    label: '楷体 / KaiTi',
+    detail: '中文手写楷书风格',
+    stack: "'Kaiti SC', 'KaiTi', 'STKaiti', serif",
+  },
+  {
+    id: 'monospace',
+    label: 'SF Mono / Consolas',
+    detail: '系统等宽字体',
+    stack: "'SF Mono', Consolas, 'Cascadia Mono', 'Liberation Mono', 'PingFang SC', 'Microsoft YaHei', monospace",
+  },
+] as const
+
+export type FontFamilyId = (typeof APPEARANCE_FONT_FAMILIES)[number]['id']
+export const DEFAULT_FONT_FAMILY: FontFamilyId = 'system'
+
+export function resolveFontFamilyStack(fontFamily: unknown): string {
+  const found = APPEARANCE_FONT_FAMILIES.find((item) => item.id === fontFamily)
+  return (found ?? APPEARANCE_FONT_FAMILIES[0]).stack
+}
+
 export interface AppearanceSettings {
   scale: number
   rail: RailSide
   moduleToolsMode?: ModuleToolsMode
+  fontFamily?: FontFamilyId
 }
 
 export function normalizeAppearanceSettings(value: unknown): Required<AppearanceSettings> {
@@ -27,6 +88,7 @@ export function normalizeAppearanceSettings(value: unknown): Required<Appearance
     scale: readScale(settings),
     rail: readRail(settings),
     moduleToolsMode: readModuleToolsMode(settings),
+    fontFamily: readFontFamily(settings),
   }
 }
 
@@ -40,6 +102,10 @@ function validRail(value: unknown): value is RailSide {
 
 function validModuleToolsMode(value: unknown): value is ModuleToolsMode {
   return typeof value === 'string' && MODULE_TOOLS_MODES.some((mode) => mode === value)
+}
+
+function validFontFamily(value: unknown): value is FontFamilyId {
+  return typeof value === 'string' && APPEARANCE_FONT_FAMILIES.some((item) => item.id === value)
 }
 
 function readScale(settings: unknown): number {
@@ -58,6 +124,12 @@ function readModuleToolsMode(settings: unknown): ModuleToolsMode {
   return validModuleToolsMode(mode) ? mode : DEFAULT_MODULE_TOOLS_MODE
 }
 
+function readFontFamily(settings: unknown): FontFamilyId {
+  const fontFamily =
+    settings && typeof settings === 'object' && 'fontFamily' in settings ? settings.fontFamily : undefined
+  return validFontFamily(fontFamily) ? fontFamily : DEFAULT_FONT_FAMILY
+}
+
 async function readSettings(): Promise<AppearanceSettings> {
   if (isTauri()) return invoke<AppearanceSettings>('load_appearance_settings')
   const saved = globalThis.localStorage.getItem(APPEARANCE_STORAGE_KEY)
@@ -66,6 +138,7 @@ async function readSettings(): Promise<AppearanceSettings> {
       scale: DEFAULT_APPEARANCE_SCALE,
       rail: DEFAULT_RAIL_SIDE,
       moduleToolsMode: DEFAULT_MODULE_TOOLS_MODE,
+      fontFamily: DEFAULT_FONT_FAMILY,
     }
   try {
     const parsed: unknown = JSON.parse(saved)
@@ -75,6 +148,7 @@ async function readSettings(): Promise<AppearanceSettings> {
       scale: DEFAULT_APPEARANCE_SCALE,
       rail: DEFAULT_RAIL_SIDE,
       moduleToolsMode: DEFAULT_MODULE_TOOLS_MODE,
+      fontFamily: DEFAULT_FONT_FAMILY,
     }
   }
 }
@@ -83,6 +157,7 @@ export function useAppearance() {
   const scale = ref<number>(DEFAULT_APPEARANCE_SCALE)
   const rail = ref<RailSide>(DEFAULT_RAIL_SIDE)
   const moduleToolsMode = ref<ModuleToolsMode>(DEFAULT_MODULE_TOOLS_MODE)
+  const fontFamily = ref<FontFamilyId>(DEFAULT_FONT_FAMILY)
   const loading = ref(false)
   const error = ref('')
   let loadTask: Promise<boolean> | undefined
@@ -100,6 +175,7 @@ export function useAppearance() {
           scale.value = readScale(settings)
           rail.value = readRail(settings)
           moduleToolsMode.value = settings.moduleToolsMode
+          fontFamily.value = settings.fontFamily
         }
         return scope === currentScope
       } catch (cause) {
@@ -122,6 +198,7 @@ export function useAppearance() {
     scale.value = DEFAULT_APPEARANCE_SCALE
     rail.value = DEFAULT_RAIL_SIDE
     moduleToolsMode.value = DEFAULT_MODULE_TOOLS_MODE
+    fontFamily.value = DEFAULT_FONT_FAMILY
     error.value = ''
     return load()
   }
@@ -134,6 +211,7 @@ export function useAppearance() {
     scale.value = readScale(value)
     rail.value = readRail(value)
     moduleToolsMode.value = settings.moduleToolsMode
+    fontFamily.value = settings.fontFamily
     loading.value = false
     error.value = ''
   }
@@ -142,6 +220,7 @@ export function useAppearance() {
     scale,
     rail,
     moduleToolsMode,
+    fontFamily,
     loading,
     error,
     load,

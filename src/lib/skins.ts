@@ -1,92 +1,126 @@
+export type SkinFamily = 'islands' | 'vscode-2026' | 'nebula-aura' | 'apple' | 'frosted-glass'
+
 export type SkinId =
-  | 'default'
   | 'islands-light'
   | 'islands-dark'
+  | 'vscode-light-2026'
+  | 'vscode-dark-2026'
+  | 'nebula-aura-light'
   | 'nebula-aura'
   | 'apple'
+  | 'apple-dark'
   | 'frosted-glass'
-  | 'midnight'
-  | 'vscode-dark-2026'
-  | 'vscode-light-2026'
+  | 'frosted-glass-dark'
 
 export interface Skin {
   id: SkinId
+  family: SkinFamily
   name: string
   description: string
   mode: 'light' | 'dark'
-  /** 画布、卡片、强调色，仅用于弹窗里的缩略预览。 */
   swatches: [string, string, string]
 }
 
-/** 皮肤注册表；配色变量集中在 src/skins.css，随工作空间保存。 */
 export const SKINS: readonly Skin[] = [
   {
-    id: 'default',
-    name: '默认 (Islands 浅色)',
-    description: 'OpenIDEA Islands 浅色，中性灰底座与独立孤岛面板。',
-    mode: 'light',
-    swatches: ['#ebecf0', '#ffffff', '#3574f0'],
-  },
-  {
     id: 'islands-light',
+    family: 'islands',
     name: 'Islands Light',
-    description: 'JetBrains New UI 浅色，灰白工具窗口与经典蓝激活态。',
+    description: 'OpenIDEA 明亮画布底座与高对比度孤岛卡片分层',
     mode: 'light',
     swatches: ['#ebecf0', '#ffffff', '#3574f0'],
   },
   {
     id: 'islands-dark',
+    family: 'islands',
     name: 'Islands Dark',
-    description: 'JetBrains New UI 深色，石墨底座与独立编辑孤岛。',
+    description: 'OpenIDEA 经典深灰画布框架、深邃编辑孤岛与锐利选区',
     mode: 'dark',
     swatches: ['#2b2d30', '#1e1f22', '#3574f0'],
   },
   {
+    id: 'vscode-light-2026',
+    family: 'vscode-2026',
+    name: 'VSCode Light 2026',
+    description: 'VSCode 2026 明亮工作台、高对比黑字与微软蓝',
+    mode: 'light',
+    swatches: ['#fafafd', '#ffffff', '#0069cc'],
+  },
+  {
+    id: 'vscode-dark-2026',
+    family: 'vscode-2026',
+    name: 'VSCode Dark 2026',
+    description: 'VSCode 2026 深色工作台、沉稳暗灰层级与青蓝',
+    mode: 'dark',
+    swatches: ['#191a1b', '#121314', '#48a0c7'],
+  },
+  {
+    id: 'nebula-aura-light',
+    family: 'nebula-aura',
+    name: '星云极光（浅色）',
+    description: '晴空极光浅薰衣草画布、纯净卡片与紫罗兰强调色',
+    mode: 'light',
+    swatches: ['#eef0fb', '#ffffff', '#6d54e8'],
+  },
+  {
     id: 'nebula-aura',
-    name: 'Nebula Aura',
-    description: '星云极光，深邃夜幕蓝紫底座与霓虹柔光点缀。',
+    family: 'nebula-aura',
+    name: '星云极光（深色）',
+    description: '深邃星云夜幕底座、柔和紫光氛围与极光高光',
     mode: 'dark',
     swatches: ['#161826', '#0f111c', '#8b6cff'],
   },
   {
     id: 'apple',
-    name: 'Apple 风格',
-    description: '灰白层次，系统蓝与细腻圆角。',
+    family: 'apple',
+    name: '极简（浅色）',
+    description: 'macOS 原生灰白分层、圆润控件与经典蓝',
     mode: 'light',
     swatches: ['#f2f2f7', '#ffffff', '#0066cc'],
   },
   {
+    id: 'apple-dark',
+    family: 'apple',
+    name: '极简（深色）',
+    description: 'macOS 深空灰分层底座、圆润控件与霓虹系统蓝',
+    mode: 'dark',
+    swatches: ['#1c1c1e', '#2c2c2e', '#0a84ff'],
+  },
+  {
     id: 'frosted-glass',
-    name: '磨砂玻璃',
-    description: '柔和光影，通透面板与磨砂质感。',
+    family: 'frosted-glass',
+    name: '毛玻璃（浅色）',
+    description: '柔光雾面背景，浅色半透漂浮卡片与高光',
     mode: 'light',
-    swatches: ['#e7edf7', '#ffffffb8', '#315caa'],
+    swatches: ['#e7edf7', '#f9fbff', '#315caa'],
   },
   {
-    id: 'midnight',
-    name: '午夜蓝',
-    description: '深蓝夜色，明净星光。',
+    id: 'frosted-glass-dark',
+    family: 'frosted-glass',
+    name: '毛玻璃（深色）',
+    description: '夜幕极光雾面底座，深色半透漂浮卡片与柔光',
     mode: 'dark',
-    swatches: ['#111827', '#1b2536', '#a6c8ff'],
-  },
-  {
-    id: 'vscode-dark-2026',
-    name: 'VS Code 黑色 2026',
-    description: 'Dark 2026 · 黑灰底色。',
-    mode: 'dark',
-    swatches: ['#191a1b', '#121314', '#48a0c7'],
-  },
-  {
-    id: 'vscode-light-2026',
-    name: 'VS Code 白色 2026',
-    description: 'Light 2026 · 纯白底色。',
-    mode: 'light',
-    swatches: ['#fafafd', '#ffffff', '#0069cc'],
+    swatches: ['#151b26', '#1e2636', '#6da1ff'],
   },
 ]
 
-export const DEFAULT_SKIN: SkinId = 'default'
+export const DEFAULT_SKIN: SkinId = 'islands-light'
+
+export function normalizeSkinId(id: unknown): SkinId {
+  if (typeof id === 'string') {
+    const matched = SKINS.find((skin) => skin.id === id)
+    if (matched) return matched.id
+  }
+  return DEFAULT_SKIN
+}
 
 export function skinById(id: string): Skin {
   return SKINS.find((skin) => skin.id === id) ?? SKINS[0]!
+}
+
+export function toggleSkinMode(id: string): SkinId {
+  const current = skinById(id)
+  const targetMode = current.mode === 'dark' ? 'light' : 'dark'
+  const sibling = SKINS.find((skin) => skin.family === current.family && skin.mode === targetMode)
+  return sibling?.id ?? DEFAULT_SKIN
 }

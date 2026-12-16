@@ -18,13 +18,13 @@
   --skin-on-accent: #ffffff;
   --skin-accent-soft: #edf3ff;
   --skin-accent-container: #dce8ff;
-  --skin-accent-border: #b7c9ed;
-  --skin-border: #dddfe5;
+  --skin-accent-border: transparent;
+  --skin-border: transparent;
 
   --bg-frame: var(--skin-canvas);
   --bg-island: var(--skin-surface);
   --bg-toolwindow: #f7f8fa;
-  --border-subtle: var(--skin-border);
+  --border-subtle: transparent;
   --accent-primary: var(--skin-accent-fill, var(--skin-accent));
   --bg-selection-active: var(--skin-accent-container);
   --bg-selection-inactive: var(--skin-subtle-strong);
@@ -36,10 +36,10 @@
   --skin-on-solid: #ffffff;
   --skin-danger: #bc3442;
   --skin-danger-soft: #fff0f0;
-  --skin-danger-border: #e8b4ba;
+  --skin-danger-border: transparent;
   --skin-warning: #866018;
   --skin-warning-soft: #fff7e6;
-  --skin-warning-border: #e9d29e;
+  --skin-warning-border: transparent;
   --skin-scrollbar: #bec0c8;
   --skin-scrollbar-hover: #9b9da7;
   --desktop-frame: var(--bg-frame);
@@ -69,49 +69,7 @@
   );
 }
 
-:root[data-skin='midnight'] {
-  --skin-text-body: color-mix(in srgb, var(--skin-text) 88%, var(--skin-surface));
-  --skin-text-secondary: color-mix(in srgb, var(--skin-text) 76%, var(--skin-surface));
-  --skin-text-muted: color-mix(in srgb, var(--skin-text) 74%, var(--skin-surface));
-  --skin-text-faint: color-mix(in srgb, var(--skin-text) 52%, var(--skin-surface));
-  --skin-subtle-strong: color-mix(in srgb, var(--skin-text) 10%, var(--skin-subtle));
-  --skin-accent-strong: color-mix(in srgb, var(--skin-accent) 82%, var(--skin-text));
-  --skin-accent-soft: color-mix(in srgb, var(--skin-accent) 8%, var(--skin-surface));
-  --skin-accent-container: color-mix(in srgb, var(--skin-accent) 16%, var(--skin-surface));
-  --skin-accent-border: color-mix(in srgb, var(--skin-accent) 32%, var(--skin-surface));
-  --skin-border: color-mix(in srgb, var(--skin-text) 13%, var(--skin-surface));
-  --skin-outline: color-mix(in srgb, var(--skin-text) 34%, var(--skin-surface));
-  --skin-scrollbar: color-mix(in srgb, var(--skin-text) 28%, var(--skin-surface));
-  --skin-scrollbar-hover: color-mix(in srgb, var(--skin-text) 44%, var(--skin-surface));
-}
-
-:root[data-skin='midnight'] {
-  color-scheme: dark;
-  --skin-success: #9cceaf;
-  --skin-success-soft: #253c33;
-  --skin-danger: #f0aaa0;
-  --skin-danger-soft: #432e32;
-  --skin-danger-border: #78504f;
-  --skin-warning: #e7c18a;
-  --skin-warning-soft: #3e3527;
-  --skin-warning-border: #786346;
-}
-
-:root[data-skin='midnight'] {
-  --skin-canvas: #111827;
-  --skin-surface: #1b2536;
-  --skin-surface-raised: #233147;
-  --skin-subtle: #222f43;
-  --skin-text: #e3ecfa;
-  --skin-accent: #a6c8ff;
-  --skin-accent-fill: #a6c8ff;
-  --skin-accent-fill-hover: #bed8ff;
-  --skin-on-accent: #152c4b;
-}
-
-/* VS Code 1.139.1 内置 Dark 2026 / Light 2026 的工作台配色。
-   来源：https://github.com/microsoft/vscode/tree/main/extensions/theme-defaults/themes
-   链接色与实心按钮色分开，保留深色界面的文字对比度。 */
+/* VS Code 1.139.1 内置 Dark 2026 / Light 2026 的工作台配色。 */
 :root[data-skin='vscode-dark-2026'] {
   color-scheme: dark;
   --skin-canvas: #191a1b;
@@ -131,17 +89,17 @@
   --skin-on-accent: #ffffff;
   --skin-accent-soft: #ffffff14;
   --skin-accent-container: #2c2d2e;
-  --skin-accent-border: #3994bc;
-  --skin-border: #2a2b2c;
+  --skin-accent-border: transparent;
+  --skin-border: transparent;
   --skin-outline: #707070;
   --skin-success: #73c991;
   --skin-success-soft: #347d3926;
   --skin-danger: #f48771;
   --skin-danger-soft: #3a1d1d;
-  --skin-danger-border: #be1100;
+  --skin-danger-border: transparent;
   --skin-warning: #e5ba7d;
   --skin-warning-soft: #352a05;
-  --skin-warning-border: #b89500;
+  --skin-warning-border: transparent;
   --skin-scrollbar: #a8a9aa85;
   --skin-scrollbar-hover: #a8a9aa90;
 }
@@ -164,38 +122,37 @@
   --skin-on-accent: #ffffff;
   --skin-accent-soft: #00000014;
   --skin-accent-container: #0069cc1a;
-  --skin-accent-border: #0069cc;
-  --skin-border: #e2e2e5;
+  --skin-accent-border: transparent;
+  --skin-border: transparent;
   --skin-outline: #868686;
   --skin-success: #587c0c;
   --skin-success-soft: #e8f0dd;
   --skin-danger: #ad0707;
   --skin-danger-soft: #fdeded;
-  --skin-danger-border: #ad0707;
+  --skin-danger-border: transparent;
   --skin-warning: #667309;
   --skin-warning-soft: #fdf6e3;
-  --skin-warning-border: #b69500;
+  --skin-warning-border: transparent;
   --skin-scrollbar: #646464c0;
   --skin-scrollbar-hover: #646464d0;
 }
 
-/* Apple 风格：系统字体、灰白分层与中性的控件边界。 */
+/* Apple 极简与毛玻璃风格：圆润控件与灰白/深空灰分层。 */
 :root[data-skin='apple'],
-:root[data-skin='frosted-glass'] {
-  color-scheme: light;
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Microsoft YaHei', sans-serif;
-  --md-ref-typeface-brand: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', sans-serif;
-  --md-ref-typeface-plain: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', sans-serif;
+:root[data-skin='apple-dark'],
+:root[data-skin='frosted-glass'],
+:root[data-skin='frosted-glass-dark'] {
   --md-filled-button-container-shape: 8px;
   --md-filled-tonal-button-container-shape: 8px;
   --md-outlined-button-container-shape: 8px;
   --md-text-button-container-shape: 8px;
   --control-surface: var(--skin-surface);
-  --control-border: var(--skin-outline);
+  --control-border: transparent;
   --control-focus-ring: color-mix(in srgb, var(--skin-accent) 18%, transparent);
 }
 
 :root[data-skin='apple'] {
+  color-scheme: light;
   --skin-canvas: #f2f2f7;
   --skin-surface: #ffffff;
   --skin-subtle: #f5f5f7;
@@ -211,68 +168,124 @@
   --skin-accent-fill-hover: #005bb8;
   --skin-accent-soft: #edf4ff;
   --skin-accent-container: #dceaff;
-  --skin-accent-border: #accbf2;
-  --skin-border: #dedee3;
+  --skin-accent-border: transparent;
+  --skin-border: transparent;
   --skin-outline: #c4c4ca;
   --skin-success: #237744;
   --skin-success-soft: #eef8f0;
   --skin-danger: #bf332a;
   --skin-danger-soft: #fff0ee;
-  --skin-danger-border: #efc2be;
+  --skin-danger-border: transparent;
   --skin-warning: #865b10;
   --skin-warning-soft: #fff7e7;
-  --skin-warning-border: #e9d5ac;
+  --skin-warning-border: transparent;
   --skin-scrollbar: #c2c2c8;
   --skin-scrollbar-hover: #99999f;
 }
 
-:root[data-skin='apple'] .module-panel {
-  border-color: var(--skin-border);
+:root[data-skin='apple-dark'] {
+  color-scheme: dark;
+  --skin-canvas: #1c1c1e;
+  --skin-surface: #2c2c2e;
+  --skin-surface-raised: #363639;
+  --skin-subtle: #242426;
+  --skin-subtle-strong: #3a3a3c;
+  --skin-text: #f5f5f7;
+  --skin-text-body: #e5e5ea;
+  --skin-text-secondary: #aeaeb2;
+  --skin-text-muted: #98989d;
+  --skin-text-faint: #6e6e73;
+  --skin-accent: #409cff;
+  --skin-accent-strong: #64d2ff;
+  --skin-accent-fill: #0a84ff;
+  --skin-accent-fill-hover: #2591ff;
+  --skin-on-accent: #ffffff;
+  --skin-accent-soft: #1f2d3d;
+  --skin-accent-container: #243b55;
+  --skin-accent-border: transparent;
+  --skin-border: transparent;
+  --skin-outline: #636366;
+  --skin-success: #5cd67d;
+  --skin-success-soft: #1f3527;
+  --skin-danger: #ff6961;
+  --skin-danger-soft: #3d2224;
+  --skin-danger-border: transparent;
+  --skin-warning: #ffd426;
+  --skin-warning-soft: #3a311c;
+  --skin-warning-border: transparent;
+  --skin-scrollbar: #545458;
+  --skin-scrollbar-hover: #7c7c80;
+}
+
+:root[data-skin='apple'] .module-panel,
+:root[data-skin='apple-dark'] .module-panel {
+  border-color: transparent;
   border-radius: 14px;
-  box-shadow: 0 2px 7px #1d1d1f06;
+  box-shadow: 0 2px 7px #00000014;
 }
 :root[data-skin='apple'] .module-panel-header {
   background: #f9f9fb;
-  border-bottom-color: #e8e8ed;
+  border-bottom-color: transparent;
+}
+:root[data-skin='apple-dark'] .module-panel-header {
+  background: #323236;
+  border-bottom-color: transparent;
 }
 :root[data-skin='apple'] .app-rail {
   background: #eaeaef;
 }
-:root[data-skin='apple'] .settings-dialog {
-  border-color: #cdcdd3;
+:root[data-skin='apple-dark'] .app-rail {
+  background: #232326;
+}
+:root[data-skin='apple'] .settings-dialog,
+:root[data-skin='apple-dark'] .settings-dialog {
+  border-color: transparent;
   border-radius: 14px;
   box-shadow:
-    0 20px 72px #1d1d1f26,
-    0 4px 16px #1d1d1f14;
+    0 20px 72px #00000038,
+    0 4px 16px #0000001f;
 }
 :root[data-skin='apple'] .settings-dialog-heading {
   background: #f6f6f8;
 }
-:root[data-skin='apple'] .settings-nav-item:is([aria-current='page'], [aria-current='location']) {
+:root[data-skin='apple-dark'] .settings-dialog-heading {
+  background: #252528;
+}
+:root[data-skin='apple'] .settings-nav-item:is([aria-current='page'], [aria-current='location']),
+:root[data-skin='apple-dark'] .settings-nav-item:is([aria-current='page'], [aria-current='location']) {
   color: var(--skin-on-accent);
-  background: var(--skin-accent);
+  background: var(--skin-accent-fill);
   border-color: transparent;
 }
 :root[data-skin='apple']
   .settings-nav-item:is([aria-current='page'], [aria-current='location'])
+  :is(.settings-nav-icon, .settings-nav-copy small),
+:root[data-skin='apple-dark']
+  .settings-nav-item:is([aria-current='page'], [aria-current='location'])
   :is(.settings-nav-icon, .settings-nav-copy small) {
   color: var(--skin-on-accent);
 }
-:root[data-skin='apple'] .settings-nav-item:is([aria-current='page'], [aria-current='location']) .settings-nav-icon {
+:root[data-skin='apple'] .settings-nav-item:is([aria-current='page'], [aria-current='location']) .settings-nav-icon,
+:root[data-skin='apple-dark']
+  .settings-nav-item:is([aria-current='page'], [aria-current='location'])
+  .settings-nav-icon {
   background: #ffffff24;
 }
-:root[data-skin='apple'] dialog:not(.is-inline) {
-  border: 1px solid var(--skin-border);
+:root[data-skin='apple'] dialog:not(.is-inline),
+:root[data-skin='apple-dark'] dialog:not(.is-inline) {
+  border: 0;
   border-radius: 16px;
-  box-shadow: 0 20px 64px #1d1d1f24;
+  box-shadow: 0 20px 64px #00000033;
 }
-:root[data-skin='apple'] :is(.settings-save-button, .workspace-button) {
+:root[data-skin='apple'] :is(.settings-save-button, .workspace-button),
+:root[data-skin='apple-dark'] :is(.settings-save-button, .workspace-button) {
   border-radius: 8px;
 }
 
 /* 磨砂玻璃：不透明的语义色保证表格、Diff 和正文的可读性，
    透明与模糊仅作用于面板外壳，避免多层嵌套滤镜。 */
 :root[data-skin='frosted-glass'] {
+  color-scheme: light;
   --skin-canvas: #e7edf7;
   --skin-surface: #f9fbff;
   --skin-subtle: #edf2fa;
@@ -288,26 +301,65 @@
   --skin-accent-fill-hover: #284f96;
   --skin-accent-soft: #e9effb;
   --skin-accent-container: #d8e4fb;
-  --skin-accent-border: #a6bbdf;
-  --skin-border: #c5d2e5;
+  --skin-accent-border: transparent;
+  --skin-border: transparent;
   --skin-outline: #aab9ce;
   --skin-success: #28724f;
   --skin-success-soft: #eaf6f0;
   --skin-danger: #ae3d41;
   --skin-danger-soft: #fcedef;
-  --skin-danger-border: #e9bac1;
+  --skin-danger-border: transparent;
   --skin-warning: #826018;
   --skin-warning-soft: #fff7e8;
-  --skin-warning-border: #e7d5ad;
+  --skin-warning-border: transparent;
   --skin-scrollbar: #a6b7d0;
   --skin-scrollbar-hover: #7a92b4;
   /* 默认不支持 backdrop-filter 时使用实色面板。 */
   --glass-panel: #f2f6fc;
   --glass-overlay: #f9fbff;
   --glass-chrome: #eaf0f8;
-  --glass-edge: #c5d2e5;
+  --glass-edge: transparent;
   --glass-filter: none;
 }
+:root[data-skin='frosted-glass-dark'] {
+  color-scheme: dark;
+  --skin-canvas: #151b26;
+  --skin-surface: #1d2534;
+  --skin-surface-raised: #242e40;
+  --skin-subtle: #202939;
+  --skin-subtle-strong: #2c374c;
+  --skin-text: #e6eefc;
+  --skin-text-body: #cdd9ee;
+  --skin-text-secondary: #98abc8;
+  --skin-text-muted: #8c9fba;
+  --skin-text-faint: #677a96;
+  --skin-accent: #7cb0ff;
+  --skin-accent-strong: #a8cbff;
+  --skin-accent-fill: #3d7cf0;
+  --skin-accent-fill-hover: #528cf5;
+  --skin-on-accent: #ffffff;
+  --skin-accent-soft: #22304a;
+  --skin-accent-container: #2b3e61;
+  --skin-accent-border: transparent;
+  --skin-border: transparent;
+  --skin-outline: #566884;
+  --skin-success: #6ed9a2;
+  --skin-success-soft: #1a372b;
+  --skin-danger: #f58f98;
+  --skin-danger-soft: #3c2228;
+  --skin-danger-border: transparent;
+  --skin-warning: #ecc479;
+  --skin-warning-soft: #393121;
+  --skin-warning-border: transparent;
+  --skin-scrollbar: #465772;
+  --skin-scrollbar-hover: #64799a;
+  --glass-panel: #1c2434;
+  --glass-overlay: #20293b;
+  --glass-chrome: #18202e;
+  --glass-edge: transparent;
+  --glass-filter: none;
+}
+
 :root[data-skin='frosted-glass'] .app-shell {
   background:
     radial-gradient(ellipse at 5% 0%, #8ab9ef66, transparent 55%),
@@ -315,64 +367,83 @@
     radial-gradient(ellipse at 35% 100%, #8bcac54d, transparent 52%),
     linear-gradient(135deg, #d7e6fb 0%, #e7edf7 50%, #d9eceb 100%);
 }
-:root[data-skin='frosted-glass'] .module-panel {
+:root[data-skin='frosted-glass-dark'] .app-shell {
+  background:
+    radial-gradient(ellipse at 5% 0%, #2d558859, transparent 55%),
+    radial-gradient(ellipse at 98% 35%, #4a3f7e4d, transparent 55%),
+    radial-gradient(ellipse at 35% 100%, #1d5d664d, transparent 52%),
+    linear-gradient(135deg, #121a28 0%, #151b26 50%, #111c26 100%);
+}
+:root[data-skin='frosted-glass'] .module-panel,
+:root[data-skin='frosted-glass-dark'] .module-panel {
   background: var(--glass-panel);
-  border-color: var(--glass-edge);
+  border-color: transparent;
   border-radius: 16px;
   -webkit-backdrop-filter: var(--glass-filter);
   backdrop-filter: var(--glass-filter);
-  box-shadow:
-    inset 0 1px 0 #ffffffb3,
-    0 2px 10px #324d7c0a;
+  box-shadow: 0 2px 10px #00000012;
 }
 :root[data-skin='frosted-glass'] .module-panel-header {
   background: #ffffff38;
-  border-bottom-color: #aabdd140;
+  border-bottom-color: transparent;
 }
-:root[data-skin='frosted-glass'] .module-panel-body :is(.calendar-panel, .editor-stage, .editor-panel) {
+:root[data-skin='frosted-glass-dark'] .module-panel-header {
+  background: #ffffff0a;
+  border-bottom-color: transparent;
+}
+:root[data-skin='frosted-glass'] .module-panel-body :is(.calendar-panel, .editor-stage, .editor-panel),
+:root[data-skin='frosted-glass-dark'] .module-panel-body :is(.calendar-panel, .editor-stage, .editor-panel) {
   background: transparent;
 }
-:root[data-skin='frosted-glass'] .app-rail {
+:root[data-skin='frosted-glass'] .app-rail,
+:root[data-skin='frosted-glass-dark'] .app-rail {
   background: var(--glass-chrome);
   -webkit-backdrop-filter: var(--glass-filter);
   backdrop-filter: var(--glass-filter);
 }
-:root[data-skin='frosted-glass'] .settings-dialog {
+:root[data-skin='frosted-glass'] .settings-dialog,
+:root[data-skin='frosted-glass-dark'] .settings-dialog {
   background: var(--glass-panel);
-  border-color: var(--glass-edge);
+  border-color: transparent;
   border-radius: 18px;
   -webkit-backdrop-filter: var(--glass-filter);
   backdrop-filter: var(--glass-filter);
-  box-shadow:
-    inset 0 1px 0 #ffffffb3,
-    0 24px 80px #324d7c2e;
+  box-shadow: 0 24px 80px #00000033;
 }
-:root[data-skin='frosted-glass'] :is(.settings-dialog-heading, .settings-savebar) {
+:root[data-skin='frosted-glass'] :is(.settings-dialog-heading, .settings-savebar),
+:root[data-skin='frosted-glass-dark'] :is(.settings-dialog-heading, .settings-savebar) {
   background: var(--glass-chrome);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
 :root[data-skin='frosted-glass'] .settings-nav-item:is([aria-current='page'], [aria-current='location']) {
   background: #ffffffa6;
-  border-color: var(--skin-accent-border);
+  border-color: transparent;
   box-shadow: 0 2px 5px #324d7c08;
 }
-:root[data-skin='frosted-glass']
+:root[data-skin='frosted-glass-dark'] .settings-nav-item:is([aria-current='page'], [aria-current='location']) {
+  background: #2f3e59b3;
+  border-color: transparent;
+  box-shadow: 0 2px 5px #00000024;
+}
+:root[data-skin='frosted-glass'] :is(dialog:not(.is-inline), .app-select-menu, .app-context-menu, .module-help-popover),
+:root[data-skin='frosted-glass-dark']
   :is(dialog:not(.is-inline), .app-select-menu, .app-context-menu, .module-help-popover) {
   background: var(--glass-overlay);
-  border: 1px solid var(--glass-edge);
-  box-shadow:
-    inset 0 1px 0 #ffffffcc,
-    0 18px 56px #324d7c29;
+  border: 0;
+  box-shadow: 0 18px 56px #0000002e;
 }
 /* 原生 dialog 由 ::backdrop 提供背景模糊，保留内部 fixed 菜单的视口定位。 */
-:root[data-skin='frosted-glass'] :is(.app-select-menu, .app-context-menu, .module-help-popover) {
+:root[data-skin='frosted-glass'] :is(.app-select-menu, .app-context-menu, .module-help-popover),
+:root[data-skin='frosted-glass-dark'] :is(.app-select-menu, .app-context-menu, .module-help-popover) {
   -webkit-backdrop-filter: var(--glass-filter);
   backdrop-filter: var(--glass-filter);
 }
 :root[data-skin='apple'] .module-panel.is-dragging,
-:root[data-skin='frosted-glass'] .module-panel.is-dragging {
-  border-color: var(--skin-accent-border);
+:root[data-skin='apple-dark'] .module-panel.is-dragging,
+:root[data-skin='frosted-glass'] .module-panel.is-dragging,
+:root[data-skin='frosted-glass-dark'] .module-panel.is-dragging {
+  border-color: transparent;
 }
 
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
@@ -380,7 +451,14 @@
     --glass-panel: #ffffffb8;
     --glass-overlay: #f9fbffe8;
     --glass-chrome: #edf2fad1;
-    --glass-edge: #ffffffd9;
+    --glass-edge: transparent;
+    --glass-filter: blur(20px) saturate(135%);
+  }
+  :root[data-skin='frosted-glass-dark'] {
+    --glass-panel: #1d2534cc;
+    --glass-overlay: #20293bf0;
+    --glass-chrome: #18202ed9;
+    --glass-edge: transparent;
     --glass-filter: blur(20px) saturate(135%);
   }
 }
@@ -390,24 +468,35 @@
     --glass-panel: #f9fbff;
     --glass-overlay: #f9fbff;
     --glass-chrome: #edf2fa;
-    --glass-edge: var(--skin-border);
+    --glass-edge: transparent;
     --glass-filter: none;
   }
-  :root[data-skin='frosted-glass'] .app-shell {
+  :root[data-skin='frosted-glass-dark'] {
+    --glass-panel: #1d2534;
+    --glass-overlay: #20293b;
+    --glass-chrome: #18202e;
+    --glass-edge: transparent;
+    --glass-filter: none;
+  }
+  :root[data-skin='frosted-glass'] .app-shell,
+  :root[data-skin='frosted-glass-dark'] .app-shell {
     background: var(--skin-canvas);
   }
 }
 
-/* 缩略图体现材质差异，选择前即可辨认两套新风格。 */
-.skin-card[data-skin-id='apple'] .skin-preview-bar i:first-child {
+/* 缩略图体现材质差异，选择前即可辨认各套皮肤与明暗模式。 */
+.skin-card[data-skin-id='apple'] .skin-preview-bar i:first-child,
+.skin-card[data-skin-id='apple-dark'] .skin-preview-bar i:first-child {
   background: #ff5f57;
   opacity: 1;
 }
-.skin-card[data-skin-id='apple'] .skin-preview-bar i:last-child {
+.skin-card[data-skin-id='apple'] .skin-preview-bar i:last-child,
+.skin-card[data-skin-id='apple-dark'] .skin-preview-bar i:last-child {
   background: #febc2e;
   opacity: 1;
 }
-.skin-card[data-skin-id='apple'] .skin-preview-bar::after {
+.skin-card[data-skin-id='apple'] .skin-preview-bar::after,
+.skin-card[data-skin-id='apple-dark'] .skin-preview-bar::after {
   content: '';
   width: 3px;
   height: 3px;
@@ -416,10 +505,15 @@
 }
 .skin-card[data-skin-id='frosted-glass'] .skin-preview {
   background: linear-gradient(135deg, #a8caf0, #e2ddef 55%, #b6d9d7);
-  border-color: #c0cce0;
+  border-color: transparent;
 }
-.skin-card[data-skin-id='frosted-glass'] :is(.skin-preview-bar, .skin-preview-calendar, .skin-preview-editor) {
-  border: 1px solid #ffffffb3;
+.skin-card[data-skin-id='frosted-glass-dark'] .skin-preview {
+  background: linear-gradient(135deg, #253d63, #2b2749 55%, #1c3a44);
+  border-color: transparent;
+}
+.skin-card[data-skin-id='frosted-glass'] :is(.skin-preview-bar, .skin-preview-calendar, .skin-preview-editor),
+.skin-card[data-skin-id='frosted-glass-dark'] :is(.skin-preview-bar, .skin-preview-calendar, .skin-preview-editor) {
+  border: 0;
   box-shadow: 0 1px 3px #324d7c0a;
 }
 
@@ -429,7 +523,7 @@
   --bg-frame: #ebecf0;
   --bg-island: #ffffff;
   --bg-toolwindow: #f7f8fa;
-  --border-subtle: #dddfe5;
+  --border-subtle: transparent;
   --accent-primary: #3574f0;
   --bg-selection-active: #dce8ff;
   --bg-selection-inactive: #ebedf0;
@@ -450,17 +544,17 @@
   --skin-on-accent: #ffffff;
   --skin-accent-soft: #edf3ff;
   --skin-accent-container: var(--bg-selection-active);
-  --skin-accent-border: #b7c9ed;
+  --skin-accent-border: transparent;
   --skin-border: var(--border-subtle);
   --skin-outline: #b7b9c1;
   --skin-success: #28774b;
   --skin-success-soft: #edf7ef;
   --skin-danger: #bc3442;
   --skin-danger-soft: #fff0f0;
-  --skin-danger-border: #e8b4ba;
+  --skin-danger-border: transparent;
   --skin-warning: #866018;
   --skin-warning-soft: #fff7e6;
-  --skin-warning-border: #e9d29e;
+  --skin-warning-border: transparent;
   --skin-scrollbar: #bec0c8;
   --skin-scrollbar-hover: #9b9da7;
   --desktop-frame: var(--bg-frame);
@@ -474,7 +568,7 @@
   --bg-frame: #2b2d30;
   --bg-island: #1e1f22;
   --bg-toolwindow: #26282c;
-  --border-subtle: #3b3d43;
+  --border-subtle: transparent;
   --accent-primary: #3574f0;
   --bg-selection-active: #2e436e;
   --bg-selection-inactive: #393b40;
@@ -496,7 +590,7 @@
   --skin-on-accent: #ffffff;
   --skin-accent-soft: #2d3546;
   --skin-accent-container: var(--bg-selection-active);
-  --skin-accent-border: #4b638d;
+  --skin-accent-border: transparent;
   --skin-border: var(--border-subtle);
   --skin-outline: #626570;
   --skin-success: #8bc98f;
@@ -505,10 +599,10 @@
   --skin-success-solid-hover: #3c8d50;
   --skin-danger: #f19c99;
   --skin-danger-soft: #40292d;
-  --skin-danger-border: #784a50;
+  --skin-danger-border: transparent;
   --skin-warning: #dabb82;
   --skin-warning-soft: #3b3428;
-  --skin-warning-border: #75613f;
+  --skin-warning-border: transparent;
   --skin-scrollbar: #565963;
   --skin-scrollbar-hover: #727681;
   --desktop-frame: var(--bg-frame);
@@ -517,13 +611,60 @@
   --bg-frame-gradient: linear-gradient(135deg, #2b3344 0%, #2b2d30 48%, #222631 100%);
 }
 
-/* Nebula Aura：深邃星云夜幕底座与霓虹紫极光强调色。 */
+/* Nebula Aura：晴空紫极光浅色版与深邃夜幕极光深色版。 */
+:root[data-skin='nebula-aura-light'] {
+  color-scheme: light;
+  --bg-frame: #eef0fb;
+  --bg-island: #ffffff;
+  --bg-toolwindow: #f6f7fd;
+  --border-subtle: transparent;
+  --accent-primary: #6d54e8;
+  --bg-selection-active: #e2dcff;
+  --bg-selection-inactive: #e4e7f5;
+  --bg-frame-gradient: linear-gradient(135deg, #dfe3fb 0%, #eef0fb 50%, #dceefb 100%);
+
+  --skin-canvas: var(--bg-frame);
+  --skin-surface: var(--bg-island);
+  --skin-subtle: #f2f3fc;
+  --skin-subtle-strong: var(--bg-selection-inactive);
+  --skin-text: #1f2238;
+  --skin-text-body: #333754;
+  --skin-text-secondary: #5e6385;
+  --skin-text-muted: #676d8f;
+  --skin-text-faint: #8f95b5;
+  --skin-accent: #5e44db;
+  --skin-accent-strong: #4730b8;
+  --skin-accent-fill: var(--accent-primary);
+  --skin-accent-fill-hover: #5b40e0;
+  --skin-on-accent: #ffffff;
+  --skin-accent-soft: #f0edff;
+  --skin-accent-container: var(--bg-selection-active);
+  --skin-accent-border: transparent;
+  --skin-border: transparent;
+  --skin-outline: #b6bad6;
+  --skin-success: #227a57;
+  --skin-success-soft: #ebf8f2;
+  --skin-success-solid: #24805c;
+  --skin-success-solid-hover: #1d6b4d;
+  --skin-danger: #c4364e;
+  --skin-danger-soft: #fff0f3;
+  --skin-danger-border: transparent;
+  --skin-warning: #8f6216;
+  --skin-warning-soft: #fff7e6;
+  --skin-warning-border: transparent;
+  --skin-scrollbar: #c0c4dc;
+  --skin-scrollbar-hover: #989ec2;
+  --desktop-frame: var(--bg-frame);
+  --desktop-tool: var(--bg-toolwindow);
+  --desktop-tab: var(--bg-selection-active);
+}
+
 :root[data-skin='nebula-aura'] {
   color-scheme: dark;
   --bg-frame: #161826;
   --bg-island: #0f111c;
   --bg-toolwindow: #131624;
-  --border-subtle: #262a42;
+  --border-subtle: transparent;
   --accent-primary: #8b6cff;
   --bg-selection-active: #27294d;
   --bg-selection-inactive: #1e2135;
@@ -546,7 +687,7 @@
   --skin-on-accent: #ffffff;
   --skin-accent-soft: #222340;
   --skin-accent-container: var(--bg-selection-active);
-  --skin-accent-border: #4e478a;
+  --skin-accent-border: transparent;
   --skin-border: var(--border-subtle);
   --skin-outline: #4a5073;
   --skin-success: #73dfb8;
@@ -555,10 +696,10 @@
   --skin-success-solid-hover: #309b74;
   --skin-danger: #ff8fa3;
   --skin-danger-soft: #3b1d28;
-  --skin-danger-border: #7c364c;
+  --skin-danger-border: transparent;
   --skin-warning: #f3c87a;
   --skin-warning-soft: #362c1e;
-  --skin-warning-border: #755e38;
+  --skin-warning-border: transparent;
   --skin-scrollbar: #393f60;
   --skin-scrollbar-hover: #535b87;
   --desktop-frame: var(--bg-frame);
@@ -566,9 +707,10 @@
   --desktop-tab: var(--bg-selection-active);
 }
 
-:root[data-skin='midnight'] dialog::backdrop,
 :root[data-skin='vscode-dark-2026'] dialog::backdrop,
 :root[data-skin='islands-dark'] dialog::backdrop,
-:root[data-skin='nebula-aura'] dialog::backdrop {
+:root[data-skin='nebula-aura'] dialog::backdrop,
+:root[data-skin='apple-dark'] dialog::backdrop,
+:root[data-skin='frosted-glass-dark'] dialog::backdrop {
   background: rgba(0, 0, 0, 0.65);
 }

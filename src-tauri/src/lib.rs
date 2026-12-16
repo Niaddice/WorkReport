@@ -278,26 +278,9 @@ async fn delete_summary(
 async fn get_summary_storage_stats(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
-    limit_bytes: Option<u64>,
 ) -> Result<database::SummaryStorageStats, String> {
     ensure_store_initialized(&app, &state)?;
-    run_store(state.0.clone(), move |store| {
-        store.summary_storage_stats(limit_bytes)
-    })
-    .await
-}
-
-#[tauri::command]
-async fn cleanup_oldest_summary_history(
-    app: tauri::AppHandle,
-    state: State<'_, AppState>,
-    limit_bytes: Option<u64>,
-) -> Result<database::CleanupSummaryResult, String> {
-    ensure_store_initialized(&app, &state)?;
-    run_store(state.0.clone(), move |store| {
-        store.cleanup_oldest_summaries(limit_bytes)
-    })
-    .await
+    run_store(state.0.clone(), |store| store.summary_storage_stats()).await
 }
 
 #[tauri::command]
@@ -2208,7 +2191,6 @@ pub fn run() {
             save_summary,
             delete_summary,
             get_summary_storage_stats,
-            cleanup_oldest_summary_history,
             export_text_file,
             export_all_to_zip,
             inspect_legacy_workspace,

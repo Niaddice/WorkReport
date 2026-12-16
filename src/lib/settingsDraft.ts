@@ -14,8 +14,6 @@ export interface AppSettings {
   git: GitSettings
 }
 
-export type WorkspaceSettings = AppSettings
-
 export function cloneAppSettings(value: AppSettings): AppSettings {
   return {
     appearance: normalizeAppearanceSettings(value.appearance),
@@ -25,8 +23,6 @@ export function cloneAppSettings(value: AppSettings): AppSettings {
     git: cloneGitSettings(value.git),
   }
 }
-
-export const cloneWorkspaceSettings = cloneAppSettings
 
 export const settingsApi = {
   load: () => invoke<AppSettings>('load_app_settings'),

@@ -9,8 +9,8 @@ pub enum Axis {
     Column,
 }
 
-/// 默认皮肤 id；当前版本只有默认皮肤。
-pub const DEFAULT_SKIN: &str = "default";
+/// 默认皮肤 id：OpenIDEA Islands Light。
+pub const DEFAULT_SKIN: &str = "islands-light";
 
 /// 默认栏数：两列。单列是唯一允许的另一种取值。
 pub const DEFAULT_COLUMNS: u8 = 2;
@@ -42,8 +42,8 @@ pub struct Preferences {
     #[serde(default)]
     pub skin: String,
     /// 新版前端的嵌套分栏布局树（LayoutNode）。Rust 只做原样透传，不解释结构，
-    /// 因此未知或非法节点不会导致反序列化失败；为 None 时省略序列化，
-    /// 保证旧文件的精确 JSON 不变。默认树由前端负责生成，这里保持 None。
+    /// 因此未知或非法节点不会导致反序列化失败；反序列化旧文件且缺少 layout 时保持 None
+    /// 以便前端按旧字段迁移，新安装或空配置默认使用 `default_layout()`。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layout: Option<serde_json::Value>,
     /// 旧版固定两模块布局的方向：只用于读取旧文件，迁移后不再写回。
@@ -60,15 +60,31 @@ impl Default for Preferences {
             columns: DEFAULT_COLUMNS,
             modules: default_modules(),
             skin: DEFAULT_SKIN.into(),
-            layout: None,
+            layout: Some(default_layout()),
             axis: None,
             order: Vec::new(),
         }
     }
 }
 
+pub fn default_layout() -> serde_json::Value {
+    serde_json::json!({
+        "type": "split",
+        "direction": "row",
+        "ratio": 0.4574707805071315_f64,
+        "first": {
+            "type": "split",
+            "direction": "column",
+            "ratio": 0.5,
+            "first": { "type": "leaf", "id": "overview" },
+            "second": { "type": "leaf", "id": "calendar" }
+        },
+        "second": { "type": "leaf", "id": "editor" }
+    })
+}
+
 fn default_modules() -> Vec<Placement> {
-    ["calendar", "editor"]
+    ["overview", "calendar", "editor"]
         .into_iter()
         .map(|id| Placement { id: id.into() })
         .collect()
@@ -111,8 +127,11 @@ fn sanitize_modules(modules: Vec<Placement>) -> Vec<Placement> {
 }
 
 /// 校验并补全旧字段：旧文件迁移、栏数/模块/皮肤回退都在这里完成，返回的值可直接写回磁盘。
-/// 新版 `layout` 树由前端负责校验，这里原样保留，不生成也不用旧字段覆盖。
+/// 新版 `layout` 树由前端负责校验，这里原样保留；当旧字段与 `layout` 均为空时补全默认布局树。
 pub fn normalize(mut preferences: Preferences) -> Preferences {
+    let has_legacy_hint = !preferences.modules.is_empty()
+        || preferences.axis.is_some()
+        || !preferences.order.is_empty();
     // 旧版文件没有 modules：按 axis 推导栏数，按 order 迁移出模块顺序。
     if preferences.modules.is_empty() {
         if let Some(axis) = preferences.axis {
@@ -128,9 +147,12 @@ pub fn normalize(mut preferences: Preferences) -> Preferences {
     // 过滤后可能没有可用模块，此时回退到默认布局。
     if preferences.modules.is_empty() {
         preferences.modules = default_modules();
+        if preferences.layout.is_none() && !has_legacy_hint {
+            preferences.layout = Some(default_layout());
+        }
     }
-    // 皮肤与模块 id 使用同一安全规则；未知皮肤回退默认值。
-    if !is_safe_id(&preferences.skin) {
+    // 已移除的旧皮肤 id（default/midnight）与不安全皮肤 id 回退默认值。
+    if preferences.skin == "default" || preferences.skin == "midnight" || !is_safe_id(&preferences.skin) {
         preferences.skin = DEFAULT_SKIN.into();
     }
     // layout 是前端负责的兼容载荷：既不解释结构，也不由旧 columns/modules 推断或覆盖。
@@ -171,13 +193,14 @@ mod tests {
     }
 
     #[test]
-    fn defaults_to_two_columns_with_calendar_then_editor() {
+    fn defaults_to_overview_calendar_left_split_and_editor_right() {
         let restored: Preferences = serde_json::from_str("{}").unwrap();
         let normalized = normalize(restored);
         assert_eq!(normalized, Preferences::default());
         assert_eq!(normalized.columns, 2);
-        assert_eq!(normalized.modules, modules(&["calendar", "editor"]));
+        assert_eq!(normalized.modules, modules(&["overview", "calendar", "editor"]));
         assert_eq!(normalized.skin, DEFAULT_SKIN);
+        assert_eq!(normalized.layout, Some(default_layout()));
     }
 
     #[test]
@@ -193,26 +216,21 @@ mod tests {
             json!({
                 "columns": 1,
                 "modules": [{"id": "editor"}, {"id": "calendar"}],
-                "skin": "default",
+                "skin": DEFAULT_SKIN,
             })
         );
         let text = serde_json::to_string(&normalized).unwrap();
         assert_eq!(
             text,
-            r#"{"columns":1,"modules":[{"id":"editor"},{"id":"calendar"}],"skin":"default"}"#
+            r#"{"columns":1,"modules":[{"id":"editor"},{"id":"calendar"}],"skin":"islands-light"}"#
         );
         assert!(!text.contains("axis") && !text.contains("order") && !text.contains("span"));
     }
 
     #[test]
-    fn omits_the_layout_field_until_the_frontend_provides_one() {
-        // 默认布局树由前端生成，Rust 侧保持 None，序列化时省略 layout。
-        assert!(Preferences::default().layout.is_none());
-        assert_eq!(
-            serde_json::to_string(&Preferences::default()).unwrap(),
-            r#"{"columns":2,"modules":[{"id":"calendar"},{"id":"editor"}],"skin":"default"}"#
-        );
-        // 旧文件迁移后同样没有 layout，精确 JSON 与旧版本保持一致。
+    fn preserves_default_layout_for_new_installs_and_omits_layout_when_migrating_legacy() {
+        assert_eq!(Preferences::default().layout, Some(default_layout()));
+        // 旧文件迁移后没有 layout，精确 JSON 与旧版本迁移规则保持一致。
         let migrated = normalize(
             serde_json::from_str(r#"{"axis":"row","order":["calendar","editor"],"skin":"default"}"#)
                 .unwrap(),
@@ -276,10 +294,14 @@ mod tests {
             let restored: Preferences = serde_json::from_str(&saved).unwrap();
             assert_eq!(restored.layout, Some(layout));
         }
-        // JSON null 按“未提供”处理，不 panic，也不会把 layout 写回文件。
+        // JSON null 按“未提供”处理，不 panic；无旧字段时回退默认布局，带旧字段时省略 layout 交由前端迁移。
         let null: Preferences = serde_json::from_str(r#"{"skin":"default","layout":null}"#).unwrap();
         assert!(null.layout.is_none());
-        assert!(!serde_json::to_string(&normalize(null)).unwrap().contains("layout"));
+        assert_eq!(normalize(null).layout, Some(default_layout()));
+        let legacy_null: Preferences =
+            serde_json::from_str(r#"{"skin":"default","modules":[{"id":"calendar"}],"layout":null}"#)
+                .unwrap();
+        assert!(!serde_json::to_string(&normalize(legacy_null)).unwrap().contains("layout"));
     }
 
     #[test]
@@ -333,16 +355,16 @@ mod tests {
     }
 
     #[test]
-    fn falls_back_for_unsupported_columns_and_keeps_safe_skin_ids() {
-        // 安全的自定义皮肤原样保留，未知皮肤回退默认值。
+    fn falls_back_for_unsupported_columns_and_migrates_removed_skins() {
+        // 安全的当前皮肤原样保留；已移除的旧皮肤（default/midnight）与未知皮肤回退默认值。
         let custom = normalize(
-            serde_json::from_str(r#"{"columns":0,"modules":[{"id":"calendar"}],"skin":"midnight"}"#)
+            serde_json::from_str(r#"{"columns":0,"modules":[{"id":"calendar"}],"skin":"islands-dark"}"#)
                 .unwrap(),
         );
         assert_eq!(custom.columns, 2);
-        assert_eq!(custom.skin, "midnight");
-        for unsafe_skin in ["", "Neon", "neon!", "neon skin"] {
-            let preferences = Preferences { skin: unsafe_skin.into(), ..Preferences::default() };
+        assert_eq!(custom.skin, "islands-dark");
+        for removed_or_unsafe in ["", "default", "midnight", "Neon", "neon!", "neon skin"] {
+            let preferences = Preferences { skin: removed_or_unsafe.into(), ..Preferences::default() };
             assert_eq!(normalize(preferences).skin, DEFAULT_SKIN);
         }
         // 单列是唯一允许的非默认栏数。

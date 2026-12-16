@@ -25,11 +25,6 @@ pub const DEFAULT_SQLITE_FILENAME: &str = "workreport.sqlite";
 pub const MIN_ICLOUD_RETENTION: u32 = 1;
 pub const MAX_ICLOUD_RETENTION: u32 = 50;
 pub const DEFAULT_ICLOUD_RETENTION: u32 = 10;
-/// 历史总结存储上限的可配置范围：100 MB – 1 GB，步进 100 MB，默认 100 MB。
-pub const MIN_HISTORY_LIMIT_BYTES: u64 = 100 * 1024 * 1024;
-pub const MAX_HISTORY_LIMIT_BYTES: u64 = 1024 * 1024 * 1024;
-pub const DEFAULT_HISTORY_LIMIT_BYTES: u64 = 100 * 1024 * 1024;
-const MAX_VERSIONS_PER_DAY: usize = 100;
 const MAX_HISTORY_CONTENT_BYTES: usize = 2 * 1024 * 1024;
 pub const AUTO_HISTORY_INTERVAL_MILLIS: u64 = 60_000;
 
@@ -73,8 +68,6 @@ pub struct Settings {
     pub enabled: bool,
     pub engine: Engine,
     pub sqlite_path: String,
-    /// 历史版本占用的最大字节数，超出后从最旧的一天开始清理。
-    pub history_limit_bytes: u64,
     /// 是否开启云端自动备份。
     #[serde(alias = "icloudBackupEnabled")]
     pub cloud_backup_enabled: bool,
@@ -110,7 +103,6 @@ impl Default for Settings {
             enabled: true,
             engine: Engine::Sqlite,
             sqlite_path: String::new(),
-            history_limit_bytes: DEFAULT_HISTORY_LIMIT_BYTES,
             cloud_backup_enabled: false,
             cloud_backup_provider: CloudProvider::Icloud,
             icloud_backup_directory: String::new(),
@@ -134,7 +126,6 @@ impl fmt::Debug for Settings {
             .field("enabled", &self.enabled)
             .field("engine", &self.engine)
             .field("sqlite_path", &self.sqlite_path)
-            .field("history_limit_bytes", &self.history_limit_bytes)
             .field("cloud_backup_enabled", &self.cloud_backup_enabled)
             .field("cloud_backup_provider", &self.cloud_backup_provider)
             .field("icloud_backup_directory", &self.icloud_backup_directory)
@@ -408,9 +399,6 @@ pub fn validate(settings: &Settings) -> Result<Settings, String> {
     settings.icloud_retention_count = settings
         .icloud_retention_count
         .clamp(MIN_ICLOUD_RETENTION, MAX_ICLOUD_RETENTION);
-    settings.history_limit_bytes = settings
-        .history_limit_bytes
-        .clamp(MIN_HISTORY_LIMIT_BYTES, MAX_HISTORY_LIMIT_BYTES);
 
     validate_sqlite_path(&settings.sqlite_path)?;
     validate_icloud_directory(&settings.icloud_backup_directory)?;
@@ -533,17 +521,7 @@ pub struct SummaryIndexEntry {
 #[serde(rename_all = "camelCase")]
 pub struct SummaryStorageStats {
     pub used_bytes: u64,
-    pub limit_bytes: u64,
     pub count: usize,
-    pub near_limit: bool,
-}
-
-#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct CleanupSummaryResult {
-    pub deleted_count: usize,
-    pub freed_bytes: u64,
-    pub stats: SummaryStorageStats,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -1115,8 +1093,7 @@ impl Database {
         .await
     }
 
-    pub async fn summary_storage_stats(&self, limit_bytes: u64) -> Result<SummaryStorageStats, String> {
-        let effective_limit = limit_bytes.max(1);
+    pub async fn summary_storage_stats(&self) -> Result<SummaryStorageStats, String> {
         bounded(async {
             let (used, count): (i64, i64) = sqlx::query_as(
                 "SELECT CAST(COALESCE(SUM(LENGTH(CAST(content AS BLOB)) + LENGTH(CAST(prompt AS BLOB)) + LENGTH(CAST(dates_json AS BLOB))), 0) AS BIGINT), COUNT(*) FROM workreport_summary",
@@ -1125,79 +1102,12 @@ impl Database {
             .await
             .map_err(database_error)?;
             let used_bytes = u64::try_from(used.max(0)).unwrap_or(0);
-            let near_limit = u128::from(used_bytes) * 100 >= u128::from(effective_limit) * 80;
             Ok(SummaryStorageStats {
                 used_bytes,
-                limit_bytes: effective_limit,
                 count: usize::try_from(count.max(0)).unwrap_or(0),
-                near_limit,
             })
         })
         .await
-    }
-
-    /// Delete the oldest historical summaries (`ORDER BY updated_at ASC, created_at ASC`).
-    /// When usage is above 60% of `limit_bytes`, deletes oldest records until usage <= 60%;
-    /// otherwise deletes the single oldest historical record if any exists.
-    pub async fn cleanup_oldest_summaries(
-        &self,
-        limit_bytes: u64,
-    ) -> Result<CleanupSummaryResult, String> {
-        let effective_limit = limit_bytes.max(1);
-        let target_bytes = (u128::from(effective_limit) * 60 / 100) as u64;
-        let (deleted_count, freed_bytes) = bounded(async {
-            let rows: Vec<(String, i64)> = sqlx::query_as(
-                "SELECT id, CAST(LENGTH(CAST(content AS BLOB)) + LENGTH(CAST(prompt AS BLOB)) + LENGTH(CAST(dates_json AS BLOB)) AS BIGINT) FROM workreport_summary ORDER BY updated_at ASC, created_at ASC, id ASC",
-            )
-            .fetch_all(&self.pool)
-            .await
-            .map_err(database_error)?;
-            if rows.is_empty() {
-                return Ok((0usize, 0u64));
-            }
-            let total_before: u64 = rows
-                .iter()
-                .map(|(_, size)| u64::try_from((*size).max(0)).unwrap_or(0))
-                .sum();
-            let mut remaining = total_before;
-            let mut to_delete: Vec<String> = Vec::new();
-            let max_deletable = if rows.len() > 1 { rows.len() - 1 } else { 1 };
-            for (idx, (id, raw_size)) in rows.into_iter().enumerate() {
-                if idx >= max_deletable {
-                    break;
-                }
-                let size = u64::try_from(raw_size.max(0)).unwrap_or(0);
-                if to_delete.is_empty() || remaining > target_bytes {
-                    to_delete.push(id);
-                    remaining = remaining.saturating_sub(size);
-                    if remaining <= target_bytes && !to_delete.is_empty() {
-                        break;
-                    }
-                } else {
-                    break;
-                }
-            }
-            if to_delete.is_empty() {
-                return Ok((0usize, 0u64));
-            }
-            let mut tx = self.pool.begin().await.map_err(database_error)?;
-            for id in &to_delete {
-                sqlx::query("DELETE FROM workreport_summary WHERE id = ?")
-                    .bind(id)
-                    .execute(&mut *tx)
-                    .await
-                    .map_err(database_error)?;
-            }
-            tx.commit().await.map_err(database_error)?;
-            Ok((to_delete.len(), total_before.saturating_sub(remaining)))
-        })
-        .await?;
-        let stats = self.summary_storage_stats(effective_limit).await?;
-        Ok(CleanupSummaryResult {
-            deleted_count,
-            freed_bytes,
-            stats,
-        })
     }
 
     // ---- History Operations ----
@@ -1207,10 +1117,9 @@ impl Database {
         date: &str,
         format: Format,
         content: &str,
-        limit_bytes: u64,
         interval_millis: u64,
     ) -> Result<(), String> {
-        self.record_history_at(date, format, content, limit_bytes, now_millis(), interval_millis)
+        self.record_history_at(date, format, content, now_millis(), interval_millis)
             .await
     }
 
@@ -1219,7 +1128,6 @@ impl Database {
         date: &str,
         format: Format,
         content: &str,
-        limit_bytes: u64,
         timestamp: u64,
         interval_millis: u64,
     ) -> Result<(), String> {
@@ -1228,7 +1136,7 @@ impl Database {
             return Ok(());
         }
         if content.len() > MAX_HISTORY_CONTENT_BYTES {
-            return Err("日报内容超过历史记录上限".into());
+            return Err("日报内容超过单条历史记录大小限制".into());
         }
         let hash = short_hash(content);
         let bytes = content.len();
@@ -1267,88 +1175,10 @@ impl Database {
             .execute(&mut *tx)
             .await
             .map_err(database_error)?;
-            let all_day_ids: Vec<String> = sqlx::query_scalar(
-                "SELECT id FROM workreport_history WHERE journal_date = ? ORDER BY saved_at DESC, id DESC",
-            )
-            .bind(date)
-            .fetch_all(&mut *tx)
-            .await
-            .map_err(database_error)?;
-            if all_day_ids.len() > MAX_VERSIONS_PER_DAY {
-                for old_id in all_day_ids.into_iter().skip(MAX_VERSIONS_PER_DAY) {
-                    sqlx::query("DELETE FROM workreport_history WHERE journal_date = ? AND id = ?")
-                        .bind(date)
-                        .bind(&old_id)
-                        .execute(&mut *tx)
-                        .await
-                        .map_err(database_error)?;
-                }
-            }
             tx.commit().await.map_err(database_error)?;
-            self.enforce_history_limit_keeping(limit_bytes, date).await;
             Ok(())
         })
         .await
-    }
-
-    pub async fn enforce_history_limit(&self, limit_bytes: u64) {
-        self.enforce_history_limit_keeping(limit_bytes, "").await;
-    }
-
-    async fn enforce_history_limit_keeping(&self, limit_bytes: u64, keep_date: &str) {
-        let limit = i64::try_from(limit_bytes.max(1)).unwrap_or(i64::MAX);
-        loop {
-            let total: i64 = match sqlx::query_scalar::<_, Option<i64>>(
-                "SELECT CAST(COALESCE(SUM(bytes), 0) AS BIGINT) FROM workreport_history",
-            )
-            .fetch_one(&self.pool)
-            .await
-            {
-                Ok(Some(v)) => v,
-                Ok(None) => 0,
-                Err(_) => return,
-            };
-            if total <= limit {
-                return;
-            }
-            let oldest_other: Option<String> = sqlx::query_scalar(
-                "SELECT journal_date FROM workreport_history WHERE journal_date != ? ORDER BY journal_date ASC LIMIT 1",
-            )
-            .bind(keep_date)
-            .fetch_optional(&self.pool)
-            .await
-            .unwrap_or(None);
-            if let Some(day) = oldest_other {
-                let ok = sqlx::query("DELETE FROM workreport_history WHERE journal_date = ?")
-                    .bind(&day)
-                    .execute(&self.pool)
-                    .await
-                    .is_ok();
-                if !ok {
-                    return;
-                }
-                continue;
-            }
-            let oldest_one: Option<String> = sqlx::query_scalar(
-                "SELECT id FROM workreport_history WHERE journal_date = ? ORDER BY saved_at ASC, id ASC LIMIT 1",
-            )
-            .bind(keep_date)
-            .fetch_optional(&self.pool)
-            .await
-            .unwrap_or(None);
-            let Some(id) = oldest_one else {
-                return;
-            };
-            let ok = sqlx::query("DELETE FROM workreport_history WHERE journal_date = ? AND id = ?")
-                .bind(keep_date)
-                .bind(&id)
-                .execute(&self.pool)
-                .await
-                .is_ok();
-            if !ok {
-                return;
-            }
-        }
     }
 
     pub async fn list_history(&self, date: Option<&str>) -> Result<Vec<HistoryVersion>, String> {
@@ -1701,7 +1531,6 @@ impl Database {
         &self,
         scanned: &crate::legacy_import::ScannedWorkspace,
         options: &crate::legacy_import::LegacyImportOptions,
-        history_limit_bytes: u64,
     ) -> Result<crate::legacy_import::LegacyImportResult, String> {
         for record in &scanned.journals {
             validate_record(record)?;
@@ -1921,9 +1750,6 @@ impl Database {
         })
         .await?;
 
-        if result.history_imported > 0 || result.journals_overwritten > 0 {
-            self.enforce_history_limit(history_limit_bytes).await;
-        }
         Ok(result)
     }
 
@@ -2005,22 +1831,12 @@ mod tests {
     }
 
     #[test]
-    fn ignores_removed_markdown_default_settings() {
-        let restored: Settings = serde_json::from_str(r#"{"defaultFormat":"md","historyLimitBytes":104857600}"#).unwrap();
-        assert_eq!(restored.history_limit_bytes, DEFAULT_HISTORY_LIMIT_BYTES);
-        assert!(serde_json::to_value(restored).unwrap().get("defaultFormat").is_none());
-    }
-
-    #[test]
-    fn defaults_and_clamps_the_history_limit() {
-        let restored: Settings = serde_json::from_str("{}").unwrap();
-        assert_eq!(restored.history_limit_bytes, DEFAULT_HISTORY_LIMIT_BYTES);
-        let mut small = settings();
-        small.history_limit_bytes = 1;
-        assert_eq!(validate(&small).unwrap().history_limit_bytes, MIN_HISTORY_LIMIT_BYTES);
-        let mut large = settings();
-        large.history_limit_bytes = u64::MAX;
-        assert_eq!(validate(&large).unwrap().history_limit_bytes, MAX_HISTORY_LIMIT_BYTES);
+    fn ignores_removed_markdown_and_history_limit_settings() {
+        let restored: Settings =
+            serde_json::from_str(r#"{"defaultFormat":"md","historyLimitBytes":104857600}"#).unwrap();
+        let value = serde_json::to_value(restored).unwrap();
+        assert!(value.get("defaultFormat").is_none());
+        assert!(value.get("historyLimitBytes").is_none());
     }
 
     #[test]
@@ -2084,8 +1900,8 @@ mod tests {
         assert_eq!(both.len(), 2);
 
         // History
-        run_blocking(|| db.record_history_at("20261022", Format::Md, "初版", u64::MAX, 1_700_000_000_000, 0)).unwrap();
-        run_blocking(|| db.record_history_at("20261022", Format::Md, "终版", u64::MAX, 1_700_000_000_000, 0)).unwrap();
+        run_blocking(|| db.record_history_at("20261022", Format::Md, "初版", 1_700_000_000_000, 0)).unwrap();
+        run_blocking(|| db.record_history_at("20261022", Format::Md, "终版", 1_700_000_000_000, 0)).unwrap();
         let versions = run_blocking(|| db.list_history(Some("20261022"))).unwrap();
         assert_eq!(versions.len(), 2);
         assert_eq!(run_blocking(|| db.read_history("20261022", &versions[0].id)).unwrap(), "终版");
@@ -2122,23 +1938,23 @@ mod tests {
     }
 
     #[test]
-    fn history_respects_dedup_interval_day_cap_and_size_limit() {
+    fn history_respects_dedup_interval_and_keeps_unlimited_days() {
         let root = tempfile::tempdir().unwrap();
         let cfg = settings();
         let db = run_blocking(|| Database::connect(root.path(), &cfg)).unwrap();
         let start = 1_700_000_000_000;
-        run_blocking(|| db.record_history_at("20261024", Format::Md, "初版", u64::MAX, start, AUTO_HISTORY_INTERVAL_MILLIS)).unwrap();
-        run_blocking(|| db.record_history_at("20261024", Format::Md, "中间版", u64::MAX, start + 10_000, AUTO_HISTORY_INTERVAL_MILLIS)).unwrap();
-        run_blocking(|| db.record_history_at("20261024", Format::Md, "一分钟版", u64::MAX, start + AUTO_HISTORY_INTERVAL_MILLIS, AUTO_HISTORY_INTERVAL_MILLIS)).unwrap();
+        run_blocking(|| db.record_history_at("20261024", Format::Md, "初版", start, AUTO_HISTORY_INTERVAL_MILLIS)).unwrap();
+        run_blocking(|| db.record_history_at("20261024", Format::Md, "中间版", start + 10_000, AUTO_HISTORY_INTERVAL_MILLIS)).unwrap();
+        run_blocking(|| db.record_history_at("20261024", Format::Md, "一分钟版", start + AUTO_HISTORY_INTERVAL_MILLIS, AUTO_HISTORY_INTERVAL_MILLIS)).unwrap();
         let versions = run_blocking(|| db.list_history(Some("20261024"))).unwrap();
         assert_eq!(versions.len(), 2);
 
-        // Enforce byte limit across days
+        // Keeps history without any byte size limit across days
         let content_a = "a".repeat(100);
         let content_b = "b".repeat(100);
-        run_blocking(|| db.record_history_at("20261020", Format::Md, &content_a, u64::MAX, start, 0)).unwrap();
-        run_blocking(|| db.record_history_at("20261025", Format::Md, &content_b, 150, start, 0)).unwrap();
-        assert!(run_blocking(|| db.list_history(Some("20261020"))).unwrap().is_empty());
+        run_blocking(|| db.record_history_at("20261020", Format::Md, &content_a, start, 0)).unwrap();
+        run_blocking(|| db.record_history_at("20261025", Format::Md, &content_b, start, 0)).unwrap();
+        assert_eq!(run_blocking(|| db.list_history(Some("20261020"))).unwrap().len(), 1);
         assert_eq!(run_blocking(|| db.list_history(Some("20261025"))).unwrap().len(), 1);
     }
 
@@ -2189,7 +2005,7 @@ mod tests {
     }
 
     #[test]
-    fn summary_storage_stats_and_oldest_cleanup_respect_80_percent_threshold() {
+    fn summary_storage_stats_reports_used_bytes_and_count() {
         let root = tempfile::tempdir().unwrap();
         let db = run_blocking(|| async { Database::connect(root.path(), &settings()).await }).unwrap();
 
@@ -2209,18 +2025,8 @@ mod tests {
             run_blocking(|| db.save_summary(&record)).unwrap();
         }
 
-        // Each record ~ 40 + 6 + 12 = 58 bytes -> 3 records = 174 bytes
-        let stats_over = run_blocking(|| db.summary_storage_stats(200)).unwrap();
-        assert_eq!(stats_over.count, 3);
-        assert!(stats_over.near_limit); // 174 * 100 >= 200 * 80
-
-        let cleanup = run_blocking(|| db.cleanup_oldest_summaries(200)).unwrap();
-        // Target 60% of 200 = 120; deleting sum-1 leaves 116 <= 120
-        assert_eq!(cleanup.deleted_count, 1);
-        assert!(cleanup.freed_bytes > 0);
-        assert!(!cleanup.stats.near_limit);
-        let remaining = run_blocking(|| db.list_summaries(None, None)).unwrap();
-        let ids: Vec<&str> = remaining.iter().map(|r| r.id.as_str()).collect();
-        assert_eq!(ids, vec!["sum-3", "sum-2"]);
+        let stats = run_blocking(|| db.summary_storage_stats()).unwrap();
+        assert_eq!(stats.count, 3);
+        assert!(stats.used_bytes > 0);
     }
 }

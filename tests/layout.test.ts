@@ -50,11 +50,18 @@ function snapshot(value: unknown): string {
   return JSON.stringify(value)
 }
 
+const EXPECTED_DEFAULT_LAYOUT = split(
+  'row',
+  0.4574707805071315,
+  split('column', 0.5, leaf('overview'), leaf('calendar')),
+  leaf('editor'),
+)
+
 describe('default preferences and cloning', () => {
-  it('defaults to a row split with calendar on the left and editor on the right', () => {
+  it('defaults to overview above calendar on the left and editor on the right', () => {
     expect(DEFAULT_UI_PREFERENCES).toEqual({
-      layout: split('row', 0.5, leaf('calendar'), leaf('editor')),
-      skin: 'default',
+      layout: EXPECTED_DEFAULT_LAYOUT,
+      skin: 'islands-light',
     })
   })
 
@@ -64,9 +71,9 @@ describe('default preferences and cloning', () => {
     expect(clone.layout).not.toBe(DEFAULT_UI_PREFERENCES.layout)
     const layout = clone.layout as LayoutSplit
     expect(layout.first).not.toBe((DEFAULT_UI_PREFERENCES.layout as LayoutSplit).first)
-    ;(layout.first as LayoutLeaf).id = 'overview'
+    ;((layout.first as LayoutSplit).first as LayoutLeaf).id = 'history'
     layout.ratio = 0.7
-    expect(DEFAULT_UI_PREFERENCES.layout).toEqual(split('row', 0.5, leaf('calendar'), leaf('editor')))
+    expect(DEFAULT_UI_PREFERENCES.layout).toEqual(EXPECTED_DEFAULT_LAYOUT)
   })
 })
 
@@ -82,8 +89,8 @@ describe('normalizeUiPreferences', () => {
   it('keeps a valid nested layout and deep-clones it', () => {
     const layout = split('column', 0.3, split('row', 0.7, leaf('calendar'), leaf('overview')), leaf('editor'))
     const before = snapshot(layout)
-    const normalized = normalizeUiPreferences({ layout, skin: 'default' })
-    expect(normalized).toEqual({ layout, skin: 'default' })
+    const normalized = normalizeUiPreferences({ layout, skin: 'islands-light' })
+    expect(normalized).toEqual({ layout, skin: 'islands-light' })
     expect(normalized.layout).not.toBe(layout)
     expect(snapshot(layout)).toBe(before)
   })
@@ -189,7 +196,7 @@ describe('normalizeUiPreferences', () => {
       modules: [{ id: 'git' }],
       skin: 'neon',
     })
-    expect(normalized.skin).toBe('default')
+    expect(normalized.skin).toBe('islands-light')
     expect(ids(normalized.layout)).toEqual(['overview'])
   })
 })
@@ -199,11 +206,11 @@ describe('legacy layout migration', () => {
     const normalized = normalizeUiPreferences({
       columns: 2,
       modules: [{ id: 'calendar' }, { id: 'editor' }, { id: 'overview' }],
-      skin: 'default',
+      skin: 'islands-light',
     })
     expect(normalized).toEqual({
       layout: split('column', 0.5, split('row', 0.5, leaf('calendar'), leaf('editor')), leaf('overview')),
-      skin: 'default',
+      skin: 'islands-light',
     })
   })
 
@@ -219,13 +226,13 @@ describe('legacy layout migration', () => {
   })
 
   it('migrates the older axis/order schema', () => {
-    expect(normalizeUiPreferences({ axis: 'row', order: ['editor', 'calendar'], skin: 'default' })).toEqual({
+    expect(normalizeUiPreferences({ axis: 'row', order: ['editor', 'calendar'], skin: 'islands-light' })).toEqual({
       layout: split('row', 0.5, leaf('editor'), leaf('calendar')),
-      skin: 'default',
+      skin: 'islands-light',
     })
-    expect(normalizeUiPreferences({ axis: 'column', order: ['editor', 'calendar'], skin: 'default' })).toEqual({
+    expect(normalizeUiPreferences({ axis: 'column', order: ['editor', 'calendar'], skin: 'islands-light' })).toEqual({
       layout: split('column', 0.5, leaf('editor'), leaf('calendar')),
-      skin: 'default',
+      skin: 'islands-light',
     })
   })
 

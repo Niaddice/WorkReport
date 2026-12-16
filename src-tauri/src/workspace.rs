@@ -280,7 +280,6 @@ pub fn merge_db_settings_with_connection(
 ) -> crate::settings::StoredSettings {
     let mut merged_db = active_conn.clone();
     merged_db.enabled = true;
-    merged_db.history_limit_bytes = db_settings.database.history_limit_bytes;
     merged_db.cloud_backup_enabled = db_settings.database.cloud_backup_enabled;
     merged_db.cloud_backup_provider = db_settings.database.cloud_backup_provider;
     merged_db.icloud_backup_directory = db_settings.database.icloud_backup_directory;
@@ -487,28 +486,19 @@ impl AppStore {
         let Ok(database) = self.connected_database() else {
             return;
         };
-        let limit = self.database_settings.history_limit_bytes;
         let interval = if automatic { AUTO_HISTORY_INTERVAL_MILLIS } else { 0 };
-        if let Err(error) =
-            database::run_blocking(|| database.record_history(date, Format::Txt, content, limit, interval))
+        if let Err(_error) =
+            database::run_blocking(|| database.record_history(date, Format::Txt, content, interval))
         {
             #[cfg(debug_assertions)]
-            eprintln!("[history] {error}");
+            eprintln!("[history] {_error}");
         }
     }
 
     pub fn checkpoint_history(&self, date: &str, format: Format) -> Result<(), String> {
         let document = self.read(date, format)?;
         let database = self.connected_database()?;
-        database::run_blocking(|| {
-            database.record_history(
-                date,
-                Format::Txt,
-                &document.content,
-                self.database_settings.history_limit_bytes,
-                0,
-            )
-        })
+        database::run_blocking(|| database.record_history(date, Format::Txt, &document.content, 0))
     }
 
     pub fn list(&self) -> Result<Vec<Entry>, String> {
@@ -755,37 +745,9 @@ impl AppStore {
         Ok(())
     }
 
-    pub fn summary_storage_stats(
-        &self,
-        limit_bytes: Option<u64>,
-    ) -> Result<database::SummaryStorageStats, String> {
+    pub fn summary_storage_stats(&self) -> Result<database::SummaryStorageStats, String> {
         let database = self.connected_database()?;
-        let effective_limit = limit_bytes
-            .unwrap_or(self.database_settings.history_limit_bytes)
-            .clamp(
-                database::MIN_HISTORY_LIMIT_BYTES,
-                database::MAX_HISTORY_LIMIT_BYTES,
-            );
-        database::run_blocking(|| database.summary_storage_stats(effective_limit))
-    }
-
-    pub fn cleanup_oldest_summaries(
-        &self,
-        limit_bytes: Option<u64>,
-    ) -> Result<database::CleanupSummaryResult, String> {
-        let database = self.connected_database()?;
-        let effective_limit = limit_bytes
-            .unwrap_or(self.database_settings.history_limit_bytes)
-            .clamp(
-                database::MIN_HISTORY_LIMIT_BYTES,
-                database::MAX_HISTORY_LIMIT_BYTES,
-            );
-        let result = database::run_blocking(|| database.cleanup_oldest_summaries(effective_limit))?;
-        if result.deleted_count > 0 {
-            self.invalidate_summary_index();
-            self.maybe_auto_icloud_backup();
-        }
-        Ok(result)
+        database::run_blocking(|| database.summary_storage_stats())
     }
 
     /// 全局全文检索：搜索数据库中的所有日报与已保存总结。
@@ -978,13 +940,6 @@ impl AppStore {
         self.database_pool = database;
         self.database_error = None;
         self.invalidate_summary_index();
-        if let Some(db) = &self.database_pool {
-            let limit = self.database_settings.history_limit_bytes;
-            let _ = database::run_blocking(|| async move {
-                db.enforce_history_limit(limit).await;
-                Ok(())
-            });
-        }
     }
 
     pub fn export_all_to_zip(
@@ -1148,13 +1103,10 @@ impl AppStore {
             &self.database_settings.sqlite_path,
         )
         .ok();
-        let history_limit_bytes = self.database_settings.history_limit_bytes;
         let result = database::run_blocking(|| async {
             let scanned =
                 crate::legacy_import::scan_workspace(source_dir, active_sqlite.as_deref()).await?;
-            database
-                .import_legacy_data(&scanned, &options, history_limit_bytes)
-                .await
+            database.import_legacy_data(&scanned, &options).await
         })?;
         if result.summaries_imported > 0 {
             self.invalidate_summary_index();
@@ -1601,7 +1553,7 @@ mod tests {
         let content = "# 旧日报\n\n| 项目 | 成果 |\n| --- | --- |\n| A | 完成 |\n";
         let legacy = JournalRecord::new("20261209", Format::Md, content);
         database::run_blocking(|| database.save(&legacy, None)).unwrap();
-        database::run_blocking(|| database.record_history_at("20261209", Format::Md, content, 1_000_000, 1_700_000_000_000, 0)).unwrap();
+        database::run_blocking(|| database.record_history_at("20261209", Format::Md, content, 1_700_000_000_000, 0)).unwrap();
 
         let opened = store.read("20261209", Format::Txt).unwrap();
         assert_eq!(opened.format, Format::Txt);
@@ -1973,9 +1925,5 @@ mod tests {
         store.delete_summary("s-2").unwrap();
         let after_delete = store.list_summaries(Some("20261104"), Some("20261104")).unwrap();
         assert_eq!(after_delete.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), vec!["s-1"]);
-
-        let cleaned = store.cleanup_oldest_summaries(None).unwrap();
-        assert_eq!(cleaned.deleted_count, 1);
-        assert!(store.list_summaries(Some("20261101"), Some("20261110")).unwrap().is_empty());
     }
 }

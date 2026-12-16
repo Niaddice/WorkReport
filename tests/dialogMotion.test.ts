@@ -1,3 +1,4 @@
+// @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createDialogMotion } from '../src/lib/dialogMotion'
 
@@ -23,6 +24,7 @@ function mockDialog({ reduced = false, duration = '0.18s', animations = [] as { 
       dialog.open = false
     }),
     focus: vi.fn(),
+    contains: () => false,
     getAnimations: () => animations,
   }
   return { element: dialog as unknown as HTMLDialogElement, dialog }
@@ -130,5 +132,30 @@ describe('native dialog motion', () => {
     const motion = createDialogMotion(() => element)
     expect(await motion.close()).toBe(true)
     expect(dialog.close).not.toHaveBeenCalled()
+  })
+
+  it('blurs restored non-input opener focus after pointer-triggered close', async () => {
+    const opener = document.createElement('button')
+    document.body.appendChild(opener)
+    opener.focus()
+    const blurSpy = vi.spyOn(opener, 'blur')
+
+    const { element, dialog } = mockDialog({ reduced: true })
+    ;(dialog.ownerDocument as unknown as { activeElement?: Element | null }).activeElement = opener
+    ;(dialog.ownerDocument as unknown as { body?: HTMLElement }).body = document.body
+
+    document.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    const motion = createDialogMotion(() => element)
+    motion.open()
+    expect(await motion.close()).toBe(true)
+    expect(blurSpy).toHaveBeenCalledTimes(1)
+
+    blurSpy.mockClear()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    motion.open()
+    expect(await motion.close()).toBe(true)
+    expect(blurSpy).not.toHaveBeenCalled()
+
+    opener.remove()
   })
 })

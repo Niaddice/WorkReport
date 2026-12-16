@@ -135,7 +135,6 @@ describe('Summary module title bar history & storage warning', () => {
       },
     ]
 
-    let nearLimit = true
     invoke.mockImplementation(async (command: string, args?: { record?: SummaryRecord }) => {
       if (command === 'list_summaries') {
         return [...savedRecords].sort((a, b) => b.updatedAt - a.updatedAt)
@@ -148,24 +147,8 @@ describe('Summary module title bar history & storage warning', () => {
       }
       if (command === 'get_summary_storage_stats') {
         return {
-          usedBytes: nearLimit ? 85 * 1024 * 1024 : 40 * 1024 * 1024,
-          limitBytes: 100 * 1024 * 1024,
+          usedBytes: 40 * 1024 * 1024,
           count: savedRecords.length,
-          nearLimit,
-        }
-      }
-      if (command === 'cleanup_oldest_summary_history') {
-        nearLimit = false
-        savedRecords.pop()
-        return {
-          deletedCount: 1,
-          freedBytes: 45 * 1024 * 1024,
-          stats: {
-            usedBytes: 40 * 1024 * 1024,
-            limitBytes: 100 * 1024 * 1024,
-            count: savedRecords.length,
-            nearLimit: false,
-          },
         }
       }
       return undefined
@@ -199,9 +182,9 @@ describe('Summary module title bar history & storage warning', () => {
     const leftActions = wrapper.get('.module-panel-header > .module-panel-left-actions')
     expect(leftActions.find('[data-header-action-id="summary-save"]').exists()).toBe(true)
 
-    // 单日期选中时，标题栏显示历史按钮；超过 80% 弹出警告 Toast 与清理按钮
+    // 单日期选中时，标题栏显示历史按钮；不再有存储上限警告
     expect(wrapper.find('[data-header-action-id="summary-history"]').exists()).toBe(true)
-    expect(messages.value.some((m) => m.tone === 'warning' && m.text.includes('已达上限 80%'))).toBe(true)
+    expect(messages.value.some((m) => m.tone === 'warning' && m.text.includes('已达上限'))).toBe(false)
 
     // 框选多日期时，历史按钮隐藏
     ctx.rangeDates.value = ['20261121', '20261122']
@@ -217,8 +200,6 @@ describe('Summary module title bar history & storage warning', () => {
     expect(invoke).toHaveBeenCalledWith('list_summaries', { startDate: '20261122', endDate: '20261122' })
     const dialog = document.body.querySelector('.summary-history-dialog')!
     expect(dialog).not.toBeNull()
-    const warningToast = messages.value.find((m) => m.tone === 'warning' && m.text.includes('已达上限 80%'))
-    expect(warningToast).toBeDefined()
 
     // 点击左侧历史列表，在右侧展示对应内容
     const items = Array.from(dialog.querySelectorAll<HTMLButtonElement>('.summary-history-item'))
@@ -226,12 +207,6 @@ describe('Summary module title bar history & storage warning', () => {
     items[1]!.click()
     await flushPromises()
     expect(dialog.querySelector('.summary-history-content')?.textContent).toContain('早期合并版本')
-
-    // 点击清理最久历史
-    warningToast!.actions!.find((a) => a.label === '清理最久历史')!.run()
-    await flushPromises()
-    expect(invoke).toHaveBeenCalledWith('cleanup_oldest_summary_history', { limitBytes: null })
-    expect(messages.value.some((m) => m.tone === 'warning' && m.text.includes('已达上限 80%'))).toBe(false)
 
     // 点击“取消”先关闭弹窗，通过功能菜单切回“当前日报合并”，再重新打开并用历史记录“替换当前”
     dialog.querySelector<HTMLElement>('.dialog-button-secondary')?.click()
@@ -255,14 +230,6 @@ describe('Summary module title bar history & storage warning', () => {
 
     expect(savedRecords.some((r) => r.content === '当前未保存的合并总结内容')).toBe(true)
     expect(wrapper.get('.summary-module').text()).toContain('完成架构调整')
-
-    // 点击“增加上限”应跳转总设置数据库页（重新触发一次 nearLimit=true 检查）
-    nearLimit = true
-    await wrapper.get('[data-header-action-id="summary-history"]').trigger('click')
-    await flushPromises()
-    const nextWarningToast = messages.value.find((m) => m.tone === 'warning' && m.text.includes('已达上限 80%'))
-    nextWarningToast?.actions?.find((a) => a.label === '增加上限')?.run()
-    expect(ctx.actions.openDatabaseSettings).toHaveBeenCalledTimes(1)
   })
 
   it('highlights leftmost save icon in blue when unsaved, saves on click, and triggers direct organized summary', async () => {
@@ -274,7 +241,7 @@ describe('Summary module title bar history & storage warning', () => {
         return args.record
       }
       if (command === 'get_summary_storage_stats') {
-        return { usedBytes: 100, limitBytes: 100 * 1024 * 1024, count: savedRecords.length, nearLimit: false }
+        return { usedBytes: 100, count: savedRecords.length }
       }
       return undefined
     })
@@ -328,7 +295,9 @@ describe('Summary module title bar history & storage warning', () => {
 
     expect(ctx.actions.organizedDirectSummary).toHaveBeenCalledTimes(1)
     expect(ctx.actions.generateSummary).not.toHaveBeenCalled()
-    expect(wrapper.get('.summary-module').text()).toContain('自动归纳结果')
+    expect(wrapper.get<HTMLTextAreaElement>('.summary-module .summary-editor-input').element.value).toContain(
+      '自动归纳结果',
+    )
     expect(savedRecords.some((r) => r.providerName === '直接总结' && r.content.includes('自动归纳结果'))).toBe(true)
   })
 
@@ -382,7 +351,7 @@ describe('Summary module title bar history & storage warning', () => {
         return undefined
       }
       if (command === 'get_summary_storage_stats') {
-        return { usedBytes: 512, limitBytes: 100 * 1024 * 1024, count: savedRecords.length, nearLimit: false }
+        return { usedBytes: 512, count: savedRecords.length }
       }
       return undefined
     })
@@ -441,7 +410,9 @@ describe('Summary module title bar history & storage warning', () => {
     await flushPromises()
     expect(wrapper.find('#summary-intersecting-drawer').exists()).toBe(true)
     expect(items[1]!.attributes('aria-current')).toBe('true')
-    expect(wrapper.get('.summary-module-panel').text()).toContain('11月22日直接总结正文')
+    expect(wrapper.get<HTMLTextAreaElement>('.summary-module-panel .summary-editor-input').element.value).toContain(
+      '11月22日直接总结正文',
+    )
 
     // 点击收起按钮关闭抽屉后，再通过上滑手势重新展开
     await drawer.get('.summary-drawer-close').trigger('click')
@@ -862,5 +833,68 @@ describe('Summary module title bar history & storage warning', () => {
       window.getComputedStyle = origGetComputedStyle
       HTMLElement.prototype.animate = origAnimate
     }
+  })
+
+  it('allows direct editing of summary content and saving edits back to database', async () => {
+    const savedRecords: SummaryRecord[] = [
+      {
+        id: 'ai-saved-1',
+        startDate: '20261122',
+        endDate: '20261122',
+        dates: ['20261122'],
+        mode: 'ai',
+        prompt: '总结本日工作',
+        providerName: 'OpenAI',
+        content: '## 今日成果\n\n- 完成联调',
+        createdAt: 1_700_000_000_000,
+        updatedAt: 1_700_000_000_000,
+      },
+    ]
+
+    invoke.mockImplementation(async (command: string, args?: { record?: SummaryRecord }) => {
+      if (command === 'list_summaries') return [...savedRecords]
+      if (command === 'save_summary' && args?.record) {
+        const idx = savedRecords.findIndex((item) => item.id === args.record!.id)
+        if (idx >= 0) savedRecords[idx] = args.record
+        else savedRecords.push(args.record)
+        return args.record
+      }
+      return undefined
+    })
+
+    const ctx = createContext()
+    const wrapper = mount(
+      {
+        components: { ModulePanel, SummaryModule },
+        setup: () => ({ icon: PhSparkle }),
+        template: `
+          <ModulePanel id="summary" title="总结" :icon="icon" :can-remove="true" :dragging="false">
+            <SummaryModule />
+          </ModulePanel>
+        `,
+      },
+      {
+        attachTo: document.body,
+        global: { provide: { [MODULE_CONTEXT as symbol]: ctx } },
+      },
+    )
+    wrappers.push(wrapper)
+    await flushPromises()
+
+    // AI 已保存总结默认渲染 Markdown，双击（或工具栏编辑按钮）进入编辑模式并可保存更新
+    expect(wrapper.find('.summary-markdown').exists()).toBe(true)
+    await wrapper.get('.summary-markdown').trigger('dblclick')
+    await flushPromises()
+
+    const editor = wrapper.get<HTMLTextAreaElement>('.summary-editor-input')
+    await editor.setValue('## 今日成果\n\n- 完成联调并补充验证')
+    await flushPromises()
+
+    const saveBtn = wrapper.get('[data-header-action-id="summary-save"]')
+    expect(saveBtn.classes()).toContain('is-highlight')
+    await saveBtn.trigger('click')
+    await flushPromises()
+
+    expect(savedRecords[0]!.content).toBe('## 今日成果\n\n- 完成联调并补充验证')
   })
 })

@@ -20,7 +20,7 @@ permissions:
 
 jobs:
   build-windows:
-    name: 构建并上传 Windows .exe
+    name: 构建并上传 Windows .exe 与 Portable
     runs-on: windows-latest
     env:
       GH_TOKEN: ${{ github.token }}
@@ -63,7 +63,7 @@ jobs:
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: 收集 .exe 产物并上传至 GitHub Release
+      - name: 收集 .exe 与 portable 产物并上传至 GitHub Release
         shell: pwsh
         run: |
           $tag = $env:TAG_NAME
@@ -91,6 +91,30 @@ jobs:
               $uploadFiles += $destSig
             }
           }
+
+          $releaseRoot = Join-Path $PWD 'src-tauri/target/release'
+          $portableSrc = @('work-report.exe', 'WorkReport.exe') |
+            ForEach-Object { Join-Path $releaseRoot $_ } |
+            Where-Object { Test-Path $_ -PathType Leaf } |
+            Select-Object -First 1
+          if (-not $portableSrc) {
+            throw "未在 $releaseRoot 中找到 Windows portable 可执行文件"
+          }
+          $portableExe = Join-Path $stage "WorkReport_${version}_x64-portable.exe"
+          Copy-Item -Path $portableSrc -Destination $portableExe -Force
+          $uploadFiles += $portableExe
+
+          $portableBundleDir = Join-Path $env:RUNNER_TEMP 'windows-portable-dir'
+          if (Test-Path $portableBundleDir) { Remove-Item -Recurse -Force $portableBundleDir }
+          New-Item -ItemType Directory -Force -Path $portableBundleDir | Out-Null
+          Copy-Item -Path $portableSrc -Destination (Join-Path $portableBundleDir 'WorkReport.exe') -Force
+          $loaderDll = Join-Path $releaseRoot 'WebView2Loader.dll'
+          if (Test-Path $loaderDll -PathType Leaf) {
+            Copy-Item -Path $loaderDll -Destination (Join-Path $portableBundleDir 'WebView2Loader.dll') -Force
+          }
+          $portableZip = Join-Path $stage "WorkReport_${version}_x64-portable.zip"
+          Compress-Archive -Path (Join-Path $portableBundleDir '*') -DestinationPath $portableZip -Force
+          $uploadFiles += $portableZip
 
           # 等待 macOS release.sh 创建（并完成草稿转正）对应 Release，避免并发创建冲突。
           $releaseReady = $false

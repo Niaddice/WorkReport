@@ -19,6 +19,7 @@ beforeEach(() => {
 describe('useModuleLayout', () => {
   it('persists all modules closed, reloads the empty layout, and opens a module again', async () => {
     const state = makeLayout()
+    state.remove('overview')
     state.remove('calendar')
     state.remove('editor')
     expect(state.items.value).toEqual([])
@@ -34,7 +35,7 @@ describe('useModuleLayout', () => {
     restored.remove('summary')
     expect(restored.layout.value).toEqual({ type: 'empty' })
     restored.reset()
-    expect(restored.items.value.map((item) => item.id)).toEqual(['calendar', 'editor'])
+    expect(restored.items.value.map((item) => item.id)).toEqual(['overview', 'calendar', 'editor'])
   })
   it('merges a legacy preview into the journal when loading a layout', async () => {
     load.mockResolvedValue({ layout: { type: 'leaf', id: 'editor-9' } })
@@ -73,7 +74,7 @@ describe('useModuleLayout', () => {
           second: { type: 'leaf', id: 'overview' },
         },
       },
-      skin: 'default',
+      skin: 'islands-light',
     })
     const state = makeLayout()
     await state.load()

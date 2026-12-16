@@ -1120,7 +1120,7 @@ async fn polish_http_with_stream<'a>(
     http_completion_with_stream(provider, &instructions(format, preference), content, on_chunk).await
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 async fn polish_http(
     provider: &Provider,
     content: &str,
@@ -1408,14 +1408,6 @@ async fn summarize_http_with_stream<'a>(
 ) -> Result<String, String> {
     http_completion_with_stream(provider, &summary_instructions(prompt), content, on_chunk).await
 }
-#[allow(dead_code)]
-async fn summarize_http(
-    provider: &Provider,
-    content: &str,
-    prompt: &str,
-) -> Result<String, String> {
-    summarize_http_with_stream(provider, content, prompt, None).await
-}
 pub async fn polish_with_stream<'a>(
     provider: &Provider,
     content: &str,
@@ -1444,8 +1436,8 @@ pub async fn polish_with_stream<'a>(
         }) => result.map_err(|_| "AI 调用超时，请重试".to_string())?,
     }
 }
-#[allow(dead_code)]
-pub async fn polish(
+#[cfg(test)]
+async fn polish(
     provider: &Provider,
     content: &str,
     format: &str,
@@ -1481,8 +1473,8 @@ pub async fn summarize_with_stream<'a>(
         }) => result.map_err(|_| "AI 总结超时，请重试".to_string())?,
     }
 }
-#[allow(dead_code)]
-pub async fn summarize(
+#[cfg(test)]
+async fn summarize(
     provider: &Provider,
     content: &str,
     prompt: &str,
@@ -1598,8 +1590,8 @@ pub async fn git_commit_message_with_stream<'a>(
     }
     Ok(text.into())
 }
-#[allow(dead_code)]
-pub async fn git_commit_message(
+#[cfg(test)]
+async fn git_commit_message(
     provider: &Provider,
     content: &str,
     prompt: &str,
@@ -1622,10 +1614,8 @@ pub async fn test_provider(provider: &Provider) -> Result<TestProviderResult, St
         return Err("提供商名称不能为空".into());
     }
     match provider.kind {
-        ProviderKind::Http | ProviderKind::Anthropic => {
-            if provider.base_url.trim().is_empty() {
-                return Err("接口地址（Base URL）不能为空".into());
-            }
+        ProviderKind::Http | ProviderKind::Anthropic if provider.base_url.trim().is_empty() => {
+            return Err("接口地址（Base URL）不能为空".into());
         }
         _ => {}
     }
@@ -2647,8 +2637,8 @@ done
         let empty_path = root.path().join("empty_bin");
         fs::create_dir(&empty_path).unwrap();
 
-        let found =
-            find_cli_in_with_apps(&ProviderKind::Codex, &[empty_path], &[apps.clone()]).unwrap();
+        let found = find_cli_in_with_apps(&ProviderKind::Codex, &[empty_path], std::slice::from_ref(&apps))
+            .unwrap();
         assert_eq!(found, fs::canonicalize(&bundled).unwrap());
         let (app_path, label) = codex_app_origin(found.to_str().unwrap()).unwrap();
         assert_eq!(PathBuf::from(app_path), fs::canonicalize(apps.join("ChatGPT.app")).unwrap());
@@ -2658,7 +2648,7 @@ done
         fs::create_dir_all(codex_app_plist.parent().unwrap()).unwrap();
         fs::write(&codex_app_plist, "plist").unwrap();
         assert_eq!(
-            desktop_app_in(&ProviderKind::Codex, &[apps.clone()]).unwrap(),
+            desktop_app_in(&ProviderKind::Codex, std::slice::from_ref(&apps)).unwrap(),
             apps.join("Codex.app")
         );
     }

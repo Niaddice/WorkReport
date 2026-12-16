@@ -721,7 +721,7 @@ async fn read_legacy_sqlite(
                         } else {
                             content_hash
                         },
-                        bytes: usize::try_from(bytes).unwrap_or_else(|_| content.len()),
+                        bytes: usize::try_from(bytes).unwrap_or(content.len()),
                         content,
                     });
             }
@@ -1118,7 +1118,7 @@ mod tests {
                 updated_at: 1000,
             })
             .await?;
-            db.record_history_at("20261001", Format::Md, "旧库历史", 1024 * 1024, 1700000000000, 0)
+            db.record_history_at("20261001", Format::Md, "旧库历史", 1700000000000, 0)
                 .await?;
             db.close().await;
             Ok(())

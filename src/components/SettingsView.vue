@@ -8,6 +8,7 @@ import {
   PhDatabase,
   PhDownloadSimple,
   PhFloppyDisk,
+  PhFolderOpen,
   PhGlobe,
   PhHardDrives,
   PhMinus,
@@ -31,7 +32,14 @@ import { createDialogMotion } from '../lib/dialogMotion'
 import ModelPicker from './ModelPicker.vue'
 import CliModelPicker from './CliModelPicker.vue'
 import SettingHint from './SettingHint.vue'
-import { APPEARANCE_SCALES, DEFAULT_APPEARANCE_SCALE, DEFAULT_MODULE_TOOLS_MODE } from '../lib/useAppearance'
+import {
+  APPEARANCE_FONT_FAMILIES,
+  APPEARANCE_SCALES,
+  DEFAULT_APPEARANCE_SCALE,
+  DEFAULT_FONT_FAMILY,
+  DEFAULT_MODULE_TOOLS_MODE,
+  resolveFontFamilyStack,
+} from '../lib/useAppearance'
 import DatabaseSettings from './DatabaseSettings.vue'
 import AppSelect from './AppSelect.vue'
 import UpdateSettings from './UpdateSettings.vue'
@@ -237,6 +245,7 @@ const navigation = [
 }[]
 const activeSection = ref<GlobalSettingsSection>('appearance')
 const exportingAll = ref(false)
+const openingStorageDir = ref(false)
 const exportDialog = ref<HTMLDialogElement>()
 const exportMotion = createDialogMotion(() => exportDialog.value)
 const exportChoices = ref({
@@ -256,6 +265,22 @@ watchToast(
     dismissOnClear: true,
   },
 )
+
+async function openStorageDirectory() {
+  if (busy.value || openingStorageDir.value) return
+  if (!isTauri()) {
+    pushMessage({ tone: 'info', text: '请在桌面应用中打开数据存储位置。' })
+    return
+  }
+  openingStorageDir.value = true
+  try {
+    await databaseApi.openDirectory()
+  } catch (cause) {
+    pushMessage({ tone: 'error', text: `打开数据存储位置失败：${String(cause)}` })
+  } finally {
+    openingStorageDir.value = false
+  }
+}
 
 function openExportDialog() {
   if (busy.value || exportingAll.value) return
@@ -414,7 +439,6 @@ async function confirmLegacyImport() {
     await legacyImportMotion.close()
     legacyPreview.value = null
     emit('restored')
-    await databaseForm.value?.refreshStorageStats()
 
     const parts: string[] = []
     if (legacyImportOptions.value.includeJournals) {
@@ -495,6 +519,17 @@ const MODULE_TOOLS_OPTIONS = [
   { id: 'floating', label: '悬浮显示' },
   { id: 'header', label: '标题栏收起' },
 ] as const
+
+const FONT_FAMILY_OPTIONS = APPEARANCE_FONT_FAMILIES.map((item) => ({
+  value: item.id,
+  label: item.label,
+  detail: item.detail,
+}))
+const activeFontOption = computed(
+  () =>
+    APPEARANCE_FONT_FAMILIES.find((item) => item.id === (draft.value.appearance.fontFamily ?? DEFAULT_FONT_FAMILY)) ??
+    APPEARANCE_FONT_FAMILIES[0],
+)
 function onScaleKeydown(event: KeyboardEvent) {
   if (busy.value) return
   if (event.key === 'ArrowDown' || event.key === 'ArrowLeft') {
@@ -815,6 +850,24 @@ async function testConnection(provider: AiProvider) {
                     </div>
                   </div>
                 </div>
+                <div class="settings-form-item">
+                  <div class="settings-form-label">
+                    <label for="appearance-font-family">界面字体</label>
+                    <SettingHint
+                      text="支持系统默认、常见 macOS / Windows 字体以及 JetBrains Mono，保存后应用到整个 App。"
+                    />
+                  </div>
+                  <div class="settings-form-control">
+                    <AppSelect
+                      id="appearance-font-family"
+                      :model-value="draft.appearance.fontFamily ?? DEFAULT_FONT_FAMILY"
+                      :options="FONT_FAMILY_OPTIONS"
+                      :disabled="busy"
+                      aria-label="界面字体"
+                      @update:model-value="draft.appearance.fontFamily = $event as typeof draft.appearance.fontFamily"
+                    />
+                  </div>
+                </div>
                 <div class="settings-form-item is-full is-top">
                   <div class="settings-form-label">
                     <span>字体预览</span>
@@ -824,10 +877,11 @@ async function testConnection(provider: AiProvider) {
                       class="appearance-preview"
                       :style="{
                         '--preview-font-unit': `calc(var(--fluid-font-unit) * ${draft.appearance.scale / 100})`,
+                        '--preview-font-family': resolveFontFamilyStack(draft.appearance.fontFamily),
                       }"
                     >
-                      <span>字体预览 · {{ draft.appearance.scale }}%</span>
-                      <strong>每一天，一份工作记录</strong>
+                      <span>字体预览 · {{ activeFontOption.label }} · {{ draft.appearance.scale }}%</span>
+                      <strong>每一天，一份工作记录 · JetBrains Mono / 2026</strong>
                       <p>记录今天的进展，让明天的工作更从容。</p>
                     </div>
                   </div>
@@ -854,6 +908,29 @@ async function testConnection(provider: AiProvider) {
                 </div>
               </div>
               <div class="settings-form-grid">
+                <div class="settings-form-item">
+                  <div class="settings-form-label">
+                    <span>数据存储位置</span>
+                    <SettingHint
+                      text="在系统文件管理器中打开当前 SQLite 数据库所在文件夹，方便查看、手动备份或迁移。"
+                    />
+                  </div>
+                  <div class="settings-form-control-inline">
+                    <button
+                      id="open-sqlite-directory-button"
+                      type="button"
+                      class="settings-action-button"
+                      :disabled="busy || exportingAll || inspectingLegacy || importingLegacy || openingStorageDir"
+                      @click="openStorageDirectory"
+                    >
+                      <PhFolderOpen :size="15" aria-hidden="true" />
+                      <span>{{ openingStorageDir ? '正在打开…' : '打开数据存储位置' }}</span>
+                    </button>
+                    <p v-if="sqliteDisplayPath || defaultSqlitePath" class="field-hint">
+                      {{ sqliteDisplayPath || defaultSqlitePath }}
+                    </p>
+                  </div>
+                </div>
                 <div class="settings-form-item">
                   <div class="settings-form-label">
                     <span>导出数据</span>

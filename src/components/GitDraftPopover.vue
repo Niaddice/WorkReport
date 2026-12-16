@@ -625,7 +625,7 @@ onBeforeUnmount(() => {
 
 .repo-dropdown-trigger:hover:not(:disabled),
 .repo-dropdown-trigger.is-open {
-  border-color: var(--skin-accent);
+  border-color: transparent;
   background: var(--skin-surface);
 }
 
@@ -799,7 +799,7 @@ onBeforeUnmount(() => {
 }
 
 .mode-option-label.is-selected {
-  border-color: var(--skin-accent);
+  border-color: transparent;
   background: var(--skin-accent-soft);
 }
 
@@ -864,7 +864,7 @@ onBeforeUnmount(() => {
 }
 
 .custom-prompt-input:focus {
-  border-color: var(--skin-accent);
+  border-color: transparent;
 }
 
 .popover-footer {
@@ -939,13 +939,13 @@ onBeforeUnmount(() => {
 }
 
 .popover-btn-direct {
-  border: 1px solid var(--skin-accent-border, var(--skin-accent));
+  border: 0;
   background: var(--skin-accent-soft);
   color: var(--skin-accent);
 }
 
 .popover-btn-direct:hover:not(:disabled) {
-  border-color: var(--skin-accent);
+  border-color: transparent;
   background: var(--skin-subtle);
 }
 
@@ -955,7 +955,7 @@ onBeforeUnmount(() => {
 }
 
 .popover-btn-primary {
-  border: 1px solid var(--skin-accent);
+  border: 0;
   background: var(--skin-accent);
   color: var(--skin-on-accent, #ffffff);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);

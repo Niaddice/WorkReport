@@ -2,7 +2,7 @@ import { computed, ref, shallowRef } from 'vue'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import type { Update } from '@tauri-apps/plugin-updater'
 import { version } from '../../package.json'
-import { dismissMessage, pushMessage } from './messages'
+import { dismissMessage, pushMessage, watchToast } from './messages'
 
 export const UPDATE_DOWNLOAD_URL = 'https://github.com/Niaddice/WorkReport/releases/latest'
 export const DEV_DOWNLOAD_URL = 'https://github.com/Niaddice/WorkReport/releases'
@@ -218,7 +218,8 @@ export function useUpdater(options: { beforeInstall: () => Promise<boolean> }) {
       status.value = update ? 'available' : 'error'
       error.value = updateFailure(cause, '暂时无法获取更新信息，请检查网络或稍后重试。')
       manualDownloadAvailable.value = true
-      notifyManualDownload(manual, `${error.value}也可打开下载页面手动下载更新。`)
+      const reason = /[。！？.!?]$/.test(error.value) ? error.value : `${error.value}。`
+      notifyManualDownload(manual, `${reason}也可打开下载页面手动下载更新。`)
     }
   }
 
@@ -328,3 +329,18 @@ export function useUpdater(options: { beforeInstall: () => Promise<boolean> }) {
 }
 
 export type AppUpdater = ReturnType<typeof useUpdater>
+
+/** 当无法转为手动下载引导时，把其余更新错误同步为错误 Toast。 */
+export function watchUpdaterErrorToast(getUpdater: () => AppUpdater | undefined) {
+  watchToast(
+    () => {
+      const updater = getUpdater()
+      return updater?.manualDownloadAvailable?.value ? '' : (updater?.error?.value ?? '')
+    },
+    (text) => ({ tone: 'error', text }),
+    {
+      immediate: true,
+      dismissOnClear: true,
+    },
+  )
+}

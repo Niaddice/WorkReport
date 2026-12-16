@@ -350,7 +350,7 @@ function onKeydown(event: KeyboardEvent) {
 }
 
 .shortcuts-search-input:focus {
-  border-color: var(--skin-accent);
+  border-color: transparent;
   box-shadow: 0 0 0 2px var(--skin-accent-soft);
 }
 
@@ -405,7 +405,7 @@ function onKeydown(event: KeyboardEvent) {
 }
 
 .category-tab-btn.is-active {
-  border-color: var(--skin-accent);
+  border-color: transparent;
   background: var(--skin-accent-soft);
   color: var(--skin-accent);
   font-weight: 500;
@@ -464,7 +464,7 @@ function onKeydown(event: KeyboardEvent) {
 }
 
 .shortcut-card:hover {
-  border-color: var(--skin-accent);
+  border-color: transparent;
   background: var(--skin-accent-soft);
 }
 

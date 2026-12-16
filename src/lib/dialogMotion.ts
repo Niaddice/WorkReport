@@ -6,6 +6,7 @@ export function createDialogMotion(getDialog: () => HTMLDialogElement | null | u
   let revision = 0
   let closeTimer: ReturnType<typeof setTimeout> | undefined
   let activeDialog: HTMLDialogElement | undefined
+  let openedByPointer = false
   let pendingClose:
     { dialog: HTMLDialogElement; promise: Promise<boolean>; resolve: (closed: boolean) => void } | undefined
 
@@ -30,6 +31,7 @@ export function createDialogMotion(getDialog: () => HTMLDialogElement | null | u
     activeDialog = dialog
     dialog.classList.remove('is-closing')
     if (!dialog.open) {
+      openedByPointer = surface.isPointerTriggered()
       surface.captureOpening(dialog)
       dialog.classList.remove('has-window-motion')
       dialog.showModal()
@@ -64,7 +66,20 @@ export function createDialogMotion(getDialog: () => HTMLDialogElement | null | u
       closeTimer = undefined
       pendingClose = undefined
       dialog.classList.remove('is-closing')
+      const blurOnRestore = openedByPointer
+      openedByPointer = false
       if (dialog.open) dialog.close()
+      if (blurOnRestore) {
+        const restored = dialog.ownerDocument.activeElement
+        if (
+          restored &&
+          restored !== dialog.ownerDocument.body &&
+          typeof (restored as HTMLElement).blur === 'function' &&
+          !restored.matches?.('input, textarea, select, [contenteditable="true"], [contenteditable=""]')
+        ) {
+          ;(restored as HTMLElement).blur()
+        }
+      }
       dialog.classList.remove('has-window-motion')
       resolveClose(true)
     }

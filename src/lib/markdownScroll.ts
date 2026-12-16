@@ -68,23 +68,6 @@ export function markdownPreviewScrollTop(
   return clamp(before.top + fraction * (after.top - before.top), maximum)
 }
 
-/** 收集预览段落与原文行号的对应位置，供两个方向共用。 */
-export function markdownScrollAnchors(body: HTMLElement, content: string): MarkdownScrollAnchor[] {
-  const bounds = body.getBoundingClientRect()
-  const totalLines = content.replace(/\r\n?/g, '\n').split('\n').length
-  const points = new Map<number, number>([[0, 0]])
-  for (const block of body.querySelectorAll<HTMLElement>('.markdown-source-block')) {
-    const line = Number(block.dataset.sourceLine)
-    const end = Number(block.dataset.sourceEnd)
-    if (!Number.isFinite(line) || !Number.isFinite(end) || line < 0 || end <= line || end > totalLines) continue
-    const rect = block.getBoundingClientRect()
-    points.set(line, Math.max(0, rect.top - bounds.top))
-    points.set(end, Math.max(0, rect.bottom - bounds.top))
-  }
-  points.set(totalLines, Math.max(body.scrollHeight, bounds.height, ...points.values()))
-  return Array.from(points, ([line, top]) => ({ line, top })).sort((left, right) => left.line - right.line)
-}
-
 /** 从预览位置反推原文行；无法测量时使用滚动比例。 */
 export function markdownPreviewScrollPosition(
   element: HTMLElement,

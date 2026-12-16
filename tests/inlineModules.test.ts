@@ -243,7 +243,7 @@ describe('inline modules', () => {
     value.ai.summaryResult.value = '已合并的总结'
     value.ai.summaryMode.value = 'direct'
     await nextTick()
-    expect(wrapper.text()).toContain('已合并的总结')
+    expect(wrapper.get<HTMLTextAreaElement>('.summary-editor-input').element.value).toContain('已合并的总结')
     // 复制与总结按钮共用日期行，文本区使用下方全部宽度。
     expect(wrapper.find('.summary-copy-icon').exists()).toBe(true)
     expect(wrapper.find('.summary-result .summary-result-actions').exists()).toBe(false)

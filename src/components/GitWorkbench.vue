@@ -2052,12 +2052,12 @@ input {
 }
 .primary-button {
   background: var(--skin-accent-fill);
-  border-color: var(--skin-accent-fill);
+  border-color: transparent;
   color: var(--skin-on-accent);
 }
 .primary-button:hover:not(:disabled) {
   background: var(--skin-accent-fill-hover);
-  border-color: var(--skin-accent-fill-hover);
+  border-color: transparent;
   color: var(--skin-on-accent);
 }
 .workbench-split {

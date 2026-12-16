@@ -1,4 +1,4 @@
-import { getCurrentScope, onScopeDispose, readonly, ref, watch } from 'vue'
+import { getCurrentScope, onScopeDispose, ref, watch } from 'vue'
 
 export type MessageTone = 'info' | 'success' | 'warning' | 'error'
 
@@ -133,13 +133,4 @@ export function watchToast(
   }
   if (getCurrentScope()) onScopeDispose(dispose)
   return dispose
-}
-
-export function useMessages() {
-  return {
-    messages: readonly(messages),
-    pushMessage,
-    dismissMessage,
-    clearMessages,
-  }
 }

@@ -56,8 +56,20 @@ describe('appearance settings', () => {
     vi.mocked(invoke).mockResolvedValueOnce({ scale: 100, moduleToolsMode: 'invalid' })
     await appearance.reload()
     expect(appearance.moduleToolsMode.value).toBe('header')
-    appearance.acceptSaved({ scale: 100, rail: 'right', moduleToolsMode: 'floating' })
+    appearance.acceptSaved({ scale: 100, rail: 'right', moduleToolsMode: 'floating', fontFamily: 'jetbrains-mono' })
     expect(appearance.moduleToolsMode.value).toBe('floating')
+    expect(appearance.fontFamily.value).toBe('jetbrains-mono')
+  })
+
+  it('defaults fontFamily to system and validates common OS fonts plus JetBrains Mono', async () => {
+    const appearance = useAppearance()
+    expect(appearance.fontFamily.value).toBe('system')
+    vi.mocked(invoke).mockResolvedValueOnce({ scale: 100, fontFamily: 'jetbrains-mono' })
+    await appearance.load()
+    expect(appearance.fontFamily.value).toBe('jetbrains-mono')
+    vi.mocked(invoke).mockResolvedValueOnce({ scale: 100, fontFamily: 'unknown-font' })
+    await appearance.reload()
+    expect(appearance.fontFamily.value).toBe('system')
   })
 
   it('reloads the scale saved in another workspace', async () => {

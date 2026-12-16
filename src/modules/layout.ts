@@ -1,4 +1,4 @@
-import { DEFAULT_SKIN, SKINS, type SkinId } from '../lib/skins'
+import { DEFAULT_SKIN, normalizeSkinId, type SkinId } from '../lib/skins'
 import {
   MAX_MODULES,
   isModuleId,
@@ -31,13 +31,19 @@ const DEFAULT_SPLIT_RATIO = 0.5
 /** 归一化新布局时的递归深度上限；合法布局最多 MAX_MODULES 个叶子，远达不到该深度。 */
 const MAX_LAYOUT_DEPTH = MAX_MODULES
 
-/** 新工作空间默认左右分栏：日历在左、日报在右。 */
+/** 新工作空间默认布局：左侧上下分栏（概览在上、日历在下），右侧为日报编辑。 */
 export const DEFAULT_UI_PREFERENCES: UiPreferences = {
   layout: {
     type: 'split',
     direction: 'row',
-    ratio: DEFAULT_SPLIT_RATIO,
-    first: { type: 'leaf', id: 'calendar' },
+    ratio: 0.4574707805071315,
+    first: {
+      type: 'split',
+      direction: 'column',
+      ratio: 0.5,
+      first: { type: 'leaf', id: 'overview' },
+      second: { type: 'leaf', id: 'calendar' },
+    },
     second: { type: 'leaf', id: 'editor' },
   },
   skin: DEFAULT_SKIN,
@@ -74,7 +80,7 @@ export function cloneUiPreferences(value: UiPreferences): UiPreferences {
 }
 
 function normalizeSkin(value: unknown): SkinId {
-  return SKINS.find((skin) => skin.id === value)?.id ?? DEFAULT_SKIN
+  return normalizeSkinId(value)
 }
 
 function layoutHasModule(layout: Layout, id: ModuleId): boolean {

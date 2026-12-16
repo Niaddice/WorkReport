@@ -11,7 +11,9 @@ import {
   PhFileText,
   PhCopy,
   PhCheck,
+  PhEye,
   PhListChecks,
+  PhPencilSimple,
   PhSparkle,
   PhFileText as PhMergeDoc,
   PhMicrosoftExcelLogo,
@@ -56,6 +58,7 @@ const props = defineProps<{
   excelError: string
   canDirectOrganize?: boolean
   canSwitchMerged?: boolean
+  editable?: boolean
   /** 合并到总结标题栏和浮动下拉中的附加操作。 */
   additionalTools?: PanelToolItem[]
 }>()
@@ -66,6 +69,7 @@ const emit = defineEmits<{
   switchMerged: []
   configureAi: []
   export: [format: FileFormat]
+  'update:result': [value: string]
   excel: []
   excelUnavailable: []
   cancelExcel: []
@@ -80,6 +84,7 @@ const excelConfirmation = ref<HTMLDialogElement>()
 const excelConfirmationMotion = createDialogMotion(() => excelConfirmation.value)
 const excelConfirming = ref(false)
 const copied = ref(false)
+const editingMarkdown = ref(false)
 type MenuKind = 'export'
 const activeMenu = ref<MenuKind | null>(null)
 const exportMenuOpen = computed(() => activeMenu.value === 'export')
@@ -93,6 +98,24 @@ const summaryActionDisabled = computed(
 const exportDisabled = computed(
   () => props.generating || props.outputLoading || props.outputExporting || excelBusy.value || !props.result.trim(),
 )
+const canEditResult = computed(() => Boolean(props.editable) && !props.generating && !props.preparing && props.prepared)
+const showEditor = computed(
+  () => canEditResult.value && (editingMarkdown.value || props.mode === 'direct' || !props.result),
+)
+watch([() => props.generating, () => props.mode], ([generating, mode]) => {
+  if (generating || mode === 'direct') editingMarkdown.value = false
+})
+function toggleEditMarkdown() {
+  if (!canEditResult.value) return
+  editingMarkdown.value = !editingMarkdown.value
+}
+function startEditMarkdown() {
+  if (!canEditResult.value) return
+  editingMarkdown.value = true
+}
+function onResultInput(event: Event) {
+  emit('update:result', (event.target as HTMLTextAreaElement).value)
+}
 const rendered = computed(() =>
   DOMPurify.sanitize(marked.parse(props.result, { async: false }) as string, {
     FORBID_TAGS: ['img', 'style', 'input', 'a'],
@@ -192,7 +215,7 @@ function onMenuKeydown(kind: MenuKind, event: KeyboardEvent) {
   items[next]?.focus()
 }
 function exportAs(format: FileFormat) {
-  closeMenu(true)
+  closeMenu()
   emit('export', format)
 }
 function requestAiSummary() {
@@ -315,6 +338,15 @@ if (props.inline) {
         onClick: () => emit('switchMerged'),
       })
     }
+    if (props.result && props.mode === 'ai' && canEditResult.value) {
+      items.push({
+        id: 'summary-edit-toggle',
+        label: editingMarkdown.value ? '预览排版' : '编辑总结',
+        icon: editingMarkdown.value ? PhEye : PhPencilSimple,
+        active: editingMarkdown.value,
+        onClick: () => toggleEditMarkdown(),
+      })
+    }
     if (props.result) {
       items.push(
         {
@@ -373,6 +405,19 @@ if (props.inline) {
           role="group"
           aria-label="总结操作"
         >
+          <button
+            v-if="result && mode === 'ai' && canEditResult"
+            type="button"
+            class="summary-result-icon summary-edit-icon"
+            :class="{ 'is-active': editingMarkdown }"
+            :title="editingMarkdown ? '预览排版' : '编辑总结'"
+            :aria-label="editingMarkdown ? '预览排版' : '编辑总结'"
+            :aria-pressed="editingMarkdown"
+            @click="toggleEditMarkdown"
+          >
+            <PhEye v-if="editingMarkdown" :size="14" aria-hidden="true" />
+            <PhPencilSimple v-else :size="14" aria-hidden="true" />
+          </button>
           <button
             v-if="result"
             type="button"
@@ -510,8 +555,24 @@ if (props.inline) {
               </p>
             </section>
           </div>
+          <textarea
+            v-else-if="showEditor"
+            key="editor"
+            class="summary-editor-input"
+            :value="result"
+            aria-label="总结内容编辑"
+            placeholder="暂无总结内容，可直接输入总结，或点击右上角「总结」由 AI 生成"
+            @input="onResultInput"
+          />
           <pre v-else-if="result && mode === 'direct'" key="direct" class="summary-plain">{{ result }}</pre>
-          <div v-else-if="result" key="result" class="summary-markdown" v-html="rendered"></div>
+          <div
+            v-else-if="result"
+            key="result"
+            class="summary-markdown"
+            :title="canEditResult ? '双击编辑总结内容' : undefined"
+            @dblclick="startEditMarkdown"
+            v-html="rendered"
+          ></div>
           <div v-else-if="!prepared" key="prepare" class="summary-empty">
             <template v-if="preparing">正在读取所选日报原文…</template>
           </div>

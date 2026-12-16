@@ -381,4 +381,18 @@ describe('desktop updates', () => {
     expect(updater.manualDownloadAvailable.value).toBe(false)
     expect(messages.value[0]?.tone).toBe('success')
   })
+
+  it('shows a single well-punctuated fallback toast without duplicating error toasts when UpdateSettings is mounted', async () => {
+    const { updater } = fixture()
+    const wrapper = mount(UpdateSettings, { props: { updater } })
+    try {
+      native.invoke.mockRejectedValueOnce('无法读取已发布版本')
+      await updater.checkForUpdates(false)
+      expect(messages.value).toHaveLength(1)
+      expect(messages.value[0]?.tone).toBe('warning')
+      expect(messages.value[0]?.text).toContain('无法读取已发布版本。也可打开下载页面手动下载更新。')
+    } finally {
+      wrapper.unmount()
+    }
+  })
 })

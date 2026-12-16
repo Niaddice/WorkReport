@@ -74,6 +74,17 @@ fn select_release(releases: &[PublishedRelease], channel: Channel) -> Option<&Pu
     releases.iter().find(|release| channel.matches(release))
 }
 
+fn classify_releases_http_error(status: reqwest::StatusCode, rate_limit_remaining: Option<&str>) -> String {
+    let rate_limited = matches!(status.as_u16(), 403 | 429) && rate_limit_remaining == Some("0");
+    if rate_limited {
+        return "GitHub 接口请求受限，请稍后重试。".into();
+    }
+    if matches!(status.as_u16(), 401 | 403 | 404) {
+        return "无法读取已发布版本，请确认仓库已公开或登录 GitHub 后前往下载页面。".into();
+    }
+    format!("无法读取已发布版本（HTTP {}）。", status.as_u16())
+}
+
 async fn published_release(channel: Channel) -> Result<Option<PublishedRelease>, String> {
     let client = crate::network::client()?
         .timeout(Duration::from_secs(10))
@@ -82,11 +93,23 @@ async fn published_release(channel: Channel) -> Result<Option<PublishedRelease>,
         .build()
         .map_err(|_| "无法连接更新服务")?;
     for page in 1..=10 {
-        let releases = client.get(format!("{RELEASES_API}?per_page=100&page={page}"))
+        let response = client
+            .get(format!("{RELEASES_API}?per_page=100&page={page}"))
             .header(reqwest::header::ACCEPT, "application/vnd.github+json")
-            .send().await.map_err(|_| "无法连接更新服务")?
-            .error_for_status().map_err(|_| "无法读取已发布版本")?
-            .json::<Vec<PublishedRelease>>().await.map_err(|_| "无法读取已发布版本的附件")?;
+            .send()
+            .await
+            .map_err(|_| "无法连接更新服务")?;
+        if !response.status().is_success() {
+            let remaining = response
+                .headers()
+                .get("x-ratelimit-remaining")
+                .and_then(|value| value.to_str().ok());
+            return Err(classify_releases_http_error(response.status(), remaining));
+        }
+        let releases = response
+            .json::<Vec<PublishedRelease>>()
+            .await
+            .map_err(|_| "无法读取已发布版本的附件")?;
         if let Some(release) = select_release(&releases, channel) {
             return Ok(Some(release.clone()));
         }
@@ -208,5 +231,12 @@ mod tests {
         release.tag_name = "dev/v0.9.0".into();
         assert_eq!(release.url(true).unwrap().as_str(), "https://github.com/Niaddice/WorkReport/releases/download/dev%2Fv0.9.0/latest.json");
         assert_eq!(release.url(false).unwrap().as_str(), "https://github.com/Niaddice/WorkReport/releases/tag/dev%2Fv0.9.0");
+    }
+
+    #[test]
+    fn classifies_rate_limit_private_repo_and_other_http_errors() {
+        assert!(classify_releases_http_error(reqwest::StatusCode::FORBIDDEN, Some("0")).contains("限"));
+        assert!(classify_releases_http_error(reqwest::StatusCode::NOT_FOUND, None).contains("公开"));
+        assert!(classify_releases_http_error(reqwest::StatusCode::BAD_GATEWAY, None).contains("502"));
     }
 }

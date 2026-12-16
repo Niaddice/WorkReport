@@ -41,7 +41,7 @@ const initialLayout = {
     first: leaf('calendar'),
     second: leaf('editor'),
   },
-  skin: 'default',
+  skin: 'islands-light',
 }
 
 function commandResult(command: string): unknown {
@@ -997,7 +997,9 @@ describe('modular home integration', () => {
       await day(end).trigger('pointerenter')
       window.dispatchEvent(new Event('pointerup'))
       await flushPromises()
-      expect(wrapper.get('.summary-module .summary-result').text()).toContain('完成范围内的任务')
+      expect(wrapper.get<HTMLTextAreaElement>('.summary-module .summary-editor-input').element.value).toContain(
+        '完成范围内的任务',
+      )
       expect(wrapper.get('.summary-module .summary-export-icon').attributes('disabled')).toBeUndefined()
       wrapper.getComponent(AiSummaryDialog).vm.$emit('export', 'md')
       await flushPromises()
@@ -1357,8 +1359,7 @@ describe('modular home integration', () => {
         else storedSummaries.push(args.record)
         return args.record
       }
-      if (command === 'get_summary_storage_stats')
-        return { usedBytes: 256, limitBytes: 100 * 1024 * 1024, count: storedSummaries.length, nearLimit: false }
+      if (command === 'get_summary_storage_stats') return { usedBytes: 256, count: storedSummaries.length }
       return commandResult(command)
     })
 
@@ -1478,9 +1479,10 @@ describe('modular home integration', () => {
         expect(summary.find('.summary-result').text()).toContain('框选 AI 总结结果')
       } else {
         expect(requests).toHaveLength(0)
-        expect(summary.find('.summary-result').text()).toContain('完成选中任务 A')
-        expect(summary.find('.summary-result').text()).toContain('完成选中任务 B')
-        expect(summary.find('.summary-result').text()).not.toContain('未选中内容')
+        const editedValue = summary.get<HTMLTextAreaElement>('.summary-editor-input').element.value
+        expect(editedValue).toContain('完成选中任务 A')
+        expect(editedValue).toContain('完成选中任务 B')
+        expect(editedValue).not.toContain('未选中内容')
       }
       wrapper.unmount()
     },
@@ -1620,6 +1622,7 @@ describe('modular home integration', () => {
           scale: 110,
           rail: 'right',
           moduleToolsMode: 'header',
+          fontFamily: 'system',
         },
       }),
     })
@@ -1832,16 +1835,29 @@ describe('rail side preference', () => {
     wrapper.unmount()
   })
 
-  it('toggles Islands Dark/Light themes from the main toolbar', async () => {
+  it('toggles Light/Dark modes within the active skin family from the main toolbar', async () => {
     const wrapper = await openDemoWorkspace()
     try {
       expect(wrapper.find('[aria-label="切换紧凑模式"]').exists()).toBe(false)
+      expect(document.documentElement.dataset.skin).toBe('islands-light')
       await wrapper.get('[aria-label="切换明暗主题"]').trigger('click')
       await flushPromises()
       expect(document.documentElement.dataset.skin).toBe('islands-dark')
       await wrapper.get('[aria-label="切换明暗主题"]').trigger('click')
       await flushPromises()
       expect(document.documentElement.dataset.skin).toBe('islands-light')
+
+      await wrapper.get('.app-rail [aria-label="切换皮肤"]').trigger('click')
+      await flushPromises()
+      await wrapper.get('.skin-card[data-skin-id="frosted-glass"]').trigger('click')
+      await flushPromises()
+      expect(document.documentElement.dataset.skin).toBe('frosted-glass')
+      await wrapper.get('[aria-label="切换明暗主题"]').trigger('click')
+      await flushPromises()
+      expect(document.documentElement.dataset.skin).toBe('frosted-glass-dark')
+      await wrapper.get('[aria-label="切换明暗主题"]').trigger('click')
+      await flushPromises()
+      expect(document.documentElement.dataset.skin).toBe('frosted-glass')
     } finally {
       wrapper.unmount()
     }

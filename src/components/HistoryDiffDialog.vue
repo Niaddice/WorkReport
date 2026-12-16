@@ -592,7 +592,7 @@ onBeforeUnmount(() => {
 }
 
 .target-select:focus {
-  border-color: var(--skin-accent);
+  border-color: transparent;
 }
 
 .select-caret {
@@ -811,7 +811,7 @@ onBeforeUnmount(() => {
 .btn.primary {
   background: var(--skin-accent);
   color: var(--skin-on-accent, #ffffff);
-  border-color: var(--skin-accent);
+  border-color: transparent;
 }
 
 .btn.primary:hover:not(:disabled) {
@@ -821,7 +821,7 @@ onBeforeUnmount(() => {
 .btn.danger {
   background: var(--skin-danger);
   color: var(--skin-on-solid, #ffffff);
-  border-color: var(--skin-danger);
+  border-color: transparent;
 }
 
 .btn.subtle {
@@ -843,7 +843,7 @@ onBeforeUnmount(() => {
   padding: 4px 10px;
   border-radius: 6px;
   background: var(--skin-surface);
-  border: 1px solid var(--skin-danger);
+  border: 0;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
   animation: fadeIn 120ms ease;
 }

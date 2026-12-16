@@ -2,21 +2,13 @@
 import { computed } from 'vue'
 import dayjs from 'dayjs'
 import { PhArrowClockwise, PhDownloadSimple } from '@phosphor-icons/vue'
-import { UPDATE_CHANNEL_OPTIONS, type AppUpdater } from '../lib/useUpdater'
-import { watchToast } from '../lib/messages'
+import { UPDATE_CHANNEL_OPTIONS, watchUpdaterErrorToast, type AppUpdater } from '../lib/useUpdater'
 import AppSelect from './AppSelect.vue'
 import SettingHint from './SettingHint.vue'
 import UpdateDownloadFallback from './UpdateDownloadFallback.vue'
 
 const props = defineProps<{ updater: AppUpdater }>()
-watchToast(
-  () => props.updater?.error?.value ?? '',
-  (text) => ({ tone: 'error', text }),
-  {
-    immediate: true,
-    dismissOnClear: true,
-  },
-)
+watchUpdaterErrorToast(() => props.updater)
 const statusText = computed(() => {
   const update = props.updater
   if (!update.supported) return '请在桌面 App 中检查更新'

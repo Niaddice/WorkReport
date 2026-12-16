@@ -97,7 +97,7 @@ describe('journal history routing', () => {
           return { ...DEFAULT_DATABASE_SETTINGS }
         case 'load_ui_preferences':
           return {
-            skin: 'default',
+            skin: 'islands-light',
             layout: {
               type: 'split',
               direction: 'row',
@@ -480,17 +480,17 @@ describe('layout preferences', () => {
       first: { type: 'leaf', id: 'editor' },
       second: { type: 'leaf', id: 'calendar' },
     }
-    expect(normalizeUiPreferences({ layout: tree, skin: 'default' })).toEqual({
+    expect(normalizeUiPreferences({ layout: tree, skin: 'islands-light' })).toEqual({
       layout: tree,
-      skin: 'default',
+      skin: 'islands-light',
     })
-    // 旧 schema 会迁移成树，不再以 columns/modules 出现在运行时模型中。
+    // 旧 schema 会迁移成树，不再以 columns/modules 出现在运行时模型中；已移除皮肤会回退默认皮肤。
     const migrated = normalizeUiPreferences({
       columns: 1,
       modules: [{ id: 'editor' }, { id: 'overview' }, { id: 'calendar' }],
       skin: 'default',
     })
-    expect(migrated.skin).toBe('default')
+    expect(migrated.skin).toBe('islands-light')
     expect(migrated.layout.type).toBe('split')
     expect(normalizeUiPreferences({ columns: 9, modules: 'broken', skin: 'neon' })).toEqual(DEFAULT_UI_PREFERENCES)
     expect(normalizeUiPreferences(null)).toEqual(DEFAULT_UI_PREFERENCES)
@@ -500,14 +500,14 @@ describe('layout preferences', () => {
 describe('skin dialog', () => {
   it('shows the available skins and emits the chosen one', async () => {
     const wrapper = mount(SkinDialog, {
-      props: { active: 'default' },
+      props: { active: 'islands-light' },
       global: { stubs: { teleport: true } },
       attachTo: document.body,
     })
 
     const cards = wrapper.findAll('.skin-card')
     expect(cards).toHaveLength(SKINS.length)
-    expect(cards[0]!.text()).toContain('默认')
+    expect(cards[0]!.text()).toContain('Islands Light')
     expect(cards[0]!.classes()).toContain('active')
 
     for (const skin of SKINS) {
@@ -518,10 +518,10 @@ describe('skin dialog', () => {
     }
     expect(wrapper.emitted('select')).toEqual(SKINS.map((skin) => [skin.id]))
 
-    await wrapper.setProps({ active: 'midnight' })
+    await wrapper.setProps({ active: 'frosted-glass-dark' })
     expect(wrapper.findAll('[aria-pressed="true"]')).toHaveLength(1)
-    expect(wrapper.get('[data-skin-id="midnight"]').attributes('aria-pressed')).toBe('true')
-    expect(wrapper.get('[data-skin-id="default"]').attributes('aria-pressed')).toBe('false')
+    expect(wrapper.get('[data-skin-id="frosted-glass-dark"]').attributes('aria-pressed')).toBe('true')
+    expect(wrapper.get('[data-skin-id="islands-light"]').attributes('aria-pressed')).toBe('false')
 
     wrapper.unmount()
   })

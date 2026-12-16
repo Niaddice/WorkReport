@@ -493,7 +493,7 @@ onBeforeUnmount(() => {
 }
 
 .search-input-row:focus-within {
-  border-color: var(--skin-accent);
+  border-color: transparent;
 }
 
 .search-input-icon {
@@ -577,12 +577,13 @@ onBeforeUnmount(() => {
 }
 
 .search-filter-pill:hover {
-  border-color: var(--skin-accent);
+  border-color: transparent;
+  background: var(--skin-subtle);
   color: var(--skin-text);
 }
 
 .search-filter-pill.is-active {
-  border-color: var(--skin-accent);
+  border-color: transparent;
   background: var(--skin-accent-soft);
   color: var(--skin-accent);
   font-weight: 600;
@@ -644,7 +645,7 @@ onBeforeUnmount(() => {
 .search-result-item:hover,
 .search-result-item.is-active {
   background: var(--skin-accent-soft);
-  border-color: color-mix(in srgb, var(--skin-accent) 32%, transparent);
+  border-color: transparent;
 }
 
 .search-item-icon {
