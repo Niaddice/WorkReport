@@ -647,16 +647,16 @@ onBeforeUnmount(() => {
         <p v-if="tooltip.loading" class="history-tooltip-note">正在读取版本内容…</p>
         <pre v-else class="history-tooltip-content">{{ tooltip.content || '（这个版本没有内容）' }}</pre>
       </div>
-    </Teleport>
 
-    <HistoryDiffDialog
-      ref="diffDialog"
-      :base-version="diffBaseVersion"
-      :available-versions="versions.filter((v) => v.date === diffBaseVersion?.date)"
-      :current-draft-content="diffTargetContent"
-      :read-content="readContent"
-      @restore="handleRestoreFromDiff"
-      @copy="handleCopyContent"
-    />
+      <HistoryDiffDialog
+        ref="diffDialog"
+        :base-version="diffBaseVersion"
+        :available-versions="versions.filter((v) => v.date === diffBaseVersion?.date)"
+        :current-draft-content="diffTargetContent"
+        :read-content="readContent"
+        @restore="handleRestoreFromDiff"
+        @copy="handleCopyContent"
+      />
+    </Teleport>
   </div>
 </template>

@@ -1042,7 +1042,9 @@ function changeEntryMenu({ event, entry }: { event: MouseEvent | KeyboardEvent; 
       @close="closeMenu"
       @choose="chooseMenu"
     />
-    <GitActionDialog ref="actionDialog" :busy="actionLoading" @confirm="handleActionDialogConfirm" />
+    <Teleport to="body">
+      <GitActionDialog ref="actionDialog" :busy="actionLoading" @confirm="handleActionDialogConfirm" />
+    </Teleport>
     <aside class="repository-sidebar" aria-label="Git 仓库列表">
       <div class="repository-sidebar-heading">
         <div class="repository-sidebar-title">

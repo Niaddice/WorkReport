@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount } from '@vue/test-utils'
+import { DOMWrapper, flushPromises, mount } from '@vue/test-utils'
 
 beforeAll(() => {
   HTMLDialogElement.prototype.showModal = function showModal(this: HTMLDialogElement) {
@@ -98,7 +98,8 @@ describe('Cloud backup (iCloud / WebDAV) in DatabaseSettings', () => {
       settings: cloneDatabaseSettings({ ...DEFAULT_DATABASE_SETTINGS, cloudBackupEnabled: true }),
     })
 
-    const dialogText = wrapper.get('.cloud-sync-dialog').text()
+    const dialog = new DOMWrapper(document.body).get('.cloud-sync-dialog')
+    const dialogText = dialog.text()
     expect(dialogText).toContain('检测到云端已有备份')
     expect(dialogText).toContain('本地备份日期')
     expect(dialogText).toContain('云端备份日期')
@@ -106,10 +107,7 @@ describe('Cloud backup (iCloud / WebDAV) in DatabaseSettings', () => {
     expect(dialogText).toContain('从云端覆盖本地')
     expect(dialogText).toContain('本地覆盖云端')
 
-    const restoreBtn = wrapper
-      .get('.cloud-sync-dialog')
-      .findAll('md-text-button')
-      .find((btn) => btn.text().includes('从云端覆盖本地'))!
+    const restoreBtn = dialog.findAll('md-text-button').find((btn) => btn.text().includes('从云端覆盖本地'))!
     await restoreBtn.trigger('click')
     await flushPromises()
 
@@ -223,11 +221,9 @@ describe('Cloud backup (iCloud / WebDAV) in DatabaseSettings', () => {
     await wrapper.get('#database-cloud-toggle').trigger('click')
     await flushPromises()
 
-    expect(wrapper.get('.cloud-sync-dialog').text()).toContain('Dropbox 中已存在数据库备份文件')
-    const uploadBtn = wrapper
-      .get('.cloud-sync-dialog')
-      .findAll('md-filled-button')
-      .find((btn) => btn.text().includes('本地覆盖云端'))!
+    const dialog = new DOMWrapper(document.body).get('.cloud-sync-dialog')
+    expect(dialog.text()).toContain('Dropbox 中已存在数据库备份文件')
+    const uploadBtn = dialog.findAll('md-filled-button').find((btn) => btn.text().includes('本地覆盖云端'))!
     await uploadBtn.trigger('click')
     await flushPromises()
 

@@ -31,6 +31,7 @@ import { flattenLayout } from '../src/modules/layout'
 import { DEFAULT_DATABASE_SETTINGS } from '../src/lib/database'
 import type { AppSettings } from '../src/lib/settingsDraft'
 import type { Document } from '../src/lib/workspace'
+import type { SummaryRecord } from '../src/lib/summary'
 
 const leaf = (id: string) => ({ type: 'leaf', id })
 const initialLayout = {
@@ -583,6 +584,11 @@ describe('modular home integration', () => {
         onChunk: expect.any(Object),
       })
       expect(wrapper.get('.summary-generation-result').text()).toContain('完成任务')
+      await wrapper.get('#summary-generation-dialog [aria-label="关闭 AI 总结"]').trigger('click')
+      await wrapper.get('.summary-close-confirm-ok').trigger('click')
+      await flushPromises()
+      expect(invoke.mock.calls.some(([command]) => command === 'save_summary')).toBe(false)
+      expect(wrapper.get<HTMLTextAreaElement>('.summary-editor-input').element.value).toContain('完成项目任务')
       expect(invoke.mock.calls.some(([command]) => command === 'save_workspace_settings')).toBe(false)
     } finally {
       wrapper.unmount()
@@ -655,6 +661,11 @@ describe('modular home integration', () => {
       await wrapper.get('.summary-configure-ai').trigger('click')
       await flushPromises()
       expect(wrapper.find('[aria-controls="settings-panel-ai"]').attributes('aria-current')).toBe('page')
+      await wrapper.get('#summary-generation-dialog[open] .dialog-stack-collapsed-close').trigger('click')
+      await flushPromises()
+      expect(
+        wrapper.find('#summary-generation-dialog[open] .summary-close-popover[data-anchor="header"]').exists(),
+      ).toBe(true)
     } finally {
       wrapper.unmount()
     }
@@ -720,6 +731,10 @@ describe('modular home integration', () => {
       expect(wrapper.get('.excel-preview-dialog[open]').attributes('data-dialog-stack-state')).toBe('collapsed')
       expect(wrapper.get('.excel-preview-dialog[open] .dialog-stack-collapsed-title').text()).toContain('Excel')
       expect(wrapper.get('.module-settings-dialog').attributes('data-dialog-stack-state')).toBe('active')
+      await wrapper.get('.excel-preview-dialog[open] .dialog-stack-collapsed-close').trigger('click')
+      await flushPromises()
+      expect(wrapper.find('.excel-preview-dialog[open]').exists()).toBe(false)
+      expect(wrapper.get('.module-settings-dialog').attributes('data-dialog-stack-state')).toBeUndefined()
     } finally {
       wrapper.unmount()
     }
@@ -1428,7 +1443,16 @@ describe('modular home integration', () => {
         { date: last.format('YYYYMMDD'), content: '完成选中任务 B' },
         { date: outside.format('YYYYMMDD'), content: '未选中内容，不应参与总结' },
       ].map((document) => ({ ...document, filename: `${document.date}.md`, format: 'md', revision: document.date }))
-      invoke.mockImplementation(async (command: string, args?: { date?: string }) => {
+      saveDialog.mockClear()
+      const pool: SummaryRecord[] = []
+      let failSave = true
+      invoke.mockImplementation(async (command: string, args?: { date?: string; record?: SummaryRecord }) => {
+        if (command === 'list_summaries') return [...pool]
+        if (command === 'save_summary' && args?.record) {
+          if (failSave) throw new Error('写入失败')
+          pool.push(args.record)
+          return args.record
+        }
         if (command === 'list_entries')
           return documents.map(({ date, filename, format }) => ({ date, filename, format }))
         if (command === 'read_entry') return documents.find((document) => document.date === args?.date)
@@ -1485,7 +1509,35 @@ describe('modular home integration', () => {
         expect(requests[0]![1].content).toContain('完成选中任务 A')
         expect(requests[0]![1].content).toContain('完成选中任务 B')
         expect(requests[0]![1].content).not.toContain('未选中内容')
-        expect(summary.get<HTMLTextAreaElement>('.summary-editor-input').element.value).toContain('框选 AI 总结结果')
+        const saves = () => invoke.mock.calls.filter(([command]) => command === 'save_summary')
+        const dialog = () => wrapper.get<HTMLDialogElement>('#summary-generation-dialog')
+        const editor = () => summary.get<HTMLTextAreaElement>('.summary-editor-input').element.value
+        expect(dialog().get('.summary-generation-result').text()).toContain('框选 AI 总结结果')
+        expect(editor()).toContain('完成选中任务 A')
+        expect(saves()).toHaveLength(0)
+        await dialog().get('.summary-confirm-result').trigger('click')
+        await flushPromises()
+        expect(dialog().element.open).toBe(true)
+        expect(dialog().get('.summary-generation-result').text()).toContain('框选 AI 总结结果')
+        expect(pool).toHaveLength(0)
+        expect(editor()).toContain('完成选中任务 A')
+
+        failSave = false
+        const confirm = dialog().get('.summary-confirm-result')
+        await Promise.all([confirm.trigger('click'), confirm.trigger('click')])
+        await flushPromises()
+        expect(saves()).toHaveLength(2)
+        expect(pool).toHaveLength(1)
+        expect(pool[0]).toMatchObject({
+          dates: [first.format('YYYYMMDD'), last.format('YYYYMMDD')],
+          mode: 'ai',
+          providerName: '测试 AI',
+          content: '# 框选 AI 总结结果',
+        })
+        expect(dialog().element.open).toBe(false)
+        expect(editor()).toContain('框选 AI 总结结果')
+        expect(summary.get('.summary-drawer-count').text()).toBe('1')
+        expect(saveDialog).not.toHaveBeenCalled()
       } else {
         expect(requests).toHaveLength(0)
         const editedValue = summary.get<HTMLTextAreaElement>('.summary-editor-input').element.value

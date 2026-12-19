@@ -24,6 +24,7 @@ import { createSurfaceMotion } from '../lib/surfaceMotion'
 import {
   activateDialogStackEntry,
   animateStackedDialogEnter,
+  animateStackedDialogLeave,
   beginLeavingDialogStackEntry,
   createDialogStackId,
   finishLeavingDialogStackEntry,
@@ -204,12 +205,12 @@ function enter(_element: Element, done: () => void) {
 }
 function leave(_element: Element, done: () => void) {
   beginLeavingDialogStackEntry(stackId)
-  if (panel.value) motion.leave(panel.value, done)
-  else done()
+  if (!panel.value) return done()
+  if (!animateStackedDialogLeave(panel.value, done)) motion.leave(panel.value, done)
 }
 function afterLeave() {
   if (props.visible) return
-  finishLeavingDialogStackEntry(stackId, layer.value, panel.value)
+  finishLeavingDialogStackEntry(stackId)
   displayedModule.value = null
   pendingAction.value = null
   leaveError.value = ''
@@ -424,6 +425,7 @@ async function confirmSave() {
       // 回到编辑界面，让用户修正标出的设置项。
       pendingAction.value = null
       await leaveDialog.value?.close()
+      activateDialogStackEntry(stackId)
       await nextTick()
       content.value?.focusInvalid?.()
       return

@@ -1,6 +1,12 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createDialogMotion } from '../src/lib/dialogMotion'
+import {
+  beginLeavingDialogStackEntry,
+  finishLeavingDialogStackEntry,
+  pushDialogStackEntry,
+  removeDialogStackEntry,
+} from '../src/lib/dialogStack'
 
 function mockDialog({ reduced = false, duration = '0.18s', animations = [] as { finished: Promise<unknown> }[] } = {}) {
   const classes = new Set<string>()
@@ -43,6 +49,52 @@ describe('native dialog motion', () => {
     motion.dispose()
     expect(dialog.close).toHaveBeenCalledTimes(1)
   })
+
+  it.each(['dialog', 'input'])(
+    'restores focus to the %s instead of the first close button on modal promotion',
+    (target) => {
+      const dialog = document.createElement('dialog')
+      dialog.tabIndex = -1
+      const close = document.createElement('button')
+      close.setAttribute('aria-label', '关闭 AI 总结')
+      const input = document.createElement('textarea')
+      dialog.append(close, input)
+      const settings = document.createElement('section')
+      document.body.append(dialog, settings)
+      // happy-dom 不模拟 :modal 和原生弹窗的首个控件自动聚焦。
+      const matches = dialog.matches.bind(dialog)
+      dialog.matches = (selector) => (selector === ':modal' ? dialog.open : matches(selector))
+      const showModal = dialog.showModal.bind(dialog)
+      dialog.showModal = vi.fn(() => {
+        showModal()
+        close.focus()
+      })
+      const motion = createDialogMotion(() => dialog)
+      try {
+        motion.open()
+        expect(dialog.classList.contains('is-stack-restored')).toBe(false)
+        pushDialogStackEntry({ id: 'settings', kind: 'layer', getElement: () => settings, getTitle: () => '设置' })
+        const backdrop = document.querySelector('.dialog-stack-backdrop.is-visible')
+        expect(backdrop).not.toBeNull()
+        beginLeavingDialogStackEntry('settings')
+        expect(dialog.dataset.dialogStackNonModal).toBe('true')
+        expect(document.querySelector('.dialog-stack-backdrop.is-visible')).toBe(backdrop)
+        if (target === 'input') input.focus()
+        finishLeavingDialogStackEntry('settings')
+        expect(dialog.showModal).toHaveBeenCalledTimes(2)
+        expect(dialog.classList.contains('is-stack-restored')).toBe(true)
+        expect(document.querySelector('.dialog-stack-backdrop.is-visible')).toBeNull()
+        expect(document.activeElement).toBe(target === 'input' ? input : dialog)
+        close.focus()
+        expect(document.activeElement).toBe(close)
+      } finally {
+        removeDialogStackEntry('settings')
+        motion.dispose()
+        dialog.remove()
+        settings.remove()
+      }
+    },
+  )
 
   it('keeps the modal open until its exit animation finishes', async () => {
     let finishAnimation!: () => void

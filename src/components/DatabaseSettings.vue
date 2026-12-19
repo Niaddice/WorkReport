@@ -649,7 +649,8 @@ defineExpose({ validate })
         </div>
       </template>
     </div>
-
+  </div>
+  <Teleport to="body">
     <dialog
       ref="syncDialog"
       tabindex="-1"
@@ -703,5 +704,5 @@ defineExpose({ validate })
         >
       </div>
     </dialog>
-  </div>
+  </Teleport>
 </template>

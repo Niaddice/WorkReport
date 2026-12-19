@@ -49,6 +49,7 @@ function createContext(overrides: Partial<ModuleContext> = {}): ModuleContext {
       summaryDates: ref(['20261122']),
       summaryScopeDates: ref(['20261122']),
       summaryResult: ref('当前未保存的合并总结内容'),
+      summaryPreview: ref(''),
       summaryError: ref(''),
       summaryMode: ref<'ai' | 'direct' | ''>('direct'),
     } as unknown as ModuleContext['ai'],

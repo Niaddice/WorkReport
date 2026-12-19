@@ -1385,6 +1385,8 @@ async function testConnection(provider: AiProvider) {
         </button>
       </div>
     </footer>
+  </div>
+  <Teleport to="body">
     <dialog
       ref="exportDialog"
       tabindex="-1"
@@ -1579,5 +1581,5 @@ async function testConnection(provider: AiProvider) {
         >
       </div>
     </dialog>
-  </div>
+  </Teleport>
 </template>

@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   activateDialogStackEntry,
   animateStackedDialogEnter,
+  animateStackedDialogLeave,
   beginLeavingDialogStackEntry,
   createDialogStackId,
   finishLeavingDialogStackEntry,
@@ -62,11 +63,11 @@ describe('dialogStack horizontal accordion', () => {
 
     const closeSecond = vi.fn(() => {
       beginLeavingDialogStackEntry(secondId)
-      finishLeavingDialogStackEntry(secondId, second, second)
+      finishLeavingDialogStackEntry(secondId)
     })
     const closeThird = vi.fn(() => {
       beginLeavingDialogStackEntry(thirdId)
-      finishLeavingDialogStackEntry(thirdId, third, third)
+      finishLeavingDialogStackEntry(thirdId)
     })
 
     pushDialogStackEntry({ id: firstId, kind: 'native', getElement: () => first, getTitle: () => 'AI 生成 Excel' })
@@ -124,17 +125,15 @@ describe('dialogStack horizontal accordion', () => {
     expect(second.dataset.dialogStackSide).toBe('right')
     expect(third.dataset.dialogStackSide).toBe('right')
 
-    // Direct close button on a folded spine closes that panel and activates its neighbor.
+    // Closing a distant spine must not switch the active panel to its neighbor.
     third.querySelector<HTMLButtonElement>('.dialog-stack-collapsed-close')!.click()
     expect(closeThird).toHaveBeenCalledTimes(1)
     expect(getDialogStackCount()).toBe(2)
-    expect(getActiveDialogStackId()).toBe(secondId)
-    expect(second.dataset.dialogStackState).toBe('active')
-    expect(first.dataset.dialogStackState).toBe('collapsed')
-    expect(first.dataset.dialogStackSide).toBe('left')
+    expect(getActiveDialogStackId()).toBe(firstId)
+    expect(first.dataset.dialogStackState).toBe('active')
+    expect(second.dataset.dialogStackState).toBe('collapsed')
 
     // Closing the remaining 2nd panel restores the 1st panel to normal unstacked mode.
-    activateDialogStackEntry(firstId)
     expect(second.dataset.dialogStackSide).toBe('right')
     second.querySelector<HTMLButtonElement>('.dialog-stack-collapsed-close')!.click()
     expect(closeSecond).toHaveBeenCalledTimes(1)
@@ -146,6 +145,83 @@ describe('dialogStack horizontal accordion', () => {
 
     removeDialogStackEntry(firstId)
     expect(getDialogStackCount()).toBe(0)
+  })
+
+  it.each(['left', 'right'])('keeps the active panel visible while closing the %s rail', (side) => {
+    const rail = createPanel('总结设置')
+    const active = createPanel('设置')
+    const close = vi.fn()
+    const railEntry = {
+      id: 'rail',
+      kind: 'layer' as const,
+      getElement: () => rail,
+      getTitle: () => '总结设置',
+      requestClose: close,
+    }
+    const activeEntry = { id: 'active', kind: 'layer' as const, getElement: () => active, getTitle: () => '设置' }
+    if (side === 'left') pushDialogStackEntry(railEntry)
+    pushDialogStackEntry(activeEntry)
+    if (side === 'right') {
+      pushDialogStackEntry(railEntry)
+      activateDialogStackEntry('active')
+    }
+    const left = side === 'left' ? 86 : 24
+    active.getBoundingClientRect = () =>
+      active.dataset.dialogStackState ? new DOMRect(left, 50, 814, 700) : new DOMRect(24, 50, 876, 700)
+    const frames: Keyframe[][] = []
+    active.animate = ((keyframes: Keyframe[]) => {
+      frames.push(keyframes)
+      return { finished: Promise.resolve(), cancel: vi.fn() } as unknown as Animation
+    }) as typeof active.animate
+
+    rail.querySelector<HTMLButtonElement>('.dialog-stack-collapsed-close')!.click()
+    expect(close).toHaveBeenCalledOnce()
+    expect(getActiveDialogStackId()).toBe('active')
+    expect(frames).toHaveLength(0)
+    beginLeavingDialogStackEntry('rail')
+    expect(rail.dataset.dialogStackSide).toBe(side)
+    expect(rail.querySelector('.dialog-stack-collapsed-rail')).not.toBeNull()
+    expect(active.classList.contains('is-stack-expanding')).toBe(false)
+    expect(frames).toHaveLength(1)
+    expect(frames[0]![0]).toMatchObject({ left: left + 'px', width: '814px' })
+    expect(frames[0]![1]).toMatchObject({ left: '24px', width: '876px' })
+    finishLeavingDialogStackEntry('rail')
+    expect(rail.querySelector('.dialog-stack-collapsed-rail')).toBeNull()
+    expect(frames).toHaveLength(1)
+  })
+
+  it('interrupts a reveal on a fast switch and retracts the active panel toward its own edge', async () => {
+    const first = createPanel('编辑设置')
+    const second = createPanel('设置')
+    const entries = [first, second].map((panel, index) => ({
+      id: String(index),
+      kind: 'layer' as const,
+      getElement: () => panel,
+      getTitle: () => panel.querySelector('h2')!.textContent!,
+    }))
+    entries.forEach(pushDialogStackEntry)
+    second.getBoundingClientRect = () => new DOMRect(240, 60, 920, 700)
+    const cancel = vi.fn()
+    const frames: Keyframe[][] = []
+    second.animate = ((keyframes: Keyframe[]) => {
+      frames.push(keyframes)
+      return { finished: Promise.resolve(), cancel } as unknown as Animation
+    }) as typeof second.animate
+    const entered = vi.fn()
+    const left = vi.fn()
+    animateStackedDialogEnter(second, entered)
+    activateDialogStackEntry('0')
+    expect(cancel).toHaveBeenCalled()
+    activateDialogStackEntry('1')
+    beginLeavingDialogStackEntry('1')
+    expect(animateStackedDialogLeave(second, left)).toBe(true)
+    expect(frames.at(-1)![1]!.clipPath).toContain('0 0 0 100%')
+    await Promise.resolve()
+    expect(entered).not.toHaveBeenCalled()
+    expect(left).toHaveBeenCalledTimes(1)
+    finishLeavingDialogStackEntry('1')
+    expect(first.dataset.dialogStackState).toBeUndefined()
+    expect(second.dataset.dialogStackState).toBeUndefined()
   })
 
   it('animates the previous dialog shrinking right-to-left and the new dialog unfolding right-to-left', () => {

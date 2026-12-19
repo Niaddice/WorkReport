@@ -61,7 +61,10 @@ const emit = defineEmits<{
   'update:templatePath': [value: string]
 }>()
 const dialog = ref<HTMLDialogElement>()
-const motion = createDialogMotion(() => dialog.value)
+const motion = createDialogMotion(
+  () => dialog.value,
+  () => requestClose('header'),
+)
 type CloseAnchor = 'header' | 'footer'
 const closePopoverAnchor = ref<CloseAnchor | null>(null)
 const headerCloseAnchor = ref<HTMLElement>()
@@ -252,6 +255,7 @@ function requestClose(anchor: CloseAnchor) {
     emit('close')
     return
   }
+  motion.activate()
   closePopoverAnchor.value = closePopoverAnchor.value === anchor ? null : anchor
 }
 function cancelCloseConfirm() {

@@ -32,6 +32,7 @@ const {
   summaryDates,
   summaryScopeDates,
   summaryResult,
+  summaryPreview,
   summaryError,
   summaryMode,
 } = ai
@@ -125,7 +126,7 @@ const displayedDates = computed(() =>
   activeSaved.value ? activeSaved.value.dates : prepared.value ? summaryDates.value : scopeDates.value,
 )
 const baseDisplayedResult = computed(() => {
-  if (summaryGenerating.value) return prepared.value ? summaryResult.value : ''
+  if (summaryGenerating.value) return ''
   if (activeSaved.value) return activeSaved.value.content
   return prepared.value ? summaryResult.value : ''
 })
@@ -135,7 +136,7 @@ const displayedResult = computed(() => {
 })
 const hasUnsavedEdit = computed(() => editedDraft.value !== null && editedDraft.value !== baseDisplayedResult.value)
 const displayedMode = computed<'ai' | 'direct' | ''>(() => {
-  if (summaryGenerating.value) return summaryMode.value
+  if (summaryGenerating.value) return 'ai'
   if (activeSaved.value) return activeSaved.value.mode === 'direct' ? 'direct' : 'ai'
   return prepared.value ? summaryMode.value : ''
 })
@@ -230,7 +231,7 @@ const sessionProviderOverride = computed(() => {
 const sessionDates = ref<string[]>([])
 const sessionError = ref('')
 let sessionRevision = 0
-let wasGeneratingAi = false
+const sessionProviderName = ref('')
 const sessionBusy = computed(() => sessionStarting.value || summaryGenerating.value)
 const sessionBlockedReason = computed(() =>
   !selectedProvider.value
@@ -586,11 +587,20 @@ function handleExport(format: SummaryExportFormat = 'txt') {
 }
 
 function openGeneration() {
-  if (!prepared.value || preparing.value || disabled.value || sessionBusy.value || outputExporting.value) return
+  if (
+    !prepared.value ||
+    preparing.value ||
+    disabled.value ||
+    sessionBusy.value ||
+    savingSaved.value ||
+    outputExporting.value
+  )
+    return
   drawerOpen.value = false
   sessionProviderId.value = defaultProvider.value?.id ?? readyProviders.value[0]?.id ?? ''
   sessionPrompt.value = ai.settings.value.summaryPrompt || DEFAULT_SUMMARY_PROMPT
   sessionDates.value = [...scopeDates.value]
+  summaryPreview.value = ''
   sessionEditing.value = true
   sessionError.value = ''
   summaryOutput.clearExport()
@@ -606,12 +616,12 @@ async function generateSummary() {
   )
     return
   const revision = ++sessionRevision
-  selectedSavedId.value = null
+  sessionProviderName.value = selectedProvider.value?.name ?? providerName.value
+  summaryPreview.value = ''
   sessionEditing.value = false
   sessionStarting.value = true
   sessionError.value = ''
   summaryError.value = ''
-  wasGeneratingAi = true
   try {
     if (sessionProviderOverride.value) {
       await actions.generateSummary(sessionPrompt.value, sessionProviderOverride.value)
@@ -623,36 +633,61 @@ async function generateSummary() {
   } finally {
     if (revision === sessionRevision) {
       sessionStarting.value = false
-      if (summaryError.value || sessionError.value) {
-        wasGeneratingAi = false
-        sessionEditing.value = true
+      if (!summaryPreview.value.trim() && !summaryError.value && !sessionError.value) {
+        sessionError.value = '没有生成总结，请调整提示词后重试。'
       }
+      if (summaryError.value || sessionError.value) sessionEditing.value = true
     }
   }
 }
+async function confirmGeneration() {
+  if (
+    !sessionOpen.value ||
+    sessionEditing.value ||
+    sessionBusy.value ||
+    savingSaved.value ||
+    !prepared.value ||
+    summaryError.value ||
+    sessionError.value ||
+    !summaryPreview.value.trim()
+  )
+    return
+  if (!isTauri()) {
+    pushMessage({ tone: 'error', text: '请在桌面应用中确认并保存总结。' })
+    return
+  }
+  const revision = sessionRevision
+  const saved = await persistSummaryRecord({
+    dates: summaryDates.value.length ? summaryDates.value : sessionDates.value,
+    mode: 'ai',
+    prompt: sessionPrompt.value,
+    providerName: sessionProviderName.value,
+    content: summaryPreview.value,
+  })
+  if (!saved || revision !== sessionRevision) return
+  ai.acceptSummaryPreview()
+  editedDraft.value = null
+  sessionOpen.value = false
+  pushMessage({ tone: 'success', text: '已加入总结池。' })
+}
 function closeGeneration() {
-  if (outputExporting.value) return
   sessionRevision++
   sessionOpen.value = false
-  if (sessionBusy.value) {
-    wasGeneratingAi = false
-    actions.cancelSummary()
-  }
-  if (!summaryResult.value) actions.directSummary()
+  if (sessionBusy.value) actions.cancelSummary()
+  summaryPreview.value = ''
+  summaryError.value = ''
   sessionStarting.value = false
 }
 function editGeneration() {
-  if (sessionBusy.value || outputExporting.value) return
+  if (sessionBusy.value || savingSaved.value) return
   sessionEditing.value = true
   sessionError.value = ''
   summaryError.value = ''
-  summaryOutput.clearExport()
 }
 function configureAi() {
   actions.openAiSettings()
 }
 function stopSummary() {
-  wasGeneratingAi = false
   actions.cancelSummary()
   if (!summaryResult.value) actions.directSummary()
 }
@@ -672,33 +707,6 @@ watch(
     void refreshSavedSummaries()
   },
   { immediate: true },
-)
-
-watch([summaryGenerating, summaryMode, summaryResult, summaryError], ([generating, mode, result, error]) => {
-  if (generating && mode === 'ai') {
-    wasGeneratingAi = true
-    editedDraft.value = null
-    return
-  }
-  if (!generating && wasGeneratingAi) {
-    wasGeneratingAi = false
-    if (!error && mode === 'ai' && result.trim()) {
-      void persistSummaryRecord({
-        dates: summaryDates.value.length ? summaryDates.value : scopeDates.value,
-        mode: 'ai',
-        prompt: sessionPrompt.value,
-        providerName: selectedProvider.value?.name ?? providerName.value,
-        content: result,
-      })
-    }
-  }
-})
-
-watch(
-  () => summaryOutput.result.value,
-  (value) => {
-    if (value) sessionOpen.value = false
-  },
 )
 
 async function prepareContent() {
@@ -737,13 +745,13 @@ watch(
 watch(disabled, (nowDisabled, prevDisabled) => {
   if (prevDisabled && !nowDisabled) {
     invalidateSummaryCache()
-    void refreshSavedSummaries(undefined, true, true)
+    void refreshSavedSummaries(undefined, !sessionOpen.value, true)
   }
 })
 
 onBeforeUnmount(() => {
   prepareToken++
-  if (sessionOpen.value && sessionBusy.value) actions.cancelSummary()
+  if (sessionOpen.value) closeGeneration()
 })
 
 // 原文准备好后默认直接合并所选日报；AI 总结改由“总结”按钮确认后触发。
@@ -772,7 +780,7 @@ watch(
           :generating="summaryGenerating"
           :elapsed-seconds="summaryElapsedSeconds"
           :dates="displayedDates"
-          :result="displayedResult"
+          :result="summaryGenerating ? summaryPreview : displayedResult"
           :error="activeSaved ? '' : prepared ? summaryError : ''"
           :provider="displayedProvider"
           :mode="displayedMode"
@@ -833,16 +841,15 @@ watch(
       :report-count="summaryDates.length"
       :generating="sessionBusy"
       :elapsed-seconds="summaryElapsedSeconds"
-      :result="summaryMode === 'ai' ? summaryResult : ''"
+      :result="summaryPreview"
       :error="sessionError || summaryError"
       :blocked-reason="sessionBlockedReason"
-      :exporting="outputExporting"
-      :output-error="outputError"
+      :confirming="savingSaved"
       @close="closeGeneration"
       @generate="generateSummary"
       @edit="editGeneration"
       @configure="configureAi"
-      @export="actions.exportSummary"
+      @confirm="confirmGeneration"
     />
     <SummaryHistoryDialog
       :visible="historyOpen"

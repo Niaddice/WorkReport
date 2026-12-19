@@ -260,13 +260,12 @@ describe('inline modules', () => {
     })
     let complete!: () => void
     vi.mocked(value.actions.generateSummary).mockImplementation(async () => {
-      value.ai.summaryMode.value = 'ai'
       value.ai.summaryGenerating.value = true
-      value.ai.summaryResult.value = ''
+      value.ai.summaryPreview.value = ''
       await new Promise<void>((resolve) => {
         complete = resolve
       })
-      value.ai.summaryResult.value = '## 项目成果\n\n完成本次功能'
+      value.ai.summaryPreview.value = '## 项目成果\n\n完成本次功能'
       value.ai.summaryGenerating.value = false
     })
     const opening = vi.spyOn(HTMLDialogElement.prototype, 'showModal')
@@ -289,10 +288,12 @@ describe('inline modules', () => {
       expect(body.get('.summary-generation-result').element.tagName).toBe('PRE')
       expect(body.get('.summary-generation-result').text()).toContain('完成本次功能')
       expect(body.get('.summary-session-prompt').text()).toContain('仅本次按项目提炼成果')
-      await body.get('.summary-generation-actions md-filled-button').trigger('click')
-      expect(value.actions.exportSummary).toHaveBeenCalledWith('txt')
+      expect(body.get('.summary-confirm-result').text()).toBe('确认结果')
+      expect(body.get('.summary-workflow-steps [aria-current="step"]').text()).toContain('确认结果')
+      expect(body.get('#summary-generation-dialog').text()).not.toContain('导出 TXT')
+      expect(value.actions.exportSummary).not.toHaveBeenCalled()
       expect(opening).toHaveBeenCalledTimes(1)
-      // 在结果导出阶段点击“返回”应回到确认生成页而不是关闭弹窗
+      // 在确认结果阶段点击“返回”应回到确认生成页而不是关闭弹窗
       await body.get('.summary-generation-actions md-text-button').trigger('click')
       expect(body.get('#summary-generation-dialog').attributes('open')).toBeDefined()
       expect(body.get<HTMLTextAreaElement>('#summary-session-prompt').element.value).toBe('仅本次按项目提炼成果')
@@ -326,13 +327,12 @@ describe('inline modules', () => {
     })
     let complete!: () => void
     vi.mocked(value.actions.generateSummary).mockImplementation(async () => {
-      value.ai.summaryMode.value = 'ai'
       value.ai.summaryGenerating.value = true
-      value.ai.summaryResult.value = ''
+      value.ai.summaryPreview.value = ''
       await new Promise<void>((resolve) => {
         complete = resolve
       })
-      value.ai.summaryResult.value = '已生成的纯文本总结'
+      value.ai.summaryPreview.value = '已生成的纯文本总结'
       value.ai.summaryGenerating.value = false
     })
     const wrapper = mountWithContext(SummaryModule, value)

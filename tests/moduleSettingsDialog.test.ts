@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { DOMWrapper, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 
 const { invoke, pickDirectory } = vi.hoisted(() => ({ invoke: vi.fn(), pickDirectory: vi.fn() }))
 
@@ -101,10 +101,10 @@ beforeEach(() => {
   })
 })
 
-async function openDemoWorkspace(animated = false): Promise<VueWrapper> {
+async function openDemoWorkspace(animated = false, stubTeleport = true): Promise<VueWrapper> {
   const wrapper = mount(App, {
     attachTo: document.body,
-    global: { stubs: { teleport: true, ...(animated ? { transition: false } : {}) } },
+    global: { stubs: { teleport: stubTeleport, ...(animated ? { transition: false } : {}) } },
   })
   await flushPromises()
   await flushPromises()
@@ -427,6 +427,48 @@ describe('module settings entry in module title bars', () => {
       expect(savedSettings().ai.generationPreference).toBe('确认后保存')
       expect(leaveDialog(wrapper).open).toBe(false)
       expect(wrapper.get('.module-settings-dialog').isVisible()).toBe(false)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('keeps a third dialog outside both collapsed settings panels and restores their drafts in order', async () => {
+    const wrapper = await openDemoWorkspace(true, false)
+    try {
+      await openModuleSettings(wrapper, 'editor')
+      await wrapper.get('#polish-prompt').setValue('未保存的润色提示词')
+      await wrapper.get('.module-settings-global-link').trigger('click')
+      await flushPromises()
+      await wrapper.get('#export-data-button').trigger('click')
+      await flushPromises()
+
+      const editor = wrapper.get('.module-settings-dialog')
+      const settings = wrapper.get('.settings-dialog')
+      const dialog = new DOMWrapper(document.body).get<HTMLDialogElement>('.export-options-dialog')
+      expect(dialog.element.parentElement).toBe(document.body)
+      expect(dialog.element.open).toBe(true)
+      expect(dialog.attributes('data-dialog-stack-state')).toBe('active')
+      expect(editor.attributes('data-dialog-stack-side')).toBe('left')
+      expect(settings.attributes('data-dialog-stack-side')).toBe('left')
+      expect(dialog.element.style.getPropertyValue('--dialog-stack-active-index')).toBe('2')
+
+      const choice = dialog.get<HTMLInputElement>('input[type="checkbox"]')
+      await choice.setValue(false)
+      await settings.get('.dialog-stack-collapsed-trigger').trigger('click')
+      expect(dialog.attributes('data-dialog-stack-side')).toBe('right')
+      await dialog.get('.dialog-stack-collapsed-trigger').trigger('click')
+      expect(choice.element.checked).toBe(false)
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }))
+      await flushPromises()
+      expect(dialog.element.open).toBe(false)
+      expect(settings.attributes('data-dialog-stack-state')).toBe('active')
+      expect(document.activeElement).toBe(settings.element)
+
+      await settings.get('.settings-dialog-close').trigger('click')
+      await flushPromises()
+      expect(editor.attributes('data-dialog-stack-state')).toBeUndefined()
+      expect(wrapper.get<HTMLTextAreaElement>('#polish-prompt').element.value).toBe('未保存的润色提示词')
+      expect(saveCalls()).toHaveLength(0)
     } finally {
       wrapper.unmount()
     }

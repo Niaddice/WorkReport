@@ -806,17 +806,10 @@
   --calendar-range-today-ring: #c5b8ff;
 }
 
-:root[data-skin='vscode-dark-2026'] dialog::backdrop,
-:root[data-skin='islands-dark'] dialog::backdrop,
-:root[data-skin='nebula-aura'] dialog::backdrop,
-:root[data-skin='apple-dark'] dialog::backdrop,
-:root[data-skin='frosted-glass-dark'] dialog::backdrop {
-  background: rgba(0, 0, 0, 0.65);
-}
-:root[data-skin='vscode-dark-2026'] .dialog-stack-backdrop,
-:root[data-skin='islands-dark'] .dialog-stack-backdrop,
-:root[data-skin='nebula-aura'] .dialog-stack-backdrop,
-:root[data-skin='apple-dark'] .dialog-stack-backdrop,
-:root[data-skin='frosted-glass-dark'] .dialog-stack-backdrop {
-  background: rgba(0, 0, 0, 0.58);
+:root[data-skin='vscode-dark-2026'],
+:root[data-skin='islands-dark'],
+:root[data-skin='nebula-aura'],
+:root[data-skin='apple-dark'],
+:root[data-skin='frosted-glass-dark'] {
+  --dialog-backdrop-color: rgba(0, 0, 0, 0.58);
 }

@@ -2,22 +2,12 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import dayjs from 'dayjs'
 import { isTauri } from '@tauri-apps/api/core'
-import {
-  PhArrowClockwise,
-  PhCheck,
-  PhCircleNotch,
-  PhCopy,
-  PhFolderOpen,
-  PhGearSix,
-  PhSparkle,
-  PhX,
-} from '@phosphor-icons/vue'
+import { PhArrowClockwise, PhCheck, PhCircleNotch, PhCopy, PhGearSix, PhSparkle, PhX } from '@phosphor-icons/vue'
 import AppSelect from './AppSelect.vue'
 import CloseConfirmPopover from './CloseConfirmPopover.vue'
 import { createDialogMotion } from '../lib/dialogMotion'
 import type { SelectOption } from '../lib/select'
 import { api } from '../lib/workspace'
-import type { SummaryExportFormat } from '../lib/useSummaryOutput'
 import { SUMMARY_PRESETS, matchSummaryPreset } from '../lib/summaryPresets'
 import { watchToast } from '../lib/messages'
 
@@ -35,26 +25,29 @@ const props = defineProps<{
   result: string
   error: string
   blockedReason: string
-  exporting: boolean
-  outputDirectory?: string
-  outputError: string
+  confirming: boolean
 }>()
 const emit = defineEmits<{
   close: []
   generate: []
   edit: []
   configure: []
-  export: [format: SummaryExportFormat]
+  confirm: []
   'update:prompt': [value: string]
   'update:providerId': [value: string]
 }>()
 const dialog = ref<HTMLDialogElement>()
-const motion = createDialogMotion(() => dialog.value)
+const motion = createDialogMotion(
+  () => dialog.value,
+  () => requestClose('header'),
+)
 type CloseAnchor = 'header' | 'footer'
 const closePopoverAnchor = ref<CloseAnchor | null>(null)
 const headerCloseAnchor = ref<HTMLElement>()
 const footerCloseAnchor = ref<HTMLElement>()
 const copied = ref(false)
+// 收起过程中保留最后一帧，避免清空预览时闪现空结果提示。
+const preview = computed<string>((previous) => (props.visible ? props.result : (previous ?? '')))
 const initialPrompt = ref(props.prompt)
 const sessionGenerated = ref(!props.configuring && !props.generating && Boolean(props.result.trim()))
 const promptModified = computed(() => props.prompt !== initialPrompt.value)
@@ -70,18 +63,18 @@ const closeConfirmCopy = computed(() => {
   }
   if (sessionGenerated.value && promptModified.value) {
     return {
-      title: '确认关闭 AI 总结？',
-      description: '本次总结已生成，关闭后临时提示词调整将不会保留。',
+      title: '放弃未确认的总结？',
+      description: '关闭后将放弃未确认的总结和本次提示词调整。',
       cancelLabel: '继续留在弹窗',
-      confirmLabel: '确认关闭',
+      confirmLabel: '放弃并关闭',
     }
   }
   if (sessionGenerated.value) {
     return {
-      title: '确认关闭 AI 总结？',
-      description: '本次总结已生成，确定关闭当前弹窗吗？',
+      title: '放弃未确认的总结？',
+      description: '本次总结已生成，关闭后将放弃未确认的结果。',
       cancelLabel: '继续查看',
-      confirmLabel: '确认关闭',
+      confirmLabel: '放弃并关闭',
     }
   }
   return {
@@ -114,14 +107,6 @@ watchToast(
       ? { tone: 'error', text, actions: [{ label: '前往 AI 设置', run: () => emit('configure') }] }
       : { tone: 'error', text },
   { immediate: true, dismissOnClear: true },
-)
-watchToast(
-  () => (props.visible ? props.outputError : ''),
-  (text) => ({ tone: 'error', text }),
-  {
-    immediate: true,
-    dismissOnClear: true,
-  },
 )
 const rangeLabel = computed(() => {
   const dates = [...props.dates].sort()
@@ -188,19 +173,20 @@ onBeforeUnmount(() => {
   motion.dispose()
 })
 function requestClose(anchor: CloseAnchor) {
-  if (props.exporting) return
+  if (props.confirming) return
   if (!needsCloseConfirm.value) {
     closePopoverAnchor.value = null
     emit('close')
     return
   }
+  motion.activate()
   closePopoverAnchor.value = closePopoverAnchor.value === anchor ? null : anchor
 }
 function cancelCloseConfirm() {
   closePopoverAnchor.value = null
 }
 function confirmClose() {
-  if (!closePopoverAnchor.value || props.exporting) return
+  if (!closePopoverAnchor.value || props.confirming) return
   closePopoverAnchor.value = null
   emit('close')
 }
@@ -234,7 +220,7 @@ async function copy() {
           <PhSparkle :size="23" aria-hidden="true" />
           <h2 id="summary-generation-title">AI 总结</h2>
         </div>
-        <span>{{ configuring ? '确认生成' : generating ? 'AI 处理中' : '结果与导出' }}</span>
+        <span>{{ configuring ? '确认生成' : generating ? 'AI 处理中' : '确认结果' }}</span>
         <div ref="headerCloseAnchor" class="summary-close-anchor">
           <button
             type="button"
@@ -243,7 +229,7 @@ async function copy() {
             aria-label="关闭 AI 总结"
             :aria-expanded="closePopoverAnchor === 'header'"
             aria-haspopup="dialog"
-            :disabled="exporting"
+            :disabled="confirming"
             @click="requestClose('header')"
           >
             <PhX :size="16" aria-hidden="true" />
@@ -258,7 +244,7 @@ async function copy() {
             :cancel-label="closeConfirmCopy.cancelLabel"
             :confirm-label="closeConfirmCopy.confirmLabel"
             :danger="generating"
-            :disabled="exporting"
+            :disabled="confirming"
             @cancel="cancelCloseConfirm"
             @confirm="confirmClose"
           />
@@ -272,12 +258,12 @@ async function copy() {
               : '核对日期与提示词，确认后使用默认 AI 生成总结。'
             : generating
               ? '正在整理所选日报，完成后自动显示总结。'
-              : '核对生成结果，可复制内容或导出为 TXT。'
+              : '请核对总结内容，点击「确认结果」后加入总结池。'
         }}
       </p>
       <ol class="summary-workflow-steps" aria-label="AI 总结生成流程">
         <li
-          v-for="(label, index) in ['确认生成', 'AI 处理', '结果导出']"
+          v-for="(label, index) in ['确认生成', 'AI 处理', '确认结果']"
           :key="label"
           :class="{ 'is-current': step === index, 'is-complete': step > index }"
           :aria-current="step === index ? 'step' : undefined"
@@ -299,7 +285,7 @@ async function copy() {
                 class="text-action ai-overview-action summary-configure-ai"
                 title="打开 AI 模型设置"
                 aria-label="打开 AI 设置"
-                :disabled="exporting"
+                :disabled="confirming"
                 @click="emit('configure')"
               >
                 <PhGearSix :size="13" aria-hidden="true" />设置
@@ -313,7 +299,7 @@ async function copy() {
               :options="providerOptions"
               placeholder="选择本次使用的 AI"
               aria-label="选择本次总结使用的 AI"
-              :disabled="exporting"
+              :disabled="confirming"
               @update:model-value="emit('update:providerId', $event)"
             />
             <strong v-else>{{ activeProviderLabel || '尚未配置' }}</strong>
@@ -382,34 +368,32 @@ async function copy() {
             <p class="ai-progress-hint">完成后将自动展示总结；内容较多时需要更久。</p>
           </div>
         </div>
-        <pre v-else-if="result" class="summary-generation-result summary-plain" tabindex="0" aria-label="AI 总结结果">{{
-          result
-        }}</pre>
+        <pre
+          v-else-if="preview"
+          class="summary-generation-result summary-plain"
+          tabindex="0"
+          aria-label="AI 总结结果"
+          >{{ preview }}</pre>
         <div v-else class="summary-generation-progress">
           <p>暂无生成总结，请返回调整提示词后重试。</p>
         </div>
       </template>
       <footer class="summary-generation-actions">
-        <div class="excel-preview-directory" :title="outputDirectory || '总结保存于数据库，导出时自选本地文件位置'">
-          <PhFolderOpen :size="15" aria-hidden="true" /><span>{{
-            outputDirectory || '数据库存储 · 导出自选路径'
-          }}</span>
-        </div>
         <div class="ai-dialog-confirm-actions">
           <button
             v-if="!configuring && !generating"
             type="button"
             class="text-action summary-edit-generation"
-            :disabled="exporting"
+            :disabled="confirming"
             @click="emit('edit')"
           >
             <PhArrowClockwise :size="14" aria-hidden="true" />修改提示词并重新生成
           </button>
           <button
-            v-if="!configuring && !generating && result"
+            v-if="!configuring && !generating && preview"
             type="button"
             class="summary-result-icon"
-            :disabled="exporting"
+            :disabled="confirming"
             :aria-label="copied ? '已复制' : '复制总结'"
             @click="copy"
           >
@@ -420,7 +404,7 @@ async function copy() {
               class="dialog-button dialog-button-secondary"
               :data-window-close="configuring || generating ? '' : undefined"
               :aria-expanded="configuring || generating ? closePopoverAnchor === 'footer' : undefined"
-              :disabled="exporting"
+              :disabled="confirming"
               @click="configuring || generating ? requestClose('footer') : emit('edit')"
               >{{ generating ? '取消生成' : configuring ? '取消' : '返回' }}</md-text-button
             >
@@ -434,7 +418,7 @@ async function copy() {
               :cancel-label="closeConfirmCopy.cancelLabel"
               :confirm-label="closeConfirmCopy.confirmLabel"
               :danger="generating"
-              :disabled="exporting"
+              :disabled="confirming"
               @cancel="cancelCloseConfirm"
               @confirm="confirmClose"
             />
@@ -442,17 +426,18 @@ async function copy() {
           <md-filled-button
             v-if="configuring"
             class="dialog-button dialog-button-primary summary-start-generation"
-            :disabled="!!blockedReason || !!promptError || exporting"
+            :disabled="!!blockedReason || !!promptError || confirming"
             @click="emit('generate')"
             >确认并生成</md-filled-button
           >
           <md-filled-button
-            v-else-if="!generating && result"
-            class="dialog-button dialog-button-primary"
-            :disabled="exporting"
-            @click="emit('export', 'txt')"
-            ><PhCircleNotch v-if="exporting" slot="icon" class="spin" :size="14" />{{
-              exporting ? '正在导出…' : '导出 TXT'
+            v-else-if="!generating && preview.trim()"
+            class="dialog-button dialog-button-primary summary-confirm-result"
+            data-window-close
+            :disabled="confirming"
+            @click="emit('confirm')"
+            ><PhCircleNotch v-if="confirming" slot="icon" class="spin" :size="14" />{{
+              confirming ? '正在保存…' : '确认结果'
             }}</md-filled-button
           >
         </div>

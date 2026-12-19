@@ -1,6 +1,8 @@
 import { createSurfaceMotion } from './surfaceMotion'
 import {
+  activateDialogStackEntry,
   animateStackedDialogEnter,
+  animateStackedDialogLeave,
   beginLeavingDialogStackEntry,
   createDialogStackId,
   finishLeavingDialogStackEntry,
@@ -18,7 +20,7 @@ function isModalDialog(dialog: HTMLDialogElement): boolean {
 }
 
 /** Keep a native modal in the top layer until its closing animation finishes. */
-export function createDialogMotion(getDialog: () => HTMLDialogElement | null | undefined) {
+export function createDialogMotion(getDialog: () => HTMLDialogElement | null | undefined, requestClose?: () => void) {
   const surface = createSurfaceMotion()
   const stackId = createDialogStackId('native-dialog')
   let revision = 0
@@ -43,12 +45,18 @@ export function createDialogMotion(getDialog: () => HTMLDialogElement | null | u
       demotedToNonModal = false
       if (dialog.dataset) delete dialog.dataset.dialogStackNonModal
       if (dialog.isConnected && typeof dialog.showModal === 'function') {
+        // showModal 会自动聚焦首个按钮。保留收起动画期间用户已选中的控件，否则聚焦弹窗本身。
+        const focused = dialog.ownerDocument.activeElement
+        const target = focused instanceof HTMLElement && dialog.contains(focused) ? focused : dialog
+        // 恢复模态时跳过单窗入场动画，避免 ::backdrop 从透明重新淡入。
+        dialog.classList.add('is-stack-restored')
         try {
           dialog.close()
           dialog.showModal()
         } catch {
           if (!dialog.open && typeof dialog.show === 'function') dialog.show()
         }
+        if (dialog.open) target.focus({ preventScroll: true })
       }
     }
   }
@@ -60,6 +68,7 @@ export function createDialogMotion(getDialog: () => HTMLDialogElement | null | u
       getElement: () => activeDialog ?? getDialog() ?? dialog,
       getTitle: () => resolveDialogTitle(activeDialog ?? getDialog() ?? dialog),
       setStackedMode,
+      requestClose,
     })
   }
 
@@ -87,7 +96,7 @@ export function createDialogMotion(getDialog: () => HTMLDialogElement | null | u
     if (!dialog.open) {
       openedByPointer = surface.isPointerTriggered()
       surface.captureOpening(dialog)
-      dialog.classList.remove('has-window-motion')
+      dialog.classList.remove('has-window-motion', 'is-stack-restored')
       if (stacked && typeof dialog.show === 'function') {
         dialog.show()
         demotedToNonModal = true
@@ -105,7 +114,8 @@ export function createDialogMotion(getDialog: () => HTMLDialogElement | null | u
       }
     } else if (reopening) {
       // 快速重新打开时，接续尚未完成的收缩动画。
-      surface.animate(dialog, true, () => {})
+      if (stacked) animateStackedDialogEnter(dialog, () => {})
+      else surface.animate(dialog, true, () => {})
     }
   }
 
@@ -137,12 +147,13 @@ export function createDialogMotion(getDialog: () => HTMLDialogElement | null | u
       closeTimer = undefined
       pendingClose = undefined
       dialog.classList.remove('is-closing')
-      const blurOnRestore = openedByPointer
+      // 多窗关闭时焦点已交给相邻面板，仅单窗关闭需要清除鼠标触发的焦点环。
+      const blurOnRestore = openedByPointer && !demotedToNonModal
       openedByPointer = false
       demotedToNonModal = false
       if (dialog.dataset) delete dialog.dataset.dialogStackNonModal
       if (dialog.open) dialog.close()
-      finishLeavingDialogStackEntry(stackId, dialog, dialog)
+      finishLeavingDialogStackEntry(stackId)
       if (blurOnRestore) {
         const restored = dialog.ownerDocument.activeElement
         if (
@@ -154,11 +165,11 @@ export function createDialogMotion(getDialog: () => HTMLDialogElement | null | u
           ;(restored as HTMLElement).blur()
         }
       }
-      dialog.classList.remove('has-window-motion')
+      dialog.classList.remove('has-window-motion', 'is-stack-restored')
       resolveClose(true)
     }
     dialog.classList.add('is-closing')
-    if (surface.animate(dialog, false, finish)) return completion
+    if (animateStackedDialogLeave(dialog, finish) || surface.animate(dialog, false, finish)) return completion
     if (dialog.ownerDocument.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
       finish()
       return completion
@@ -183,7 +194,7 @@ export function createDialogMotion(getDialog: () => HTMLDialogElement | null | u
     cancelPendingClose()
     const dialog = activeDialog ?? getDialog()
     dialog?.classList.remove('is-closing')
-    dialog?.classList.remove('has-window-motion')
+    dialog?.classList.remove('has-window-motion', 'is-stack-restored')
     removeDialogStackEntry(stackId)
     demotedToNonModal = false
     if (dialog?.dataset) delete dialog.dataset.dialogStackNonModal
@@ -192,7 +203,11 @@ export function createDialogMotion(getDialog: () => HTMLDialogElement | null | u
     surface.dispose()
   }
 
-  return { open, close, dispose }
+  function activate() {
+    if (activeDialog?.dataset?.dialogStackState === 'collapsed') activateDialogStackEntry(stackId)
+  }
+
+  return { open, close, dispose, activate }
 }
 
 function toMilliseconds(value: string) {

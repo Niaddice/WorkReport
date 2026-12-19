@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount } from '@vue/test-utils'
+import { DOMWrapper, flushPromises, mount } from '@vue/test-utils'
 
 beforeAll(() => {
   HTMLDialogElement.prototype.showModal = function showModal(this: HTMLDialogElement) {
@@ -225,7 +225,7 @@ describe('Global settings label:form-item 12/24 and 24/24 grid layout', () => {
     await exportButton.trigger('click')
     await flushPromises()
 
-    const exportDialog = wrapper.get('.export-options-dialog')
+    const exportDialog = new DOMWrapper(document.body).get('.export-options-dialog')
     const checkboxes = exportDialog.findAll('input[type="checkbox"]')
     expect(checkboxes).toHaveLength(3)
     // Uncheck history so user chooses journals + summaries only
@@ -276,7 +276,7 @@ describe('Global settings label:form-item 12/24 and 24/24 grid layout', () => {
       path: '/Users/demo/old-workreport',
     })
 
-    const importDialog = wrapper.get('.legacy-import-dialog')
+    const importDialog = new DOMWrapper(document.body).get('.legacy-import-dialog')
     expect(importDialog.text()).toContain('/Users/demo/old-workreport')
     expect(importDialog.text()).toContain('冲突 2')
 

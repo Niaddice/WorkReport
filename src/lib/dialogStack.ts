@@ -35,7 +35,8 @@ const ACCORDION_EXPAND_DURATION = 360
 const ACCORDION_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)'
 
 const entries: ManagedEntry[] = []
-const leavingIds = new Set<string>()
+const reveals = new WeakMap<HTMLElement, Animation>()
+const leavingEntries = new Map<string, ManagedEntry>()
 let activeId: string | null = null
 let backdrop: HTMLDivElement | null = null
 let keydownBound = false
@@ -107,12 +108,14 @@ function clearPhaseClasses(panel: HTMLElement | null | undefined) {
   )
 }
 
-function cancelEntryAnimations(entry: ManagedEntry) {
+function cancelEntryAnimations(entry: ManagedEntry, keepReveal = false) {
   entry.geometryAnimation?.cancel()
   entry.geometryAnimation = undefined
   entry.railAnimation?.cancel()
   entry.railAnimation = undefined
-  clearPhaseClasses(getPanelElement(entry))
+  const panel = getPanelElement(entry)
+  if (panel && !keepReveal) reveals.get(panel)?.cancel()
+  clearPhaseClasses(panel)
 }
 
 function animatePanelGeometry(
@@ -186,45 +189,44 @@ function animatePanelGeometry(
     })
 }
 
-/** 手风琴新弹窗打开动效：与左侧折叠面板同曲线、同时长，从右至左平滑延展展开。 */
+/** 新窗口从右侧展开，关闭时露出正在恢复的相邻窗口。 */
 export function animateStackedDialogEnter(panel: HTMLElement | null | undefined, done: () => void): boolean {
-  if (!panel || prefersReducedMotion(panel) || typeof panel.animate !== 'function') return false
-  const computed = panel.ownerDocument?.defaultView?.getComputedStyle?.(panel)
-  const radius = computed?.borderRadius && computed.borderRadius !== '0px' ? computed.borderRadius : '16px'
-  const animation = panel.animate(
-    [
-      {
-        offset: 0,
-        clipPath: `inset(0px 0px 0px 100% round ${radius})`,
-        transform: 'translateX(28px)',
-        opacity: 0.12,
-      },
-      {
-        offset: 0.35,
-        opacity: 1,
-      },
-      {
-        offset: 1,
-        clipPath: `inset(0px 0px 0px 0% round ${radius})`,
-        transform: 'translateX(0px)',
-        opacity: 1,
-      },
-    ],
-    {
-      duration: ACCORDION_DURATION,
-      easing: ACCORDION_EASING,
-      fill: 'both',
-    },
-  )
-  let finished = false
+  return animateReveal(panel, true, done)
+}
+
+export function animateStackedDialogLeave(panel: HTMLElement, done: () => void): boolean {
+  if (panel.dataset?.dialogStackState !== 'leaving') return false
+  if (!animateReveal(panel, false, done)) done()
+  return true
+}
+
+function animateReveal(panel: HTMLElement | null | undefined, opening: boolean, done: () => void): boolean {
+  if (!panel || prefersReducedMotion(panel) || typeof panel.animate !== 'function' || !measureRect(panel)) return false
+  reveals.get(panel)?.cancel()
+  const radius = panel.ownerDocument.defaultView?.getComputedStyle(panel).borderRadius || '10px'
+  const towardLeft =
+    !opening &&
+    (panel.dataset.dialogStackSide
+      ? panel.dataset.dialogStackSide === 'left'
+      : panel.style.getPropertyValue('--dialog-stack-active-index') === '0')
+  const inset = towardLeft ? '0 100% 0 0' : '0 0 0 100%'
+  const folded = { clipPath: `inset(${inset} round ${radius})`, opacity: 0 }
+  const full = { clipPath: `inset(0 0 0 0% round ${radius})`, opacity: 1 }
+  const duration = opening ? ACCORDION_DURATION : ACCORDION_EXPAND_DURATION
+  const animation = panel.animate(opening ? [folded, { offset: 0.3, opacity: 1 }, full] : [full, folded], {
+    duration,
+    easing: ACCORDION_EASING,
+    fill: 'both',
+  })
+  reveals.set(panel, animation)
   const complete = () => {
-    if (finished) return
-    finished = true
     clearTimeout(timer)
+    if (reveals.get(panel) !== animation) return
+    reveals.delete(panel)
     animation.cancel()
     done()
   }
-  const timer = setTimeout(complete, ACCORDION_DURATION + 80)
+  const timer = setTimeout(complete, duration + 80)
   void animation.finished.then(complete, complete)
   return true
 }
@@ -338,6 +340,10 @@ function removeRail(entry: ManagedEntry) {
 
 function clearElementStackAttrs(entry: ManagedEntry) {
   cancelEntryAnimations(entry)
+  removeStackLayout(entry)
+}
+
+function removeStackLayout(entry: ManagedEntry) {
   removeRail(entry)
   const outer = entry.getElement()
   const panel = getPanelElement(entry)
@@ -386,15 +392,10 @@ export function activateDialogStackEntry(id: string): boolean {
   return true
 }
 
-/** 关闭指定弹窗（从收缩标题条的关闭按钮触发时，先展开以便展示可能存在的关闭确认提示，再走其正常关闭流程）。 */
+// 直接请求关闭收缩条，避免当前面板先折叠再展开。关闭被拒绝时布局也保持不变。
 export function closeDialogStackEntry(id: string) {
   const entry = entries.find((item) => item.id === id)
-  if (!entry) return
-  if (activeId !== id && entries.length > 1) {
-    activeId = id
-    syncStackLayout(true)
-  }
-  requestCloseEntry(entry)
+  if (entry) requestCloseEntry(entry)
 }
 
 /** 兼容别名：点击收缩条展开目标弹窗。 */
@@ -449,7 +450,7 @@ function syncStackLayout(animate = true) {
   pruneDisconnectedEntries()
   const count = entries.length
   const stacked = count > 1
-  const keepNonModal = stacked || leavingIds.size > 0
+  const keepNonModal = stacked || leavingEntries.size > 0
   const collapsedCount = Math.max(0, count - 1)
   const activeIndex = getActiveIndex()
   if (activeIndex >= 0) {
@@ -466,18 +467,17 @@ function syncStackLayout(animate = true) {
       const prevState = panel?.dataset?.dialogStackState ?? 'single'
       const prevSide = (panel?.dataset?.dialogStackSide as StackSide | undefined) ?? null
       const rect = measureRect(panel)
-      cancelEntryAnimations(entry)
+      // 快速关闭旁边的收缩条时，当前窗口的入场动画可以和尺寸调整同时完成。
+      cancelEntryAnimations(entry, entry.id === activeId && prevState === 'active')
       snapshots.set(entry.id, { rect, prevState, prevSide })
     }
   }
 
-  if (typeof document !== 'undefined') {
-    if (stacked) {
-      const bg = ensureBackdrop(document)
-      bg.classList.add('is-visible')
-    } else if (backdrop) {
-      backdrop.classList.remove('is-visible')
-    }
+  // 设置层恢复单窗布局时立即自带遮罩。原生弹窗需要等退出动画结束后
+  // 才能重新 showModal，在此之前由共享遮罩持续提供背景模糊。
+  const needsBackdrop = stacked || (leavingEntries.size > 0 && entries[0]?.kind !== 'layer')
+  if (needsBackdrop && typeof document !== 'undefined') {
+    ensureBackdrop(document).classList.add('is-visible')
   }
 
   for (let index = 0; index < count; index += 1) {
@@ -489,12 +489,15 @@ function syncStackLayout(animate = true) {
     const snapshot = snapshots.get(entry.id)
 
     if (!stacked) {
-      clearElementStackAttrs(entry)
-      if (animate && panel && snapshot?.rect && snapshot.prevState === 'collapsed') {
+      // 退出回调再次同步模态状态时，让已经开始的单窗恢复动画自然结束。
+      if (!panel?.dataset?.dialogStackState && !entry.rail) continue
+      removeStackLayout(entry)
+      if (animate && panel && snapshot?.rect) {
         const nextRect = measureRect(panel)
         if (nextRect) {
-          const expandPhase = snapshot.prevSide === 'right' ? 'expanding-right' : 'expanding-left'
-          animatePanelGeometry(entry, panel, snapshot.rect, nextRect, ACCORDION_EXPAND_DURATION, expandPhase)
+          // 已展开的面板只调整位置和尺寸，不重播内容淡入。
+          const phase = snapshot.prevSide ? (`expanding-${snapshot.prevSide}` as const) : undefined
+          animatePanelGeometry(entry, panel, snapshot.rect, nextRect, ACCORDION_EXPAND_DURATION, phase)
         }
       }
       continue
@@ -567,9 +570,9 @@ function syncStackLayout(animate = true) {
                   if (entry.railAnimation === railAnim) entry.railAnimation = undefined
                 })
             }
-          } else if (isCollapsed && snapshot.prevState === 'collapsed') {
-            // 已有标题条在手风琴展开/切换时同步平滑滑动到新位置
-            animatePanelGeometry(entry, panel, snapshot.rect, nextRect, ACCORDION_DURATION)
+          } else if (snapshot.prevState === state) {
+            // 关闭一条收缩栏时，其余标题条和当前面板一起移到新位置。
+            animatePanelGeometry(entry, panel, snapshot.rect, nextRect, ACCORDION_EXPAND_DURATION)
           } else if (!isCollapsed && snapshot.prevState === 'collapsed') {
             // 点击标题条或关闭相邻弹窗后，平滑展开为当前活动弹窗
             const expandPhase = snapshot.prevSide === 'right' ? 'expanding-right' : 'expanding-left'
@@ -580,14 +583,17 @@ function syncStackLayout(animate = true) {
     }
   }
 
+  // 先恢复单窗遮罩，再移除共享遮罩。
+  if (!needsBackdrop) backdrop?.classList.remove('is-visible')
   syncKeydownListener()
 }
 
 export function pushDialogStackEntry(entry: DialogStackEntry): boolean {
-  leavingIds.delete(entry.id)
+  clearLeavingEntry(entry.id)
   const existingIndex = entries.findIndex((item) => item.id === entry.id)
   if (existingIndex >= 0) {
-    entries[existingIndex] = { ...entry, rail: entries[existingIndex]?.rail }
+    // Vue 的 enter 和 visible watcher 可能重复注册，保留正在运行的动画句柄。
+    Object.assign(entries[existingIndex]!, entry)
     if (activeId === entry.id) {
       return entries.length > 1
     }
@@ -595,6 +601,8 @@ export function pushDialogStackEntry(entry: DialogStackEntry): boolean {
     syncStackLayout(true)
     return entries.length > 1
   }
+  const panel = entry.getPanel?.() ?? entry.getElement()
+  if (panel) reveals.get(panel)?.cancel()
   entries.push({ ...entry })
   activeId = entry.id
   syncStackLayout(true)
@@ -612,40 +620,36 @@ export function beginLeavingDialogStackEntry(id: string) {
     const nextActive = entries[Math.max(0, index - 1)] ?? entries[0]
     activeId = nextActive?.id ?? null
   }
-  if (wasStacked) {
-    leavingIds.add(id)
-    if (removed) {
-      cancelEntryAnimations(removed)
-      removeRail(removed)
-      const outer = removed.getElement()
-      const panel = getPanelElement(removed)
-      if (outer && outer !== panel && outer.dataset) outer.dataset.dialogStackLayer = 'leaving'
-      if (panel && panel.dataset) panel.dataset.dialogStackState = 'leaving'
-    }
+  if (wasStacked && removed) {
+    leavingEntries.set(id, removed)
+    // 保留收缩条和原来的侧边定位，退出动画结束后再一起清理。
+    cancelEntryAnimations(removed)
+    const outer = removed.getElement()
+    const panel = getPanelElement(removed)
+    if (outer && outer !== panel && outer.dataset) outer.dataset.dialogStackLayer = 'leaving'
+    if (panel && panel.dataset) panel.dataset.dialogStackState = 'leaving'
   } else if (removed) {
     clearElementStackAttrs(removed)
   }
   syncStackLayout(true)
+  const active = getActiveEntry()
+  if (wasActive && active) getPanelElement(active)?.focus?.({ preventScroll: true })
 }
 
-export function finishLeavingDialogStackEntry(id: string, outer?: HTMLElement | null, panel?: HTMLElement | null) {
-  leavingIds.delete(id)
-  for (const el of [outer, panel]) {
-    if (!el || !el.dataset || !el.style) continue
-    if (el.dataset.dialogStackState === 'leaving') delete el.dataset.dialogStackState
-    if (el.dataset.dialogStackSide) delete el.dataset.dialogStackSide
-    if (el.dataset.dialogStackLayer === 'leaving') delete el.dataset.dialogStackLayer
-    if (!el.dataset.dialogStackState && !el.dataset.dialogStackLayer) {
-      el.style.removeProperty('--dialog-stack-index')
-      el.style.removeProperty('--dialog-stack-active-index')
-      el.style.removeProperty('--dialog-stack-collapsed-count')
-    }
-  }
-  syncStackLayout(false)
+function clearLeavingEntry(id: string) {
+  const entry = leavingEntries.get(id)
+  if (!entry) return false
+  leavingEntries.delete(id)
+  clearElementStackAttrs(entry)
+  return true
+}
+
+export function finishLeavingDialogStackEntry(id: string) {
+  if (clearLeavingEntry(id)) syncStackLayout(false)
 }
 
 export function removeDialogStackEntry(id: string) {
-  leavingIds.delete(id)
+  clearLeavingEntry(id)
   const index = entries.findIndex((item) => item.id === id)
   if (index < 0) {
     syncStackLayout(false)
@@ -701,7 +705,7 @@ export function hasNativeDialogAbove(id: string): boolean {
 }
 
 export function resetDialogStackForTests() {
-  leavingIds.clear()
+  for (const id of leavingEntries.keys()) clearLeavingEntry(id)
   activeId = null
   while (entries.length > 0) {
     const removed = entries.pop()

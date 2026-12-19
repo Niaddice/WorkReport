@@ -42,9 +42,7 @@ describe('SummaryGenerationDialog presets integration', () => {
     result: '',
     error: '',
     blockedReason: '',
-    exporting: false,
-    outputDirectory: 'summary',
-    outputError: '',
+    confirming: false,
   }
 
   it('renders all preset pills and marks the matching preset as active', () => {

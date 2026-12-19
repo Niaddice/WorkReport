@@ -117,6 +117,8 @@ export function useAi() {
   /** 完整框选范围，包含没有日报的日期；summaryDates 仅包含实际参与总结的日报。 */
   const summaryScopeDates = ref<string[]>([])
   const summaryResult = ref('')
+  // 流式片段和待确认的结果只用于预览，避免被模块保存或随历史替换归档。
+  const summaryPreview = ref('')
   const summaryError = ref('')
   const summaryMode = ref<SummaryMode>('')
   const summaryPromptUsed = ref('')
@@ -190,22 +192,13 @@ export function useAi() {
     const id = crypto.randomUUID()
     summaryRequestId = id
     summaryPromptUsed.value = prompt ?? settings.value.summaryPrompt
-    summaryMode.value = 'ai'
     summaryGenerating.value = true
     summaryError.value = ''
-    summaryResult.value = ''
+    summaryPreview.value = ''
     startSummaryProgress()
     const onChunk = new Channel<string>()
-    let streamed = false
     onChunk.onmessage = (chunk) => {
-      if (summaryRequestId === id && summaryVisible.value) {
-        if (!streamed) {
-          summaryResult.value = chunk
-          streamed = true
-        } else {
-          summaryResult.value += chunk
-        }
-      }
+      if (summaryRequestId === id && summaryVisible.value) summaryPreview.value += chunk
     }
     try {
       const requestedProviderId = providerId?.trim() || undefined
@@ -214,15 +207,24 @@ export function useAi() {
         : prompt === undefined
           ? aiApi.summarize(summaryContent, id, undefined, onChunk)
           : aiApi.summarize(summaryContent, id, prompt, onChunk))
-      if (summaryRequestId === id && summaryVisible.value) summaryResult.value = text
+      if (summaryRequestId === id && summaryVisible.value) summaryPreview.value = text
     } catch (cause) {
       if (summaryRequestId === id && summaryVisible.value) summaryError.value = String(cause)
     } finally {
       if (summaryRequestId === id) {
+        summaryRequestId = ''
+        if (summaryError.value) summaryPreview.value = ''
         summaryGenerating.value = false
         stopSummaryProgress()
       }
     }
+  }
+
+  function acceptSummaryPreview() {
+    if (summaryGenerating.value || !summaryPreview.value.trim() || summaryError.value) return
+    summaryResult.value = summaryPreview.value
+    summaryMode.value = 'ai'
+    summaryPreview.value = ''
   }
 
   const polishing = ref(false)
@@ -308,6 +310,7 @@ export function useAi() {
   function cancelSummary() {
     const id = summaryRequestId
     summaryRequestId = ''
+    summaryPreview.value = ''
     summaryGenerating.value = false
     stopSummaryProgress()
     if (id) void aiApi.cancel(id).catch(() => {})
@@ -328,6 +331,7 @@ export function useAi() {
     summaryDates,
     summaryScopeDates,
     summaryResult,
+    summaryPreview,
     summaryError,
     summaryMode,
     summaryPromptUsed,
@@ -335,6 +339,7 @@ export function useAi() {
     reload,
     acceptSaved,
     generateSummary,
+    acceptSummaryPreview,
     directSummary,
     organizedDirectSummary,
     openSummary,

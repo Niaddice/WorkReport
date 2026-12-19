@@ -99,12 +99,9 @@ body,
   overflow: hidden;
   background: transparent;
 }
-#app {
-  width: 100%;
-  height: 100%;
-  container: app / size;
-}
 body {
+  /* 让应用内设置层与挂到 body 的原生弹窗共享容器和层叠上下文。 */
+  container: app / size;
   margin: 0;
   min-width: 360px;
   font-size: var(--text-body);
@@ -325,12 +322,11 @@ md-filled-tonal-button svg[slot='icon'] {
   justify-content: center;
   padding: var(--app-gap);
 }
-.settings-dialog-backdrop {
+.settings-dialog-backdrop,
+.module-settings-backdrop {
   position: absolute;
   inset: 0;
   z-index: 0;
-  background: rgba(17, 29, 46, 0.3);
-  backdrop-filter: blur(4px);
 }
 .settings-dialog {
   position: relative;
@@ -419,13 +415,6 @@ md-filled-tonal-button svg[slot='icon'] {
   align-items: center;
   justify-content: center;
   padding: var(--app-gap);
-}
-.module-settings-backdrop {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  background: rgba(17, 29, 46, 0.3);
-  backdrop-filter: blur(4px);
 }
 .module-settings-dialog {
   position: relative;
@@ -2078,10 +2067,6 @@ md-filled-tonal-button svg[slot='icon'] {
   margin-top: auto;
   flex-shrink: 0;
 }
-.confirmation-dialog::backdrop {
-  background: #1d2b464d;
-  backdrop-filter: blur(3px);
-}
 .dialog-icon {
   color: var(--skin-accent);
   margin-bottom: 20px;
@@ -3456,10 +3441,6 @@ input[type='radio'] {
 .ai-dialog-description,
 .ai-dialog-actions {
   flex: 0 0 auto;
-}
-.ai-dialog::backdrop {
-  background: #1d2b4659;
-  backdrop-filter: blur(3px);
 }
 .ai-dialog-heading {
   display: flex;
@@ -5197,10 +5178,6 @@ dialog.summary-history-dialog {
 dialog.summary-history-dialog[open] {
   display: flex;
 }
-dialog.summary-history-dialog::backdrop {
-  background: rgba(15, 23, 42, 0.42);
-  backdrop-filter: blur(4px);
-}
 .summary-history-header {
   display: flex;
   align-items: center;
@@ -5993,10 +5970,6 @@ dialog[open].has-window-motion.is-closing::backdrop {
 }
 .skin-dialog[open] {
   display: flex;
-}
-.skin-dialog::backdrop {
-  background: #1d2b4659;
-  backdrop-filter: blur(3px);
 }
 .skin-dialog-heading div {
   display: flex;
@@ -9353,25 +9326,34 @@ body.is-module-maximized * {
 :root {
   --dialog-standard-width: min(920px, calc(var(--viewport-width) - 48px));
   --dialog-standard-height: min(700px, calc(var(--viewport-height) - 48px));
-  --dialog-stack-inset: 24px;
+  --dialog-stack-inset: clamp(12px, 2.5vw, 24px);
   --dialog-stack-gap: 0.5rem;
   --dialog-stack-collapsed-width: 54px;
 }
+@media (max-width: 1050px) {
+  :root {
+    --dialog-stack-collapsed-width: 44px;
+    --dialog-stack-gap: 6px;
+  }
+}
+/* 单窗与手风琴在同一帧交接遮罩，保持模糊半径和背景亮度一致。 */
+dialog::backdrop,
+.settings-dialog-backdrop,
+.module-settings-backdrop,
 .dialog-stack-backdrop {
+  background: var(--dialog-backdrop-color, rgba(17, 29, 46, 0.34));
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+}
+.dialog-stack-backdrop {
+  display: none;
   position: fixed;
   inset: 0;
   z-index: 150;
-  background: rgba(17, 29, 46, 0.34);
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
   border-radius: var(--desktop-window-radius, 0);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 200ms ease;
 }
 .dialog-stack-backdrop.is-visible {
-  opacity: 1;
-  pointer-events: auto;
+  display: block;
 }
 :root [data-dialog-stack-layer] {
   position: fixed !important;
@@ -9407,14 +9389,22 @@ body.is-module-maximized * {
     calc((100vw - var(--dialog-stack-strips-width) - var(--dialog-stack-active-width)) / 2)
   );
 }
-:root:root dialog[open][data-dialog-stack-non-modal='true'] {
+/* 仅在最后一扇原生弹窗等待恢复 showModal() 时用单窗定位。 */
+dialog[open][data-dialog-stack-non-modal='true']:not([data-dialog-stack-state]) {
   position: fixed;
   inset: 0;
   margin: auto;
   z-index: 160;
 }
-:root:root
-  :is(dialog, .settings-dialog, .module-settings-dialog, [role='dialog'])[data-dialog-stack-state='collapsed'] {
+:root dialog[open][data-dialog-stack-state],
+:root dialog[open][data-dialog-stack-non-modal]:not(.is-closing),
+:root dialog[open].is-stack-restored:not(.is-closing),
+:root dialog[open].is-stack-restored:not(.is-closing)::backdrop {
+  /* 手风琴切换时不重播单窗入场动画，最后关闭时仍正常淡出。 */
+  animation: none;
+}
+/* 退出中的收缩条仍保留 side，不套用展开面板的宽度。 */
+:root:root :is(dialog, .settings-dialog, .module-settings-dialog, [role='dialog'])[data-dialog-stack-side] {
   position: fixed;
   top: 0;
   bottom: 0;
@@ -9431,9 +9421,10 @@ body.is-module-maximized * {
   min-height: 0;
   max-height: calc(100vh - var(--dialog-stack-inset) * 2);
   margin: auto 0;
-  overflow: hidden;
+  padding: 0;
+  overflow: clip;
   pointer-events: auto;
-  border-radius: 14px;
+  border-radius: var(--desktop-radius, 10px);
   background: color-mix(in srgb, var(--skin-surface) 92%, var(--skin-canvas));
   border: 1px solid color-mix(in srgb, var(--skin-outline) 26%, transparent);
   box-shadow:
@@ -9447,7 +9438,7 @@ body.is-module-maximized * {
     .settings-dialog,
     .module-settings-dialog,
     [role='dialog']
-  )[data-dialog-stack-state='collapsed'][data-dialog-stack-side='right'] {
+  )[data-dialog-stack-state][data-dialog-stack-side='right'] {
   left: calc(
     var(--dialog-stack-group-left) + (var(--dialog-stack-index, 1) - 1) *
       (var(--dialog-stack-collapsed-width) + var(--dialog-stack-gap)) + var(--dialog-stack-active-width) +
@@ -9457,7 +9448,7 @@ body.is-module-maximized * {
 :root [data-dialog-stack-state='collapsed']::backdrop {
   display: none !important;
 }
-:root [data-dialog-stack-state='collapsed']:not(.is-stack-collapsing) > :not(.dialog-stack-collapsed-rail) {
+:root [data-dialog-stack-side]:not(.is-stack-collapsing) > :not(.dialog-stack-collapsed-rail) {
   opacity: 0 !important;
   visibility: hidden !important;
   pointer-events: none !important;
@@ -9541,7 +9532,7 @@ body.is-module-maximized * {
   align-items: center;
   justify-content: flex-start;
   gap: 12px;
-  padding: 16px 8px 10px;
+  padding: 16px 4px 10px;
   margin: 0;
   border: 0;
   border-radius: inherit;
@@ -9637,7 +9628,7 @@ body.is-module-maximized * {
 :root:root
   :is(dialog, .settings-dialog, .module-settings-dialog, [role='dialog']):is(
     [data-dialog-stack-state='active'],
-    [data-dialog-stack-state='leaving']
+    [data-dialog-stack-state='leaving']:not([data-dialog-stack-side])
   ) {
   position: fixed;
   top: 0;
@@ -9651,6 +9642,8 @@ body.is-module-maximized * {
   margin: auto 0;
   width: var(--dialog-stack-active-width);
   height: var(--dialog-standard-height);
+  min-width: 0;
+  min-height: 0;
   max-width: var(--dialog-stack-active-width);
   max-height: calc(100vh - var(--dialog-stack-inset) * 2);
   pointer-events: auto;
@@ -9661,9 +9654,9 @@ body.is-module-maximized * {
 }
 :root [data-dialog-stack-state='leaving'] {
   z-index: 185 !important;
+  pointer-events: none !important;
 }
 @media (prefers-reduced-motion: reduce) {
-  .dialog-stack-backdrop,
   .dialog-stack-collapsed-rail,
   .dialog-stack-collapsed-trigger,
   .dialog-stack-collapsed-icon,

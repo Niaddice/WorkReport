@@ -541,6 +541,8 @@ if (props.inline) {
         </div>
       </footer>
     </dialog>
+  </Teleport>
+  <Teleport to="body">
     <dialog
       v-if="excelEnabled"
       ref="excelConfirmation"

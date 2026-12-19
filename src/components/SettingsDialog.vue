@@ -5,6 +5,7 @@ import { createSurfaceMotion } from '../lib/surfaceMotion'
 import {
   activateDialogStackEntry,
   animateStackedDialogEnter,
+  animateStackedDialogLeave,
   beginLeavingDialogStackEntry,
   createDialogStackId,
   finishLeavingDialogStackEntry,
@@ -65,12 +66,12 @@ function enter(_element: Element, done: () => void) {
 }
 function leave(_element: Element, done: () => void) {
   beginLeavingDialogStackEntry(stackId)
-  if (panel.value) motion.leave(panel.value, done)
-  else done()
+  if (!panel.value) return done()
+  if (!animateStackedDialogLeave(panel.value, done)) motion.leave(panel.value, done)
 }
 function afterLeave() {
   if (props.visible) return
-  finishLeavingDialogStackEntry(stackId, layer.value, panel.value)
+  finishLeavingDialogStackEntry(stackId)
 }
 
 function requestClose(target: 'settings' | 'close' = 'settings') {
