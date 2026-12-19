@@ -7,7 +7,7 @@ export interface SummaryExportResult {
   filename: string
   path: string
 }
-export type SummaryExportFormat = 'md' | 'txt'
+export type SummaryExportFormat = 'txt'
 
 export function useSummaryOutput() {
   const loading = ref(false)
@@ -28,8 +28,7 @@ export function useSummaryOutput() {
   async function exportSummary(
     dates: string[],
     content: string,
-    format: SummaryExportFormat,
-    mode: 'ai' | 'direct' | '' = 'ai',
+    format: SummaryExportFormat = 'txt',
   ): Promise<boolean> {
     if (activeExport !== undefined) return false
     result.value = null
@@ -54,17 +53,17 @@ export function useSummaryOutput() {
     const current = () => presentationRevision === currentPresentation
     try {
       const targetPath = await save({
-        title: format === 'md' ? '导出总结为 Markdown' : '导出总结为纯文本',
+        title: '导出总结为纯文本',
         defaultPath: defaultName,
         filters: [
           {
-            name: format === 'md' ? 'Markdown 文件' : '纯文本文件',
+            name: '纯文本文件',
             extensions: [format],
           },
         ],
       })
       if (!targetPath || !current()) return false
-      const payload = summaryExportContent(content, format, mode)
+      const payload = summaryExportContent(content)
       await invoke<void>('export_text_file', { path: targetPath, content: payload })
       if (!current()) return false
       const filename = targetPath.split(/[\\/]/).pop() || defaultName

@@ -1,6 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
 import dayjs from 'dayjs'
-import { marked, type Token, type Tokens } from 'marked'
 import 'dayjs/locale/zh-cn'
 
 dayjs.locale('zh-cn')
@@ -42,11 +41,11 @@ export const summaryApi = {
 const LIST_PREFIX = /^([-*+]|\d+[.)])\s+/
 const DATE_HEADING = /^\d{4}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日(\s*日报)?$/
 
-/** AI 输入：日期带星期，使用 Markdown 标题与分隔线，便于模型区分不同日期。 */
+/** AI 输入：日期带星期，使用纯文本分段，便于模型区分不同日期。 */
 export function aiSummarySource(documents: ReportDocument[]) {
   return documents
-    .map((document) => `### ${dayjs(document.date).format('YYYY年M月D日 dddd')}\n\n${document.content.trim()}`)
-    .join('\n\n---\n\n')
+    .map((document) => `【${dayjs(document.date).format('YYYY年M月D日 dddd')}】\n${document.content.trim()}`)
+    .join('\n\n')
 }
 
 /**
@@ -374,90 +373,9 @@ export function organizeDirectSummary(documents: ReportDocument[]): string {
   return lines.join('\n')
 }
 
-function decodeEntities(text: string): string {
-  const names: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' }
-  return text.replace(/&(#x[\da-f]+|#\d+|amp|lt|gt|quot|apos|nbsp);/gi, (raw, entity: string) => {
-    if (!entity.startsWith('#')) return names[entity.toLowerCase()] ?? raw
-    const value = entity[1]?.toLowerCase() === 'x' ? Number.parseInt(entity.slice(2), 16) : Number(entity.slice(1))
-    return value > 0 && value <= 0x10ffff && !(value >= 0xd800 && value <= 0xdfff) ? String.fromCodePoint(value) : raw
-  })
-}
-
-function htmlText(text: string): string {
-  return decodeEntities(
-    text
-      .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '')
-      .replace(/<br\s*\/?\s*>/gi, '\n')
-      .replace(/<\/(?:p|div|li|h[1-6])\s*>/gi, '\n')
-      .replace(/<[^>]*>/g, ''),
-  )
-}
-
-function inlineText(tokens: Token[]): string {
-  return tokens
-    .map((token) => {
-      if (token.type === 'br') return '\n'
-      if (token.type === 'html') return htmlText((token as Tokens.HTML).text)
-      if (token.type === 'codespan') return (token as Tokens.Codespan).text
-      if (token.type === 'link' || token.type === 'image') {
-        const link = token as Tokens.Link | Tokens.Image
-        const label = 'tokens' in link && link.tokens ? inlineText(link.tokens) : decodeEntities(link.text)
-        return label === link.href || !link.href ? label : `${label} (${link.href})`
-      }
-      if ('tokens' in token && Array.isArray(token.tokens)) return inlineText(token.tokens)
-      return 'text' in token && typeof token.text === 'string' ? decodeEntities(token.text) : ''
-    })
-    .join('')
-}
-
-function blockText(tokens: Token[]): string {
-  return tokens
-    .map((token) => {
-      switch (token.type) {
-        case 'space':
-        case 'hr':
-        case 'def':
-          return ''
-        case 'html':
-          return htmlText((token as Tokens.HTML).text).trim()
-        case 'code':
-          return (token as Tokens.Code).text
-        case 'blockquote':
-          return blockText((token as Tokens.Blockquote).tokens)
-        case 'list': {
-          const list = token as Tokens.List
-          return list.items
-            .map((item, index) => {
-              const marker = list.ordered ? `${Number(list.start) + index}. ` : '- '
-              const checkbox = item.task ? `[${item.checked ? 'x' : ' '}] ` : ''
-              const content = blockText(item.tokens)
-              return `${marker}${checkbox}${content.replace(/\n/g, '\n  ')}`
-            })
-            .join('\n')
-        }
-        case 'table': {
-          const table = token as Tokens.Table
-          return [table.header, ...table.rows]
-            .map((row) => row.map((cell) => inlineText(cell.tokens)).join('\t'))
-            .join('\n')
-        }
-        default:
-          if ('tokens' in token && Array.isArray(token.tokens)) return inlineText(token.tokens)
-          return 'text' in token && typeof token.text === 'string' ? decodeEntities(token.text) : ''
-      }
-    })
-    .filter(Boolean)
-    .join('\n\n')
-}
-
-/** Preserve code and readable links while removing Markdown presentation from AI results. */
-export function markdownSummaryText(content: string): string {
-  return blockText(marked.lexer(content)).trim()
-}
-
-/** Direct summaries are already plain text; their numbering and whitespace stay intact. */
-export function summaryExportContent(content: string, format: 'md' | 'txt', mode: 'ai' | 'direct' | ''): string {
-  return format === 'txt' && mode !== 'direct' ? markdownSummaryText(content) : content
+/** 总结统一使用 TXT 纯文本，导出时按原文逐字保留。 */
+export function summaryExportContent(content: string): string {
+  return content
 }
 
 const VALID_YYYYMMDD = /^\d{8}$/
@@ -511,6 +429,75 @@ export function formatSummaryRange(record: Pick<SummaryRecord, 'startDate' | 'en
   const sameYear = record.startDate.slice(0, 4) === record.endDate.slice(0, 4)
   if (sameYear) return `${formatCnMonthDay(record.startDate)} – ${formatCnMonthDay(record.endDate)}`
   return `${formatCnFullDate(record.startDate)} – ${formatCnFullDate(record.endDate)}`
+}
+
+export interface SummaryRangeGroup {
+  rangeKey: string
+  /** 该日期区间当前展示的主条目（若包含 currentRecordId 则优先展示当前条目，否则为最新一条）。 */
+  primary: SummaryRecord
+  /** 该日期区间内的全部版本（按更新时间降序，最新在前）。 */
+  versions: SummaryRecord[]
+  /** 除主条目之外的历史版本数。 */
+  historyCount: number
+}
+
+/** 归一化一条总结的日期区间键（startDate:endDate），用于识别同一日期范围的总结。 */
+export function summaryRangeKey(record: Pick<SummaryRecord, 'startDate' | 'endDate' | 'dates'>): string {
+  let start = record.startDate?.trim() ?? ''
+  let end = record.endDate?.trim() ?? ''
+  if (!start || !end) {
+    let minDate = ''
+    let maxDate = ''
+    for (const d of record.dates) {
+      if (!VALID_YYYYMMDD.test(d)) continue
+      if (!minDate || d < minDate) minDate = d
+      if (!maxDate || d > maxDate) maxDate = d
+    }
+    start = start || minDate
+    end = end || maxDate
+  }
+  if (!start && !end) return ''
+  if (!end) end = start
+  if (!start) start = end
+  return start <= end ? `${start}:${end}` : `${end}:${start}`
+}
+
+function recordTimestamp(record: Pick<SummaryRecord, 'updatedAt' | 'createdAt'>): number {
+  return record.updatedAt || record.createdAt || 0
+}
+
+/**
+ * 将相关总结按统一日期区间合并去重：
+ * - 同一日期区间只展示一次；
+ * - 同区间内若存在多条记录，按时间倒序归为该总结的历史记录。
+ */
+export function groupSummariesByRange(
+  records: readonly SummaryRecord[],
+  currentRecordId?: string | null,
+): SummaryRangeGroup[] {
+  const byRange = new Map<string, SummaryRecord[]>()
+  for (const record of records) {
+    const key = summaryRangeKey(record) || `id:${record.id}`
+    const bucket = byRange.get(key)
+    if (bucket) bucket.push(record)
+    else byRange.set(key, [record])
+  }
+
+  const groups: SummaryRangeGroup[] = []
+  for (const [rangeKey, items] of byRange.entries()) {
+    const versions = [...items].sort((a, b) => recordTimestamp(b) - recordTimestamp(a))
+    const active = currentRecordId ? versions.find((item) => item.id === currentRecordId) : undefined
+    const primary = active ?? versions[0]!
+    groups.push({
+      rangeKey,
+      primary,
+      versions,
+      historyCount: Math.max(0, versions.length - 1),
+    })
+  }
+
+  groups.sort((a, b) => recordTimestamp(b.versions[0]!) - recordTimestamp(a.versions[0]!))
+  return groups
 }
 
 export function formatSummaryModeLabel(record: Pick<SummaryRecord, 'mode' | 'providerName'>): string {

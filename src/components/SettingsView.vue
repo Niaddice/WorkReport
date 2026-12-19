@@ -1411,7 +1411,7 @@ async function testConnection(provider: AiProvider) {
             <input v-model="exportChoices.summaries" type="checkbox" :disabled="exportingAll" />
             <span>总结</span>
           </span>
-          <span class="export-option-desc">.md 原格式</span>
+          <span class="export-option-desc">.txt 纯文本</span>
         </label>
         <label class="export-option-row">
           <span class="export-option-check">

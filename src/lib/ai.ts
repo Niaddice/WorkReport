@@ -62,7 +62,7 @@ export interface TestProviderResult {
 }
 export type SummaryMode = 'ai' | 'direct' | ''
 export const DEFAULT_SUMMARY_PROMPT =
-  '根据所选日期的日报，按项目或主题归纳工作成果、进展、问题和下一步计划，突出跨日期的变化与关联。只使用日报中的事实，保持数字、状态和原意，不编造、不夸大，使用 Markdown 输出清晰、精炼的总结。'
+  '根据所选日期的日报，按项目或主题归纳工作成果、进展、问题和下一步计划，突出跨日期的变化与关联。只使用日报中的事实，保持数字、状态和原意，不编造、不夸大，使用纯文本（TXT）输出清晰、精炼的总结，不使用 Markdown 标记。'
 export const aiApi = {
   load: () => invoke<AiSettings>('load_ai_settings'),
   detect: () => invoke<DetectedCli[]>('detect_ai_clis'),

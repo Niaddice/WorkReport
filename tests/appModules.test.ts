@@ -563,6 +563,10 @@ describe('modular home integration', () => {
       await wrapper.get('.summary-start-generation').trigger('click')
       await flushPromises()
       await wrapper.get('#summary-generation-dialog [aria-label="关闭 AI 总结"]').trigger('click')
+      await flushPromises()
+      expect(wrapper.find('.summary-close-popover[data-anchor="header"]').exists()).toBe(true)
+      await wrapper.get('.summary-close-confirm-ok').trigger('click')
+      await flushPromises()
       finishLoad(aiSettings)
       await flushPromises()
       expect(invoke.mock.calls.some(([command]) => command === 'summarize_entries')).toBe(false)
@@ -965,6 +969,8 @@ describe('modular home integration', () => {
       expect(invoke.mock.calls.some(([command]) => command === 'generate_excel_content')).toBe(false)
 
       await wrapper.get('.excel-preview-dialog[open] [aria-label="关闭 Excel报告"]').trigger('click')
+      expect(wrapper.get('.excel-preview-dialog[open] .summary-close-popover').text()).toContain('停止生成内容并关闭')
+      await wrapper.get('.excel-preview-dialog[open] .summary-close-confirm-ok').trigger('click')
       finishSave({ ...entry, content: '尚未保存的新日报内容', revision: 'v2' })
       await flushPromises()
       expect(invoke.mock.calls.some(([command]) => command === 'generate_excel_content')).toBe(false)
@@ -981,7 +987,7 @@ describe('modular home integration', () => {
     const end = start.add(2, 'day')
     const date = middle.format('YYYYMMDD')
     const entry = { date, filename: `${date}.md`, format: 'md' }
-    saveDialog.mockResolvedValueOnce('/tmp/总结_export.md')
+    saveDialog.mockResolvedValueOnce('/tmp/总结_export.txt')
     invoke.mockImplementation(async (command: string) => {
       if (command === 'list_entries') return [entry]
       if (command === 'read_entry') return { ...entry, content: '完成范围内的任务', revision: 'v1' }
@@ -1001,10 +1007,10 @@ describe('modular home integration', () => {
         '完成范围内的任务',
       )
       expect(wrapper.get('.summary-module .summary-export-icon').attributes('disabled')).toBeUndefined()
-      wrapper.getComponent(AiSummaryDialog).vm.$emit('export', 'md')
+      wrapper.getComponent(AiSummaryDialog).vm.$emit('export', 'txt')
       await flushPromises()
       expect(invoke).toHaveBeenCalledWith('export_text_file', {
-        path: '/tmp/总结_export.md',
+        path: '/tmp/总结_export.txt',
         content: expect.stringContaining('完成范围内的任务'),
       })
     } finally {
@@ -1370,7 +1376,7 @@ describe('modular home integration', () => {
     const summaryPanel = wrapper.get('[data-module-id="summary"]')
     expect(summaryPanel.find('[data-header-action-id="summary-history"]').exists()).toBe(true)
 
-    // 框选多日后，标题栏历史功能隐藏
+    // 框选多日后，标题栏历史功能保持可用（查看当前日期区间的历史）
     const cells = wrapper.findAll('.calendar-panel .day-cell')
     const start = cells.find((cell) => cell.attributes('aria-label')?.startsWith(first.format('YYYY年M月D日 ')))!
     const end = cells.find((cell) => cell.attributes('aria-label')?.startsWith(last.format('YYYY年M月D日 ')))!
@@ -1378,9 +1384,9 @@ describe('modular home integration', () => {
     await end.trigger('pointerenter')
     window.dispatchEvent(new Event('pointerup'))
     await flushPromises()
-    expect(summaryPanel.find('[data-header-action-id="summary-history"]').exists()).toBe(false)
+    expect(summaryPanel.find('[data-header-action-id="summary-history"]').exists()).toBe(true)
 
-    // 取消框选回到单日后，历史功能恢复可见并打开弹窗
+    // 取消框选回到单日后，打开当前日期区间的历史弹窗
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
     await flushPromises()
     const historyBtn = summaryPanel.get('[data-header-action-id="summary-history"]')
@@ -1476,7 +1482,7 @@ describe('modular home integration', () => {
         expect(requests[0]![1].content).toContain('完成选中任务 A')
         expect(requests[0]![1].content).toContain('完成选中任务 B')
         expect(requests[0]![1].content).not.toContain('未选中内容')
-        expect(summary.find('.summary-result').text()).toContain('框选 AI 总结结果')
+        expect(summary.get<HTMLTextAreaElement>('.summary-editor-input').element.value).toContain('框选 AI 总结结果')
       } else {
         expect(requests).toHaveLength(0)
         const editedValue = summary.get<HTMLTextAreaElement>('.summary-editor-input').element.value
@@ -2188,8 +2194,11 @@ describe('rail side preference', () => {
       const resultDialog = wrapper.get<HTMLDialogElement>('#polish-generation-dialog')
       expect(resultDialog.text()).toContain('使用 AI：专用润色模型')
 
-      // Closing before applying preserves Step 3 result & chosen AI upon reopen
-      await resultDialog.get('[aria-label="关闭 AI 润色"]').trigger('click')
+      // Closing before applying requires popover confirmation and preserves Step 3 result & chosen AI upon reopen
+      await wrapper.get('#polish-generation-dialog [aria-label="关闭 AI 润色"]').trigger('click')
+      await flushPromises()
+      expect(wrapper.get('#polish-generation-dialog .summary-close-popover').text()).toContain('确认关闭 AI 润色')
+      await wrapper.get('#polish-generation-dialog .summary-close-confirm-ok').trigger('click')
       await flushPromises()
       expect(wrapper.get<HTMLDialogElement>('#polish-generation-dialog').element.open).toBe(false)
 
@@ -2207,6 +2216,120 @@ describe('rail side preference', () => {
       await editorPanel.get('.ai-polish-button').trigger('click')
       await flushPromises()
       expect(wrapper.get('#polish-generation-dialog #polish-session-provider').text()).toContain('默认模型（默认）')
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('automatically checks cloud sync on startup when enabled, shows diff details, and restores after secondary confirmation', async () => {
+    let restored = false
+    const date = dayjs().format('YYYYMMDD')
+    invoke.mockImplementation(async (command: string) => {
+      if (command === 'load_database_settings') {
+        return {
+          ...DEFAULT_DATABASE_SETTINGS,
+          cloudBackupEnabled: true,
+          cloudBackupProvider: 'icloud',
+        }
+      }
+      if (command === 'check_cloud_sync_diff') {
+        return {
+          enabled: true,
+          provider: 'icloud',
+          ready: true,
+          reason: '',
+          hasCloudBackup: true,
+          inSync: false,
+          cloudFilename: 'workreport-backup.sqlite',
+          cloudModifiedAt: 1_766_000_000_000,
+          localModifiedAt: 1_766_010_000_000,
+          localCounts: { journals: 2, summaries: 0, history: 1 },
+          cloudCounts: { journals: 2, summaries: 0, history: 1 },
+          diffCount: 2,
+          diffs: [
+            {
+              id: `journal:${date}`,
+              category: 'journal',
+              status: 'modified',
+              key: date,
+              title: `${dayjs(date).format('YYYY-MM-DD')} 日报`,
+              summary: '本地 8 字 · 云端 8 字',
+              localUpdatedAt: 1_766_010_000_000,
+              cloudUpdatedAt: 1_766_000_000_000,
+              localContent: '本地版本日报正文',
+              cloudContent: '云端版本日报正文',
+            },
+            {
+              id: 'settings:ai',
+              category: 'settings',
+              status: 'modified',
+              key: 'ai',
+              title: 'AI 设置',
+              summary: '本地与云端配置不一致',
+              localUpdatedAt: null,
+              cloudUpdatedAt: null,
+              localContent: '{"summaryPrompt":"local"}',
+              cloudContent: '{"summaryPrompt":"cloud"}',
+            },
+          ],
+        }
+      }
+      if (command === 'restore_from_cloud') {
+        restored = true
+        return {
+          provider: 'icloud',
+          filename: 'workreport-backup.sqlite',
+          counts: { journals: 2, summaries: 0, history: 1 },
+        }
+      }
+      if (command === 'list_entries') {
+        return [{ date, filename: `${date}.txt`, format: 'txt' }]
+      }
+      if (command === 'read_entry') {
+        return {
+          date,
+          filename: `${date}.txt`,
+          format: 'txt',
+          content: restored ? '云端版本日报正文' : '本地版本日报正文',
+          revision: restored ? 'v2' : 'v1',
+        }
+      }
+      return commandResult(command)
+    })
+
+    const wrapper = await openDemoWorkspace()
+    try {
+      await flushPromises()
+      expect(invoke).toHaveBeenCalledWith('check_cloud_sync_diff', {})
+      const dialog = wrapper.get<HTMLDialogElement>('#cloud-sync-diff-dialog')
+      expect(dialog.element.open).toBe(true)
+      expect(dialog.text()).toContain('共 2 处不一致')
+      expect(dialog.text()).toContain('云端版本日报正文')
+
+      // Clicking cloud-overwrite-local opens secondary confirmation popover before restoring
+      await wrapper.get('#cloud-sync-diff-dialog .cloud-diff-restore-button').trigger('click')
+      await flushPromises()
+      expect(invoke).not.toHaveBeenCalledWith('restore_from_cloud', expect.anything())
+      expect(wrapper.get('#cloud-sync-diff-dialog .summary-close-popover').text()).toContain('确认用云端覆盖本地')
+
+      await wrapper.get('#cloud-sync-diff-dialog .summary-close-confirm-ok').trigger('click')
+      await flushPromises()
+      await flushPromises()
+
+      expect(invoke).toHaveBeenCalledWith('restore_from_cloud', {})
+      expect(wrapper.get<HTMLDialogElement>('#cloud-sync-diff-dialog').element.open).toBe(false)
+      expect(wrapper.get<HTMLTextAreaElement>('.markdown-editor').element.value).toBe('云端版本日报正文')
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('skips startup cloud sync check when cloud backup is disabled', async () => {
+    const wrapper = await openDemoWorkspace()
+    try {
+      await flushPromises()
+      expect(invoke).not.toHaveBeenCalledWith('check_cloud_sync_diff', expect.anything())
+      expect(wrapper.get<HTMLDialogElement>('#cloud-sync-diff-dialog').element.open).toBe(false)
     } finally {
       wrapper.unmount()
     }

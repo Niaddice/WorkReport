@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import dayjs from 'dayjs'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
@@ -16,6 +16,7 @@ import {
   PhX,
 } from '@phosphor-icons/vue'
 import AppSelect from './AppSelect.vue'
+import CloseConfirmPopover from './CloseConfirmPopover.vue'
 import { createDialogMotion } from '../lib/dialogMotion'
 import { computeLineDiff } from '../lib/lineDiff'
 import { DEFAULT_POLISH_PROMPT, POLISH_PRESETS, matchPolishPreset } from '../lib/polishPresets'
@@ -55,8 +56,48 @@ const emit = defineEmits<{
 
 const dialog = ref<HTMLDialogElement>()
 const motion = createDialogMotion(() => dialog.value)
+type CloseAnchor = 'header' | 'footer'
+const closePopoverAnchor = ref<CloseAnchor | null>(null)
+const headerCloseAnchor = ref<HTMLElement>()
+const footerCloseAnchor = ref<HTMLElement>()
 const copied = ref(false)
 const resultView = ref<'preview' | 'diff'>('preview')
+const initialPrompt = ref(props.prompt)
+const sessionGenerated = ref(!props.configuring && !props.generating && Boolean(props.result.trim()))
+const promptModified = computed(() => props.prompt !== initialPrompt.value)
+const needsCloseConfirm = computed(() => props.generating || sessionGenerated.value || promptModified.value)
+const closeConfirmCopy = computed(() => {
+  if (props.generating) {
+    return {
+      title: '停止润色并关闭？',
+      description: 'AI 正在润色当前内容，关闭弹窗将中止本次润色。',
+      cancelLabel: '继续润色',
+      confirmLabel: '停止并关闭',
+    }
+  }
+  if (sessionGenerated.value && promptModified.value) {
+    return {
+      title: '确认关闭 AI 润色？',
+      description: '本次润色结果尚未回填，关闭后临时提示词调整与结果将不会保留。',
+      cancelLabel: '继续留在弹窗',
+      confirmLabel: '确认关闭',
+    }
+  }
+  if (sessionGenerated.value) {
+    return {
+      title: '确认关闭 AI 润色？',
+      description: '本次润色结果尚未回填，确定关闭当前弹窗吗？',
+      cancelLabel: '继续查看',
+      confirmLabel: '确认关闭',
+    }
+  }
+  return {
+    title: '放弃提示词调整并关闭？',
+    description: '当前已调整本次润色提示词，关闭后修改将不会保留。',
+    cancelLabel: '继续编辑',
+    confirmLabel: '确认关闭',
+  }
+})
 
 const step = computed(() => (props.configuring ? 0 : props.generating ? 1 : 2))
 const providerOptions = computed(() => props.providers ?? [])
@@ -118,6 +159,38 @@ const deltaText = computed(() => {
 })
 
 watch(
+  () => props.visible,
+  (visible) => {
+    if (visible) {
+      initialPrompt.value = props.prompt
+      sessionGenerated.value = !props.configuring && !props.generating && Boolean(props.result.trim())
+      closePopoverAnchor.value = null
+    } else {
+      closePopoverAnchor.value = null
+      sessionGenerated.value = false
+    }
+  },
+)
+
+watch(
+  [() => props.visible, () => props.configuring, () => props.generating, () => props.result],
+  ([visible, configuring, generating, result]) => {
+    if (visible && !configuring && !generating && result.trim()) {
+      sessionGenerated.value = true
+    }
+  },
+)
+
+watch(
+  () => props.configuring,
+  (configuring) => {
+    if (!configuring && closePopoverAnchor.value === 'footer') {
+      closePopoverAnchor.value = null
+    }
+  },
+)
+
+watch(
   [() => props.visible, dialog],
   ([visible]) => {
     if (visible) {
@@ -137,7 +210,42 @@ watch(
   },
 )
 
-onBeforeUnmount(() => motion.dispose())
+function onOutsidePointer(event: PointerEvent) {
+  if (!closePopoverAnchor.value) return
+  const target = event.target as Node | null
+  if (!target) return
+  const activeRoot = closePopoverAnchor.value === 'header' ? headerCloseAnchor.value : footerCloseAnchor.value
+  if (!activeRoot?.contains(target)) closePopoverAnchor.value = null
+}
+
+onMounted(() => document.addEventListener('pointerdown', onOutsidePointer))
+onBeforeUnmount(() => {
+  document.removeEventListener('pointerdown', onOutsidePointer)
+  motion.dispose()
+})
+
+function requestClose(anchor: CloseAnchor) {
+  if (!needsCloseConfirm.value) {
+    closePopoverAnchor.value = null
+    emit('close')
+    return
+  }
+  closePopoverAnchor.value = closePopoverAnchor.value === anchor ? null : anchor
+}
+
+function cancelCloseConfirm() {
+  closePopoverAnchor.value = null
+}
+
+function confirmClose() {
+  if (!closePopoverAnchor.value) return
+  closePopoverAnchor.value = null
+  emit('close')
+}
+
+function onDialogCancel() {
+  if (closePopoverAnchor.value) closePopoverAnchor.value = null
+}
 
 async function copy() {
   try {
@@ -160,8 +268,7 @@ async function copy() {
       tabindex="-1"
       aria-labelledby="polish-generation-title"
       aria-describedby="polish-generation-description"
-      @cancel.prevent="emit('close')"
-      @click.self="emit('close')"
+      @cancel.prevent="onDialogCancel"
     >
       <header class="ai-dialog-heading">
         <div>
@@ -169,15 +276,32 @@ async function copy() {
           <h2 id="polish-generation-title">AI 润色</h2>
         </div>
         <span>{{ configuring ? '确认润色' : generating ? 'AI 处理中' : '结果与回填' }}</span>
-        <button
-          type="button"
-          class="toolbar-icon-button"
-          data-window-close="default"
-          aria-label="关闭 AI 润色"
-          @click="emit('close')"
-        >
-          <PhX :size="16" aria-hidden="true" />
-        </button>
+        <div ref="headerCloseAnchor" class="summary-close-anchor">
+          <button
+            type="button"
+            class="toolbar-icon-button"
+            data-window-close="default"
+            aria-label="关闭 AI 润色"
+            :aria-expanded="closePopoverAnchor === 'header'"
+            aria-haspopup="dialog"
+            @click="requestClose('header')"
+          >
+            <PhX :size="16" aria-hidden="true" />
+          </button>
+          <CloseConfirmPopover
+            :open="closePopoverAnchor === 'header'"
+            anchor="header"
+            placement="bottom"
+            id-prefix="polish-close-confirm"
+            :title="closeConfirmCopy.title"
+            :description="closeConfirmCopy.description"
+            :cancel-label="closeConfirmCopy.cancelLabel"
+            :confirm-label="closeConfirmCopy.confirmLabel"
+            :danger="generating"
+            @cancel="cancelCloseConfirm"
+            @confirm="confirmClose"
+          />
+        </div>
       </header>
       <p id="polish-generation-description" class="ai-dialog-description">
         {{
@@ -394,9 +518,29 @@ async function copy() {
           >
             <PhCheck v-if="copied" :size="15" /><PhCopy v-else :size="15" />
           </button>
-          <md-text-button class="dialog-button dialog-button-secondary" data-window-close @click="emit('close')">
-            {{ generating ? '取消润色' : configuring ? '取消' : '返回' }}
-          </md-text-button>
+          <div ref="footerCloseAnchor" class="summary-close-anchor">
+            <md-text-button
+              class="dialog-button dialog-button-secondary"
+              :data-window-close="configuring || generating ? '' : undefined"
+              :aria-expanded="configuring || generating ? closePopoverAnchor === 'footer' : undefined"
+              @click="configuring || generating ? requestClose('footer') : emit('edit')"
+            >
+              {{ generating ? '取消润色' : configuring ? '取消' : '返回' }}
+            </md-text-button>
+            <CloseConfirmPopover
+              :open="closePopoverAnchor === 'footer'"
+              anchor="footer"
+              placement="top"
+              id-prefix="polish-close-confirm"
+              :title="closeConfirmCopy.title"
+              :description="closeConfirmCopy.description"
+              :cancel-label="closeConfirmCopy.cancelLabel"
+              :confirm-label="closeConfirmCopy.confirmLabel"
+              :danger="generating"
+              @cancel="cancelCloseConfirm"
+              @confirm="confirmClose"
+            />
+          </div>
           <md-filled-button
             v-if="configuring"
             class="dialog-button dialog-button-primary polish-start-generation"

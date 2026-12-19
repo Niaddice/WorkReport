@@ -153,7 +153,7 @@ export function createTextareaScrollReader() {
       if (!mirror.isConnected) element.ownerDocument.body.append(mirror)
       const origin = lines[0].offsetTop
       starts = lines.map((line) => line.offsetTop - origin)
-      const lineHeight = Number.parseFloat(style.lineHeight) || (Number.parseFloat(style.fontSize) || 12) * 1.85
+      const lineHeight = Number.parseFloat(style.lineHeight) || (Number.parseFloat(style.fontSize) || 12) * 1.4
       if (lines.length > 1 && starts.at(-1) === 0) starts = lines.map((_, index) => index * lineHeight)
       end = Math.max(starts.at(-1)! + lineHeight, lines.at(-1)!.offsetTop + lines.at(-1)!.offsetHeight - origin)
     }

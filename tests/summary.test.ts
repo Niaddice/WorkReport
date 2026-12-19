@@ -5,13 +5,14 @@ import {
   formatSummaryModeLabel,
   formatSummaryRange,
   formatSummaryTimestamp,
-  markdownSummaryText,
+  groupSummariesByRange,
   organizeDirectSummary,
   plainTextSummary,
   summaryContentSnippet,
   summaryExportContent,
   summaryIntersectsBounds,
   summaryIntersectsDates,
+  summaryRangeKey,
   type SummaryRecord,
 } from '../src/lib/summary'
 
@@ -21,10 +22,11 @@ const documents = [
 ]
 
 describe('summary content', () => {
-  it('keeps the weekday and markdown separators for the AI source', () => {
-    expect(aiSummarySource(documents)).toBe(
-      '### 2026年10月18日 星期日\n\n完成事项 A\n\n- 细节 A\n\n---\n\n### 2026年10月19日 星期一\n\n继续推进 B',
-    )
+  it('keeps the weekday in plain text sections for the AI source without Markdown markers', () => {
+    const source = aiSummarySource(documents)
+    expect(source).toBe('【2026年10月18日 星期日】\n完成事项 A\n\n- 细节 A\n\n【2026年10月19日 星期一】\n继续推进 B')
+    expect(source).not.toContain('###')
+    expect(source).not.toContain('---')
   })
   it('outputs plain text without weekday or separators, numbering items per day', () => {
     const text = plainTextSummary(documents)
@@ -45,25 +47,11 @@ describe('summary content', () => {
       '2026年10月20日\n\n1. 第一行\n   第二行',
     )
   })
-  it('exports AI Markdown as readable plain text without losing code, links, or task status', () => {
-    const markdown =
-      '# 本周总结\n\n完成 **驾驶舱** 与 _文档_。\n\n- [x] 提交 `view.ts`\n- [ ] 阅读 [设计说明](https://example.com/design)\n\n> 下一步：优化\n\n```ts\nconst text = "# 保留代码"\n```'
-    expect(markdownSummaryText(markdown)).toBe(
-      '本周总结\n\n完成 驾驶舱 与 文档。\n\n- [x] 提交 view.ts\n- [ ] 阅读 设计说明 (https://example.com/design)\n\n下一步：优化\n\nconst text = "# 保留代码"',
-    )
-  })
-  it('preserves ordered list starts and table values while removing presentation markup', () => {
-    const markdown =
-      '3. 已完成\n4. 下一步\n\n| 事项 | 状态 |\n| --- | --- |\n| **文档** | 已完成 |\n\n---\n\nA &amp; B<br>下一行'
-    expect(markdownSummaryText(markdown)).toBe('3. 已完成\n4. 下一步\n\n事项\t状态\n文档\t已完成\n\nA & B\n下一行')
-  })
-  it('keeps direct summary text and all Markdown exports byte-for-byte intact', () => {
+  it('keeps all TXT summary exports byte-for-byte intact', () => {
     const direct = '2026年10月22日\n\n1. 使用 # 标签\n   保留 **原文** 与缩进\n'
-    expect(summaryExportContent(direct, 'txt', 'direct')).toBe(direct)
-    expect(summaryExportContent(direct, 'md', 'direct')).toBe(direct)
-    const markdown = '# 工作总结\n\n**完成**\n'
-    expect(summaryExportContent(markdown, 'md', 'ai')).toBe(markdown)
-    expect(summaryExportContent(markdown, 'txt', 'ai')).toBe('工作总结\n\n完成')
+    expect(summaryExportContent(direct)).toBe(direct)
+    const aiText = '本周总结\n\n1. 完成核心功能开发\n2. 保留 #123 与 **原样**\n'
+    expect(summaryExportContent(aiText)).toBe(aiText)
   })
 
   it('organizes multi-day journals locally without AI, deduplicating items and grouping by category', () => {
@@ -142,5 +130,60 @@ describe('summary content', () => {
     expect(formatScopeDatesLabel(['20261122'])).toBe('2026年11月22日')
     expect(formatScopeDatesLabel(['20261118', '20261122'])).toBe('2026年11月18日 – 11月22日')
     expect(formatScopeDatesLabel(['20251229', '20260104'])).toBe('2025年12月29日 – 2026年1月4日')
+  })
+
+  it('groups summaries by identical date range once and treats extra records as history', () => {
+    const records: SummaryRecord[] = [
+      {
+        id: 'week-old',
+        startDate: '20261116',
+        endDate: '20261122',
+        dates: ['20261116', '20261122'],
+        mode: 'ai',
+        prompt: '旧版',
+        providerName: 'Claude',
+        content: '旧版周报',
+        createdAt: 1000,
+        updatedAt: 1000,
+      },
+      {
+        id: 'day-only',
+        startDate: '20261122',
+        endDate: '20261122',
+        dates: ['20261122'],
+        mode: 'direct',
+        prompt: '',
+        providerName: '直接总结',
+        content: '单日总结',
+        createdAt: 2000,
+        updatedAt: 2000,
+      },
+      {
+        id: 'week-new',
+        startDate: '20261116',
+        endDate: '20261122',
+        dates: ['20261116', '20261120', '20261122'],
+        mode: 'ai',
+        prompt: '新版',
+        providerName: 'OpenAI',
+        content: '新版周报',
+        createdAt: 3000,
+        updatedAt: 3000,
+      },
+    ]
+
+    expect(summaryRangeKey(records[0]!)).toBe('20261116:20261122')
+    const grouped = groupSummariesByRange(records)
+    expect(grouped).toHaveLength(2)
+    expect(grouped[0]!.rangeKey).toBe('20261116:20261122')
+    expect(grouped[0]!.primary.id).toBe('week-new')
+    expect(grouped[0]!.versions.map((item) => item.id)).toEqual(['week-new', 'week-old'])
+    expect(grouped[0]!.historyCount).toBe(1)
+    expect(grouped[1]!.rangeKey).toBe('20261122:20261122')
+    expect(grouped[1]!.historyCount).toBe(0)
+
+    const withActiveOld = groupSummariesByRange(records, 'week-old')
+    expect(withActiveOld[0]!.primary.id).toBe('week-old')
+    expect(withActiveOld[0]!.versions.map((item) => item.id)).toEqual(['week-new', 'week-old'])
   })
 })

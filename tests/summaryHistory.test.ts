@@ -107,13 +107,13 @@ function createContext(overrides: Partial<ModuleContext> = {}): ModuleContext {
 }
 
 describe('Summary module title bar history & storage warning', () => {
-  it('shows history button on single date, hides on range selection, and archives unsaved current summary when replaced', async () => {
+  it('shows range-scoped history on single date and range selection, disables replacing current version, and archives unsaved summary when replaced', async () => {
     const savedRecords: SummaryRecord[] = [
       {
         id: 'hist-1',
-        startDate: '20261120',
+        startDate: '20261122',
         endDate: '20261122',
-        dates: ['20261120', '20261122'],
+        dates: ['20261122'],
         mode: 'ai',
         prompt: '总结重点',
         providerName: 'OpenAI',
@@ -186,10 +186,10 @@ describe('Summary module title bar history & storage warning', () => {
     expect(wrapper.find('[data-header-action-id="summary-history"]').exists()).toBe(true)
     expect(messages.value.some((m) => m.tone === 'warning' && m.text.includes('已达上限'))).toBe(false)
 
-    // 框选多日期时，历史按钮隐藏
+    // 框选多日期时，标题栏历史按钮也保持可用
     ctx.rangeDates.value = ['20261121', '20261122']
     await flushPromises()
-    expect(wrapper.find('[data-header-action-id="summary-history"]').exists()).toBe(false)
+    expect(wrapper.find('[data-header-action-id="summary-history"]').exists()).toBe(true)
 
     // 恢复单日期选中并点击打开历史弹窗
     ctx.rangeDates.value = []
@@ -201,12 +201,21 @@ describe('Summary module title bar history & storage warning', () => {
     const dialog = document.body.querySelector('.summary-history-dialog')!
     expect(dialog).not.toBeNull()
 
-    // 点击左侧历史列表，在右侧展示对应内容
+    // 选中已是当前版本的记录时，「替换当前」应禁用并提示“已是当前版本”
     const items = Array.from(dialog.querySelectorAll<HTMLButtonElement>('.summary-history-item'))
     expect(items).toHaveLength(2)
+    items[0]!.click()
+    await flushPromises()
+    const replaceBtn = dialog.querySelector<HTMLButtonElement>('.summary-history-replace-btn')!
+    expect(replaceBtn.hasAttribute('disabled')).toBe(true)
+    expect(replaceBtn.textContent).toContain('已是当前版本')
+
+    // 点击第二条历史记录，右侧展示对应内容且允许替换
     items[1]!.click()
     await flushPromises()
     expect(dialog.querySelector('.summary-history-content')?.textContent).toContain('早期合并版本')
+    expect(replaceBtn.getAttribute('disabled')).not.toBe('true')
+    expect(replaceBtn.textContent).toContain('替换当前')
 
     // 点击“取消”先关闭弹窗，通过功能菜单切回“当前日报合并”，再重新打开并用历史记录“替换当前”
     dialog.querySelector<HTMLElement>('.dialog-button-secondary')?.click()
@@ -229,7 +238,9 @@ describe('Summary module title bar history & storage warning', () => {
     await flushPromises()
 
     expect(savedRecords.some((r) => r.content === '当前未保存的合并总结内容')).toBe(true)
-    expect(wrapper.get('.summary-module').text()).toContain('完成架构调整')
+    expect(wrapper.get<HTMLTextAreaElement>('.summary-module .summary-editor-input').element.value).toContain(
+      '完成架构调整',
+    )
   })
 
   it('highlights leftmost save icon in blue when unsaved, saves on click, and triggers direct organized summary', async () => {
@@ -668,18 +679,21 @@ describe('Summary module title bar history & storage warning', () => {
 
   it('sizes default expanded drawer to its items and caps at 3 items until resized', async () => {
     localStorage.removeItem('workreport:summary-drawer-height')
-    const makeRecord = (index: number): SummaryRecord => ({
-      id: `sum-${index}`,
-      startDate: '20261122',
-      endDate: '20261122',
-      dates: ['20261122'],
-      mode: index % 2 === 0 ? 'ai' : 'direct',
-      prompt: '',
-      providerName: index % 2 === 0 ? 'OpenAI' : '直接总结',
-      content: `总结内容 ${index}`,
-      createdAt: 1000 + index,
-      updatedAt: 1000 + index,
-    })
+    const makeRecord = (index: number): SummaryRecord => {
+      const startDay = String(15 + index).padStart(2, '0')
+      return {
+        id: `sum-${index}`,
+        startDate: `202611${startDay}`,
+        endDate: '20261122',
+        dates: [`202611${startDay}`, '20261122'],
+        mode: index % 2 === 0 ? 'ai' : 'direct',
+        prompt: '',
+        providerName: index % 2 === 0 ? 'OpenAI' : '直接总结',
+        content: `总结内容 ${index}`,
+        createdAt: 1000 + index,
+        updatedAt: 1000 + index,
+      }
+    }
 
     const origGetBoundingClientRect = HTMLElement.prototype.getBoundingClientRect
     const origGetComputedStyle = window.getComputedStyle
@@ -881,13 +895,11 @@ describe('Summary module title bar history & storage warning', () => {
     wrappers.push(wrapper)
     await flushPromises()
 
-    // AI 已保存总结默认渲染 Markdown，双击（或工具栏编辑按钮）进入编辑模式并可保存更新
-    expect(wrapper.find('.summary-markdown').exists()).toBe(true)
-    await wrapper.get('.summary-markdown').trigger('dblclick')
-    await flushPromises()
-
+    // AI 已保存总结统一以纯文本编辑器直接展示，可直接编辑并保存更新，不再渲染 Markdown
+    expect(wrapper.find('.summary-markdown').exists()).toBe(false)
     const editor = wrapper.get<HTMLTextAreaElement>('.summary-editor-input')
-    await editor.setValue('## 今日成果\n\n- 完成联调并补充验证')
+    expect(editor.element.value).toBe('## 今日成果\n\n- 完成联调')
+    await editor.setValue('一、今日成果\n\n1. 完成联调并补充验证')
     await flushPromises()
 
     const saveBtn = wrapper.get('[data-header-action-id="summary-save"]')
@@ -895,6 +907,260 @@ describe('Summary module title bar history & storage warning', () => {
     await saveBtn.trigger('click')
     await flushPromises()
 
-    expect(savedRecords[0]!.content).toBe('## 今日成果\n\n- 完成联调并补充验证')
+    expect(savedRecords[0]!.content).toBe('一、今日成果\n\n1. 完成联调并补充验证')
+  })
+
+  it('deduplicates same date-range summaries in related summaries drawer and opens their history records', async () => {
+    const savedRecords: SummaryRecord[] = [
+      {
+        id: 'week-v2',
+        startDate: '20261116',
+        endDate: '20261122',
+        dates: ['20261116', '20261120', '20261122'],
+        mode: 'ai',
+        prompt: '第二版周报提示词',
+        providerName: 'OpenAI',
+        content: '第二版周报正文',
+        createdAt: 3000,
+        updatedAt: 3000,
+      },
+      {
+        id: 'week-v1',
+        startDate: '20261116',
+        endDate: '20261122',
+        dates: ['20261116', '20261122'],
+        mode: 'ai',
+        prompt: '第一版周报提示词',
+        providerName: 'Claude',
+        content: '第一版周报正文',
+        createdAt: 2000,
+        updatedAt: 2000,
+      },
+      {
+        id: 'day-v1',
+        startDate: '20261122',
+        endDate: '20261122',
+        dates: ['20261122'],
+        mode: 'direct',
+        prompt: '',
+        providerName: '直接总结',
+        content: '单日总结正文',
+        createdAt: 1500,
+        updatedAt: 1500,
+      },
+    ]
+
+    invoke.mockImplementation(async (command: string, args?: { record?: SummaryRecord }) => {
+      if (command === 'list_summaries') {
+        return [...savedRecords].sort((a, b) => b.updatedAt - a.updatedAt)
+      }
+      if (command === 'save_summary' && args?.record) {
+        const idx = savedRecords.findIndex((item) => item.id === args.record!.id)
+        if (idx >= 0) savedRecords[idx] = args.record
+        else savedRecords.push(args.record)
+        return args.record
+      }
+      return undefined
+    })
+
+    const ctx = createContext()
+    const wrapper = mount(
+      {
+        components: { ModulePanel, SummaryModule },
+        setup: () => ({ icon: PhSparkle }),
+        template: `
+          <ModulePanel id="summary" title="总结" :icon="icon" :can-remove="true" :dragging="false">
+            <SummaryModule />
+          </ModulePanel>
+        `,
+      },
+      {
+        attachTo: document.body,
+        global: { provide: { [MODULE_CONTEXT as symbol]: ctx } },
+      },
+    )
+    wrappers.push(wrapper)
+    await flushPromises()
+
+    // 同一日期范围（11月16日 – 11月22日）有 2 条总结，相关总结只显示 1 条，总数为 2
+    expect(wrapper.get('.summary-drawer-bar .summary-drawer-count').text()).toBe('2')
+
+    await wrapper.get('.summary-drawer-bar').trigger('click')
+    await flushPromises()
+
+    const drawer = wrapper.get('#summary-intersecting-drawer')
+    const items = drawer.findAll('.summary-drawer-item')
+    expect(items).toHaveLength(2)
+    expect(items[0]!.text()).toContain('11月16日 – 11月22日')
+    expect(items[0]!.text()).toContain('历史 1')
+    expect(items[1]!.text()).toContain('11月22日')
+    expect(items[1]!.find('.summary-drawer-history-btn').exists()).toBe(false)
+
+    // 点击「历史 1」打开该日期区间的总结历史弹窗，仅展示该区间的 2 条版本
+    await items[0]!.get('.summary-drawer-history-btn').trigger('click')
+    await flushPromises()
+
+    const dialog = document.querySelector<HTMLDialogElement>('.summary-history-dialog')!
+    expect(dialog.open).toBe(true)
+    expect(dialog.querySelector('.summary-history-date-badge')?.textContent).toBe('11月16日 – 11月22日')
+    const historyItems = dialog.querySelectorAll('.summary-history-item')
+    expect(historyItems).toHaveLength(2)
+    expect(dialog.textContent).toContain('第一版周报正文')
+    expect(dialog.textContent).not.toContain('单日总结正文')
+
+    // 点击「替换当前」切换到历史版本（第一版周报正文）
+    dialog.querySelector<HTMLElement>('.summary-history-replace-btn')!.click()
+    await flushPromises()
+    expect(dialog.open).toBe(false)
+    expect(wrapper.get<HTMLTextAreaElement>('.summary-module-panel .summary-editor-input').element.value).toBe(
+      '第一版周报正文',
+    )
+  })
+
+  it('supports deleting a single history version in SummaryHistoryDialog, deleting an entire range group in drawer, and deduplicating saves per range', async () => {
+    const savedRecords: SummaryRecord[] = [
+      {
+        id: 'week-v2',
+        startDate: '20261116',
+        endDate: '20261122',
+        dates: ['20261116', '20261120', '20261122'],
+        mode: 'ai',
+        prompt: '第二版周报提示词',
+        providerName: 'OpenAI',
+        content: '第二版周报正文',
+        createdAt: 4000,
+        updatedAt: 4000,
+      },
+      {
+        id: 'week-v1',
+        startDate: '20261116',
+        endDate: '20261122',
+        dates: ['20261116', '20261122'],
+        mode: 'ai',
+        prompt: '第一版周报提示词',
+        providerName: 'Claude',
+        content: '第一版周报正文',
+        createdAt: 3000,
+        updatedAt: 3000,
+      },
+      {
+        id: 'day-v1',
+        startDate: '20261122',
+        endDate: '20261122',
+        dates: ['20261122'],
+        mode: 'direct',
+        prompt: '',
+        providerName: '直接总结',
+        content: '单日自动归纳内容',
+        createdAt: 2000,
+        updatedAt: 2000,
+      },
+    ]
+
+    invoke.mockImplementation(async (command: string, args?: { id?: string; record?: SummaryRecord }) => {
+      if (command === 'list_summaries') {
+        return [...savedRecords].sort((a, b) => b.updatedAt - a.updatedAt)
+      }
+      if (command === 'save_summary' && args?.record) {
+        const idx = savedRecords.findIndex((item) => item.id === args.record!.id)
+        if (idx >= 0) savedRecords[idx] = args.record
+        else savedRecords.push(args.record)
+        return args.record
+      }
+      if (command === 'delete_summary' && args?.id) {
+        const idx = savedRecords.findIndex((item) => item.id === args.id)
+        if (idx >= 0) savedRecords.splice(idx, 1)
+        return undefined
+      }
+      return undefined
+    })
+
+    const ctx = createContext()
+    ctx.actions.organizedDirectSummary = vi.fn(() => {
+      ctx.ai.summaryMode.value = 'direct'
+      ctx.ai.summaryResult.value = '单日自动归纳内容'
+    })
+
+    const wrapper = mount(
+      {
+        components: { ModulePanel, SummaryModule },
+        setup: () => ({ icon: PhSparkle }),
+        template: `
+          <ModulePanel id="summary" title="总结" :icon="icon" :can-remove="true" :dragging="false">
+            <SummaryModule />
+          </ModulePanel>
+        `,
+      },
+      {
+        attachTo: document.body,
+        global: { provide: { [MODULE_CONTEXT as symbol]: ctx } },
+      },
+    )
+    wrappers.push(wrapper)
+    await flushPromises()
+
+    // 1. 即使 savedSummaries[0] 是更新的周总结，再次生成相同内容的单日总结也不会重复入库
+    await wrapper.get('.module-tools-button').trigger('click')
+    await flushPromises()
+    const directItem = Array.from(document.body.querySelectorAll<HTMLButtonElement>('.module-tools-option')).find((b) =>
+      b.textContent?.includes('直接总结'),
+    )!
+    directItem.click()
+    await flushPromises()
+    expect(invoke.mock.calls.filter(([cmd]) => cmd === 'save_summary')).toHaveLength(0)
+    expect(savedRecords).toHaveLength(3)
+
+    // 2. 在「总结历史」弹窗中通过 Popover 删除单条旧历史记录（week-v1），不影响 week-v2
+    await wrapper.get('.summary-drawer-bar').trigger('click')
+    await flushPromises()
+    const drawer = wrapper.get('#summary-intersecting-drawer')
+    await drawer.findAll('.summary-drawer-item')[0]!.get('.summary-drawer-history-btn').trigger('click')
+    await flushPromises()
+
+    const dialog = document.querySelector<HTMLDialogElement>('.summary-history-dialog')!
+    const historyItems = dialog.querySelectorAll<HTMLButtonElement>('.summary-history-item')
+    expect(historyItems).toHaveLength(2)
+    historyItems[1]!.click()
+    await flushPromises()
+
+    dialog.querySelector<HTMLButtonElement>('.summary-history-delete-btn')!.click()
+    await flushPromises()
+    expect(dialog.querySelector('.summary-close-popover')?.textContent).toContain('确认删除此条历史总结')
+    dialog.querySelector<HTMLButtonElement>('.summary-close-confirm-ok')!.click()
+    await flushPromises()
+
+    expect(invoke).toHaveBeenCalledWith('delete_summary', { id: 'week-v1' })
+    expect(savedRecords.map((r) => r.id)).toEqual(['week-v2', 'day-v1'])
+    dialog.querySelector<HTMLButtonElement>('.summary-history-close')!.click()
+    await flushPromises()
+
+    // 3. 重新塞入一条同区间历史后，在抽屉里删除整组日期区间时，应明确提示「删除全部(2)」并一并删除全部版本
+    savedRecords.push({
+      id: 'week-v0',
+      startDate: '20261116',
+      endDate: '20261122',
+      dates: ['20261116', '20261122'],
+      mode: 'ai',
+      prompt: '',
+      providerName: 'Claude',
+      content: '更早周报正文',
+      createdAt: 1000,
+      updatedAt: 1000,
+    })
+    ctx.rangeDates.value = ['20261116', '20261122']
+    await flushPromises()
+
+    const rangeDrawer = wrapper.get('#summary-intersecting-drawer')
+    const weekRow = rangeDrawer.findAll('.summary-drawer-item')[0]!
+    await weekRow.get('.summary-drawer-delete-btn').trigger('click')
+    await flushPromises()
+    const confirmBtn = weekRow.get('.summary-drawer-delete-confirm')
+    expect(confirmBtn.text()).toBe('删除全部(2)')
+    await confirmBtn.trigger('click')
+    await flushPromises()
+
+    expect(invoke).toHaveBeenCalledWith('delete_summary', { id: 'week-v2' })
+    expect(invoke).toHaveBeenCalledWith('delete_summary', { id: 'week-v0' })
+    expect(savedRecords.map((r) => r.id)).toEqual(['day-v1'])
   })
 })

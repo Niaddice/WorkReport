@@ -37,7 +37,7 @@
 .excel-content-review .excel-confirmed-content-field textarea {
   min-height: 196px;
   font-family: var(--md-ref-typeface-plain);
-  line-height: 1.8;
+  line-height: 1.4;
 }
 .excel-fill-template {
   display: flex;

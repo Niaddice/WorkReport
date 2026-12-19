@@ -546,6 +546,16 @@ pub struct HistoryVersion {
     pub bytes: usize,
 }
 
+#[derive(Clone, Default)]
+pub struct DatabaseSnapshot {
+    pub journals: Vec<JournalRecord>,
+    pub summaries: Vec<SummaryRecord>,
+    pub history: Vec<HistoryRecord>,
+    pub settings: Option<crate::settings::StoredSettings>,
+    pub counts: DatabaseCounts,
+    pub latest_modified_at: Option<u64>,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct DatabaseCounts {
@@ -1402,6 +1412,27 @@ impl Database {
             Ok(())
         })
         .await
+    }
+
+    pub async fn load_snapshot(&self) -> Result<DatabaseSnapshot, String> {
+        let journals = self.list().await?;
+        let summaries = self.list_summaries(None, None).await?;
+        let history = self.list_all_history_records().await?;
+        let settings = self.load_app_settings().await?;
+        let latest_modified_at = self.latest_content_timestamp().await?;
+        let counts = DatabaseCounts {
+            journals: journals.len(),
+            summaries: summaries.len(),
+            history: history.len(),
+        };
+        Ok(DatabaseSnapshot {
+            journals,
+            summaries,
+            history,
+            settings,
+            counts,
+            latest_modified_at,
+        })
     }
 
     /// Copy journals, summaries, history, and app settings into an empty (or target) database.

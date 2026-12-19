@@ -1,8 +1,6 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import dayjs from 'dayjs'
-import { marked } from 'marked'
-import DOMPurify from 'dompurify'
 import { isTauri } from '@tauri-apps/api/core'
 import {
   PhArrowClockwise,
@@ -15,9 +13,11 @@ import {
   PhX,
 } from '@phosphor-icons/vue'
 import AppSelect from './AppSelect.vue'
+import CloseConfirmPopover from './CloseConfirmPopover.vue'
 import { createDialogMotion } from '../lib/dialogMotion'
 import type { SelectOption } from '../lib/select'
-import { api, type FileFormat } from '../lib/workspace'
+import { api } from '../lib/workspace'
+import type { SummaryExportFormat } from '../lib/useSummaryOutput'
 import { SUMMARY_PRESETS, matchSummaryPreset } from '../lib/summaryPresets'
 import { watchToast } from '../lib/messages'
 
@@ -44,13 +44,53 @@ const emit = defineEmits<{
   generate: []
   edit: []
   configure: []
-  export: [format: FileFormat]
+  export: [format: SummaryExportFormat]
   'update:prompt': [value: string]
   'update:providerId': [value: string]
 }>()
 const dialog = ref<HTMLDialogElement>()
 const motion = createDialogMotion(() => dialog.value)
+type CloseAnchor = 'header' | 'footer'
+const closePopoverAnchor = ref<CloseAnchor | null>(null)
+const headerCloseAnchor = ref<HTMLElement>()
+const footerCloseAnchor = ref<HTMLElement>()
 const copied = ref(false)
+const initialPrompt = ref(props.prompt)
+const sessionGenerated = ref(!props.configuring && !props.generating && Boolean(props.result.trim()))
+const promptModified = computed(() => props.prompt !== initialPrompt.value)
+const needsCloseConfirm = computed(() => props.generating || sessionGenerated.value || promptModified.value)
+const closeConfirmCopy = computed(() => {
+  if (props.generating) {
+    return {
+      title: '停止生成并关闭？',
+      description: 'AI 正在生成总结，关闭弹窗将中止本次生成。',
+      cancelLabel: '继续生成',
+      confirmLabel: '停止并关闭',
+    }
+  }
+  if (sessionGenerated.value && promptModified.value) {
+    return {
+      title: '确认关闭 AI 总结？',
+      description: '本次总结已生成，关闭后临时提示词调整将不会保留。',
+      cancelLabel: '继续留在弹窗',
+      confirmLabel: '确认关闭',
+    }
+  }
+  if (sessionGenerated.value) {
+    return {
+      title: '确认关闭 AI 总结？',
+      description: '本次总结已生成，确定关闭当前弹窗吗？',
+      cancelLabel: '继续查看',
+      confirmLabel: '确认关闭',
+    }
+  }
+  return {
+    title: '放弃提示词调整并关闭？',
+    description: '当前已调整本次总结提示词，关闭后修改将不会保留。',
+    cancelLabel: '继续编辑',
+    confirmLabel: '确认关闭',
+  }
+})
 const step = computed(() => (props.configuring ? 0 : props.generating ? 1 : 2))
 const providerOptions = computed(() => props.providers ?? [])
 const hasProviderSelect = computed(() => providerOptions.value.length > 0)
@@ -92,11 +132,34 @@ const rangeLabel = computed(() => {
     ? start.format('YYYY 年 M 月 D 日')
     : `${start.format('YYYY 年 M 月 D 日')} – ${end.format(end.isSame(start, 'year') ? 'M 月 D 日' : 'YYYY 年 M 月 D 日')}`
 })
-const rendered = computed(() =>
-  DOMPurify.sanitize(marked.parse(props.result, { async: false }) as string, {
-    FORBID_TAGS: ['img', 'style', 'input', 'a'],
-    FORBID_ATTR: ['style'],
-  }),
+watch(
+  () => props.visible,
+  (visible) => {
+    if (visible) {
+      initialPrompt.value = props.prompt
+      sessionGenerated.value = !props.configuring && !props.generating && Boolean(props.result.trim())
+      closePopoverAnchor.value = null
+    } else {
+      closePopoverAnchor.value = null
+      sessionGenerated.value = false
+    }
+  },
+)
+watch(
+  [() => props.visible, () => props.configuring, () => props.generating, () => props.result],
+  ([visible, configuring, generating, result]) => {
+    if (visible && !configuring && !generating && result.trim()) {
+      sessionGenerated.value = true
+    }
+  },
+)
+watch(
+  () => props.configuring,
+  (configuring) => {
+    if (!configuring && closePopoverAnchor.value === 'footer') {
+      closePopoverAnchor.value = null
+    }
+  },
 )
 watch(
   [() => props.visible, dialog],
@@ -112,7 +175,38 @@ watch(
     copied.value = false
   },
 )
-onBeforeUnmount(() => motion.dispose())
+function onOutsidePointer(event: PointerEvent) {
+  if (!closePopoverAnchor.value) return
+  const target = event.target as Node | null
+  if (!target) return
+  const activeRoot = closePopoverAnchor.value === 'header' ? headerCloseAnchor.value : footerCloseAnchor.value
+  if (!activeRoot?.contains(target)) closePopoverAnchor.value = null
+}
+onMounted(() => document.addEventListener('pointerdown', onOutsidePointer))
+onBeforeUnmount(() => {
+  document.removeEventListener('pointerdown', onOutsidePointer)
+  motion.dispose()
+})
+function requestClose(anchor: CloseAnchor) {
+  if (props.exporting) return
+  if (!needsCloseConfirm.value) {
+    closePopoverAnchor.value = null
+    emit('close')
+    return
+  }
+  closePopoverAnchor.value = closePopoverAnchor.value === anchor ? null : anchor
+}
+function cancelCloseConfirm() {
+  closePopoverAnchor.value = null
+}
+function confirmClose() {
+  if (!closePopoverAnchor.value || props.exporting) return
+  closePopoverAnchor.value = null
+  emit('close')
+}
+function onDialogCancel() {
+  if (closePopoverAnchor.value) closePopoverAnchor.value = null
+}
 async function copy() {
   try {
     if (isTauri()) await api.copy(props.result)
@@ -125,7 +219,6 @@ async function copy() {
 </script>
 
 <template>
-  <!-- eslint-disable vue/no-v-html -- Markdown is sanitized with DOMPurify. -->
   <Teleport to="body">
     <dialog
       id="summary-generation-dialog"
@@ -134,8 +227,7 @@ async function copy() {
       tabindex="-1"
       aria-labelledby="summary-generation-title"
       aria-describedby="summary-generation-description"
-      @cancel.prevent="!exporting && emit('close')"
-      @click.self="!exporting && emit('close')"
+      @cancel.prevent="onDialogCancel"
     >
       <header class="ai-dialog-heading">
         <div>
@@ -143,16 +235,34 @@ async function copy() {
           <h2 id="summary-generation-title">AI 总结</h2>
         </div>
         <span>{{ configuring ? '确认生成' : generating ? 'AI 处理中' : '结果与导出' }}</span>
-        <button
-          type="button"
-          class="toolbar-icon-button"
-          data-window-close="default"
-          aria-label="关闭 AI 总结"
-          :disabled="exporting"
-          @click="emit('close')"
-        >
-          <PhX :size="16" aria-hidden="true" />
-        </button>
+        <div ref="headerCloseAnchor" class="summary-close-anchor">
+          <button
+            type="button"
+            class="toolbar-icon-button"
+            data-window-close="default"
+            aria-label="关闭 AI 总结"
+            :aria-expanded="closePopoverAnchor === 'header'"
+            aria-haspopup="dialog"
+            :disabled="exporting"
+            @click="requestClose('header')"
+          >
+            <PhX :size="16" aria-hidden="true" />
+          </button>
+          <CloseConfirmPopover
+            :open="closePopoverAnchor === 'header'"
+            anchor="header"
+            placement="bottom"
+            id-prefix="summary-close-confirm"
+            :title="closeConfirmCopy.title"
+            :description="closeConfirmCopy.description"
+            :cancel-label="closeConfirmCopy.cancelLabel"
+            :confirm-label="closeConfirmCopy.confirmLabel"
+            :danger="generating"
+            :disabled="exporting"
+            @cancel="cancelCloseConfirm"
+            @confirm="confirmClose"
+          />
+        </div>
       </header>
       <p id="summary-generation-description" class="ai-dialog-description">
         {{
@@ -162,7 +272,7 @@ async function copy() {
               : '核对日期与提示词，确认后使用默认 AI 生成总结。'
             : generating
               ? '正在整理所选日报，完成后自动显示总结。'
-              : '核对生成结果，可复制内容或导出为 Markdown、TXT。'
+              : '核对生成结果，可复制内容或导出为 TXT。'
         }}
       </p>
       <ol class="summary-workflow-steps" aria-label="AI 总结生成流程">
@@ -272,13 +382,9 @@ async function copy() {
             <p class="ai-progress-hint">完成后将自动展示总结；内容较多时需要更久。</p>
           </div>
         </div>
-        <div
-          v-else-if="result"
-          class="summary-generation-result summary-markdown"
-          tabindex="0"
-          aria-label="AI 总结结果"
-          v-html="rendered"
-        />
+        <pre v-else-if="result" class="summary-generation-result summary-plain" tabindex="0" aria-label="AI 总结结果">{{
+          result
+        }}</pre>
         <div v-else class="summary-generation-progress">
           <p>暂无生成总结，请返回调整提示词后重试。</p>
         </div>
@@ -309,13 +415,30 @@ async function copy() {
           >
             <PhCheck v-if="copied" :size="15" /><PhCopy v-else :size="15" />
           </button>
-          <md-text-button
-            class="dialog-button dialog-button-secondary"
-            data-window-close
-            :disabled="exporting"
-            @click="emit('close')"
-            >{{ generating ? '取消生成' : configuring ? '取消' : '返回' }}</md-text-button
-          >
+          <div ref="footerCloseAnchor" class="summary-close-anchor">
+            <md-text-button
+              class="dialog-button dialog-button-secondary"
+              :data-window-close="configuring || generating ? '' : undefined"
+              :aria-expanded="configuring || generating ? closePopoverAnchor === 'footer' : undefined"
+              :disabled="exporting"
+              @click="configuring || generating ? requestClose('footer') : emit('edit')"
+              >{{ generating ? '取消生成' : configuring ? '取消' : '返回' }}</md-text-button
+            >
+            <CloseConfirmPopover
+              :open="closePopoverAnchor === 'footer'"
+              anchor="footer"
+              placement="top"
+              id-prefix="summary-close-confirm"
+              :title="closeConfirmCopy.title"
+              :description="closeConfirmCopy.description"
+              :cancel-label="closeConfirmCopy.cancelLabel"
+              :confirm-label="closeConfirmCopy.confirmLabel"
+              :danger="generating"
+              :disabled="exporting"
+              @cancel="cancelCloseConfirm"
+              @confirm="confirmClose"
+            />
+          </div>
           <md-filled-button
             v-if="configuring"
             class="dialog-button dialog-button-primary summary-start-generation"
@@ -323,19 +446,15 @@ async function copy() {
             @click="emit('generate')"
             >确认并生成</md-filled-button
           >
-          <template v-else-if="!generating && result">
-            <md-outlined-button class="dialog-button" :disabled="exporting" @click="emit('export', 'txt')"
-              >导出 TXT</md-outlined-button
-            >
-            <md-filled-button
-              class="dialog-button dialog-button-primary"
-              :disabled="exporting"
-              @click="emit('export', 'md')"
-              ><PhCircleNotch v-if="exporting" slot="icon" class="spin" :size="14" />{{
-                exporting ? '正在导出…' : '导出 Markdown'
-              }}</md-filled-button
-            >
-          </template>
+          <md-filled-button
+            v-else-if="!generating && result"
+            class="dialog-button dialog-button-primary"
+            :disabled="exporting"
+            @click="emit('export', 'txt')"
+            ><PhCircleNotch v-if="exporting" slot="icon" class="spin" :size="14" />{{
+              exporting ? '正在导出…' : '导出 TXT'
+            }}</md-filled-button
+          >
         </div>
       </footer>
     </dialog>

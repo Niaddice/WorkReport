@@ -285,20 +285,116 @@ describe('inline modules', () => {
       complete()
       await flushPromises()
       expect(body.get('#summary-generation-dialog').element).toBe(dialog)
+      expect(body.get('.summary-generation-result').element.tagName).toBe('PRE')
       expect(body.get('.summary-generation-result').text()).toContain('完成本次功能')
       expect(body.get('.summary-session-prompt').text()).toContain('仅本次按项目提炼成果')
       await body.get('.summary-generation-actions md-filled-button').trigger('click')
-      expect(value.actions.exportSummary).toHaveBeenCalledWith('md')
+      expect(value.actions.exportSummary).toHaveBeenCalledWith('txt')
       expect(opening).toHaveBeenCalledTimes(1)
-      await body.get('.summary-edit-generation').trigger('click')
-      expect(body.get<HTMLTextAreaElement>('#summary-session-prompt').element.value).toBe('仅本次按项目提炼成果')
+      // 在结果导出阶段点击“返回”应回到确认生成页而不是关闭弹窗
       await body.get('.summary-generation-actions md-text-button').trigger('click')
+      expect(body.get('#summary-generation-dialog').attributes('open')).toBeDefined()
+      expect(body.get<HTMLTextAreaElement>('#summary-session-prompt').element.value).toBe('仅本次按项目提炼成果')
+      // 已生成总结且修改过提示词，点击取消应弹出 popover 确认提示，取消留在弹窗，确认后关闭
+      await body.get('.summary-generation-actions md-text-button').trigger('click')
+      await flushPromises()
+      expect(body.find('.summary-close-popover[data-anchor="footer"]').exists()).toBe(true)
+      await body.get('.summary-close-confirm-cancel').trigger('click')
+      await flushPromises()
+      expect(body.find('.summary-close-popover').exists()).toBe(false)
+      expect(body.get('#summary-generation-dialog').attributes('open')).toBeDefined()
+      await body.get('.summary-generation-actions md-text-button').trigger('click')
+      await flushPromises()
+      await body.get('.summary-close-confirm-ok').trigger('click')
+      await flushPromises()
+      expect(body.get('#summary-generation-dialog').attributes('open')).toBeUndefined()
       await wrapper.get('.summary-run-button').trigger('click')
       expect(body.get<HTMLTextAreaElement>('#summary-session-prompt').element.value).toBe('设置中的总结规则')
       expect(value.actions.openAiSettings).not.toHaveBeenCalled()
     } finally {
       wrapper.unmount()
       opening.mockRestore()
+    }
+  })
+
+  it('only closes AI summary via top-right or cancel buttons and shows a confirmation popover when needed', async () => {
+    const value = configuredExcelContext()
+    value.ai.settings.value.summaryPrompt = '默认总结提示词'
+    vi.mocked(value.actions.requestSummary).mockImplementation(async () => {
+      value.ai.openSummary({ ai: '日报原文', direct: '合并原文' }, ['20261025'])
+    })
+    let complete!: () => void
+    vi.mocked(value.actions.generateSummary).mockImplementation(async () => {
+      value.ai.summaryMode.value = 'ai'
+      value.ai.summaryGenerating.value = true
+      value.ai.summaryResult.value = ''
+      await new Promise<void>((resolve) => {
+        complete = resolve
+      })
+      value.ai.summaryResult.value = '已生成的纯文本总结'
+      value.ai.summaryGenerating.value = false
+    })
+    const wrapper = mountWithContext(SummaryModule, value)
+    const body = new DOMWrapper(document.body)
+    try {
+      await flushPromises()
+      // 0. 点击遮罩或按 Esc 不会关闭弹窗
+      await wrapper.get('.summary-run-button').trigger('click')
+      await body.get('#summary-generation-dialog').trigger('click')
+      await body.get('#summary-generation-dialog').trigger('cancel')
+      await flushPromises()
+      expect(body.get('#summary-generation-dialog').attributes('open')).toBeDefined()
+      expect(body.find('.summary-close-popover').exists()).toBe(false)
+
+      // 1. 仅修改提示词未生成时，点击右上角关闭会弹出 header popover
+      await body.get('#summary-session-prompt').setValue('调整后的提示词')
+      await body.get('#summary-generation-dialog [aria-label="关闭 AI 总结"]').trigger('click')
+      await flushPromises()
+      expect(body.find('.summary-close-popover[data-anchor="header"]').exists()).toBe(true)
+      expect(body.get('#summary-close-confirm-title').text()).toContain('提示词')
+      await body.get('.summary-close-confirm-cancel').trigger('click')
+      await flushPromises()
+      expect(body.find('.summary-close-popover').exists()).toBe(false)
+      expect(body.get('#summary-generation-dialog').attributes('open')).toBeDefined()
+      await body.get('#summary-generation-dialog [aria-label="关闭 AI 总结"]').trigger('click')
+      await flushPromises()
+      await body.get('.summary-close-confirm-ok').trigger('click')
+      await flushPromises()
+      expect(body.get('#summary-generation-dialog').attributes('open')).toBeUndefined()
+
+      // 2. 正在生成总结时，点击取消生成会弹出 footer popover；取消确认则继续生成，确认后才中止并关闭
+      await wrapper.get('.summary-run-button').trigger('click')
+      await body.get('.summary-start-generation').trigger('click')
+      await flushPromises()
+      await body.get('.summary-generation-actions md-text-button').trigger('click')
+      await flushPromises()
+      expect(body.find('.summary-close-popover[data-anchor="footer"]').exists()).toBe(true)
+      expect(body.get('#summary-close-confirm-title').text()).toContain('停止生成')
+      expect(value.actions.cancelSummary).not.toHaveBeenCalled()
+      await body.get('.summary-close-confirm-cancel').trigger('click')
+      await flushPromises()
+      expect(body.get('#summary-generation-dialog').attributes('open')).toBeDefined()
+
+      // 3. 已生成总结（未改提示词）时，点击右上角关闭也会弹出 popover 确认
+      complete()
+      await flushPromises()
+      await body.get('#summary-generation-dialog [aria-label="关闭 AI 总结"]').trigger('click')
+      await flushPromises()
+      expect(body.find('.summary-close-popover[data-anchor="header"]').exists()).toBe(true)
+      expect(body.get('#summary-close-confirm-description').text()).toContain('本次总结已生成')
+      await body.get('.summary-close-confirm-ok').trigger('click')
+      await flushPromises()
+      expect(body.get('#summary-generation-dialog').attributes('open')).toBeUndefined()
+
+      // 4. 再次打开弹窗但未做任何调整或生成，点击取消或右上角直接关闭无需 popover
+      await wrapper.get('.summary-run-button').trigger('click')
+      await flushPromises()
+      await body.get('.summary-generation-actions md-text-button').trigger('click')
+      await flushPromises()
+      expect(body.find('.summary-close-popover').exists()).toBe(false)
+      expect(body.get('#summary-generation-dialog').attributes('open')).toBeUndefined()
+    } finally {
+      wrapper.unmount()
     }
   })
 
@@ -323,11 +419,13 @@ describe('inline modules', () => {
     expect(wrapper.find('#summary-export-menu').exists()).toBe(false)
     expect(body.get('#summary-generation-dialog').attributes('open')).toBeDefined()
     await body.get('#summary-generation-dialog').trigger('cancel')
+    expect(body.get('#summary-generation-dialog').attributes('open')).toBeDefined()
+    await body.get('#summary-generation-dialog [aria-label="关闭 AI 总结"]').trigger('click')
     expect(body.get('#summary-generation-dialog').attributes('open')).toBeUndefined()
     expect(value.actions.generateSummary).not.toHaveBeenCalled()
     await wrapper.get('.summary-export-icon').trigger('click')
     await wrapper.findAll('#summary-export-menu [role="menuitem"]')[0]!.trigger('click')
-    expect(value.actions.exportSummary).toHaveBeenCalledWith('md')
+    expect(value.actions.exportSummary).toHaveBeenCalledWith('txt')
     expect(wrapper.find('#summary-export-menu').exists()).toBe(false)
     wrapper.unmount()
   })
@@ -507,6 +605,9 @@ describe('inline modules', () => {
     await openExcelGeneration(wrapper)
     await wrapper.get('#excel-session-content-prompt').setValue('仅用于这一次')
     await wrapper.get('.excel-generation-actions md-text-button').trigger('click')
+    expect(wrapper.get('.excel-preview-dialog').attributes('open')).toBeDefined()
+    expect(wrapper.get('.excel-preview-dialog .summary-close-popover').text()).toContain('放弃提示词调整并关闭')
+    await wrapper.get('.excel-preview-dialog .summary-close-confirm-ok').trigger('click')
     expect(wrapper.get('.excel-preview-dialog').attributes('open')).toBeUndefined()
     expect(value.actions.prepareExcel).not.toHaveBeenCalled()
     expect(value.excel.settings.value.prompt).toBe('填充本周工作')
@@ -534,6 +635,8 @@ describe('inline modules', () => {
     const discardsBeforeCancel = vi.mocked(value.actions.discardExcelPreview).mock.calls.length
     await wrapper.get('.excel-start-generation').trigger('click')
     await wrapper.get('.excel-preview-dialog md-text-button').trigger('click')
+    expect(wrapper.get('.excel-preview-dialog .summary-close-popover').text()).toContain('停止生成内容并关闭')
+    await wrapper.get('.excel-preview-dialog .summary-close-confirm-ok').trigger('click')
     expect(value.actions.discardExcelPreview).toHaveBeenCalledTimes(discardsBeforeCancel + 1)
     expect(wrapper.get('.excel-preview-dialog').attributes('open')).toBeUndefined()
     complete()

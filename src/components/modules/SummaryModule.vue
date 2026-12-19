@@ -8,8 +8,15 @@ import SummaryGenerationDialog from '../SummaryGenerationDialog.vue'
 import SummaryHistoryDialog from '../SummaryHistoryDialog.vue'
 import SummaryIntersectingDrawer from '../SummaryIntersectingDrawer.vue'
 import { DEFAULT_SUMMARY_PROMPT, aiProviderReady } from '../../lib/ai'
-import { summaryApi, summaryIntersectsBounds, type SummaryRecord } from '../../lib/summary'
-import type { FileFormat } from '../../lib/workspace'
+import {
+  formatSummaryRange,
+  summaryApi,
+  summaryIntersectsBounds,
+  summaryRangeKey,
+  type SummaryRangeGroup,
+  type SummaryRecord,
+} from '../../lib/summary'
+import type { SummaryExportFormat } from '../../lib/useSummaryOutput'
 import { pushMessage } from '../../lib/messages'
 import { useModuleContext } from '../../modules/context'
 import { useRegisterPanelHeaderActions, type PanelHeaderActionItem } from '../../modules/panelTools'
@@ -41,6 +48,8 @@ const savingSaved = ref(false)
 const selectedSavedId = ref<string | null>(null)
 const directKind = ref<'merge' | 'organized'>('merge')
 const historyOpen = ref(false)
+const historyRangeKey = ref<string | null>(null)
+const historyRangeLabel = ref('')
 const replacingHistory = ref(false)
 const drawerOpen = ref(false)
 const deletingSavedId = ref<string | null>(null)
@@ -78,7 +87,6 @@ const scopeBounds = computed<{ minDate: string; maxDate: string } | null>(() => 
   }
   return minDate ? { minDate, maxDate } : null
 })
-const isSingleDateSelection = computed(() => context.rangeDates.value.length === 0 && scopeDates.value.length === 1)
 
 const scopeKey = computed(() => scopeDates.value.join(','))
 const summaryScopeKey = computed(() => summaryScopeDates.value.join(','))
@@ -91,6 +99,23 @@ const intersectingSummaries = computed(() => {
   const bounds = scopeBounds.value
   if (!bounds) return []
   return savedSummaries.value.filter((item) => summaryIntersectsBounds(item, bounds.minDate, bounds.maxDate))
+})
+const activeRangeKey = computed(() => {
+  if (activeSaved.value) return summaryRangeKey(activeSaved.value) || `id:${activeSaved.value.id}`
+  const bounds = scopeBounds.value
+  return bounds ? `${bounds.minDate}:${bounds.maxDate}` : ''
+})
+const activeRangeLabel = computed(() => {
+  if (activeSaved.value) return formatSummaryRange(activeSaved.value)
+  const bounds = scopeBounds.value
+  return bounds ? formatSummaryRange({ startDate: bounds.minDate, endDate: bounds.maxDate }) : ''
+})
+const historyDialogRecords = computed(() => {
+  const targetKey = historyRangeKey.value || activeRangeKey.value
+  if (!targetKey) return []
+  return intersectingSummaries.value
+    .filter((item) => (summaryRangeKey(item) || `id:${item.id}`) === targetKey)
+    .sort((a, b) => (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt))
 })
 const activeSaved = computed(
   () => intersectingSummaries.value.find((item) => item.id === selectedSavedId.value) ?? null,
@@ -148,20 +173,18 @@ useRegisterPanelHeaderActions(() => {
       disabled: disabled.value || !canSaveDirect.value || savingSaved.value,
       onClick: () => void saveCurrentDirectSummary(),
     },
-  ]
-  if (isSingleDateSelection.value) {
-    items.push({
+    {
       id: 'summary-history',
       label: '总结历史',
       icon: PhClockCounterClockwise,
       placement: 'right',
       highlight: false,
       active: historyOpen.value,
-      disabled: disabled.value,
+      disabled: disabled.value || !activeRangeKey.value,
       hasPopup: 'dialog',
       onClick: () => void openHistoryDialog(),
-    })
-  }
+    },
+  ]
   return items
 })
 
@@ -267,8 +290,10 @@ async function refreshSavedSummaries(preferId?: string | null, autoSelectFirst =
 }
 
 async function openHistoryDialog() {
-  if (!isSingleDateSelection.value || disabled.value) return
+  if (disabled.value || !activeRangeKey.value) return
   drawerOpen.value = false
+  historyRangeKey.value = activeRangeKey.value
+  historyRangeLabel.value = activeRangeLabel.value
   historyOpen.value = true
   if (loadedScopeKey.value === scopeKey.value && !loadingSaved.value) {
     return
@@ -276,9 +301,18 @@ async function openHistoryDialog() {
   await refreshSavedSummaries(undefined, false)
 }
 
+function openRangeHistory(group: SummaryRangeGroup) {
+  if (disabled.value || summaryGenerating.value) return
+  historyRangeKey.value = group.rangeKey
+  historyRangeLabel.value = formatSummaryRange(group.primary)
+  historyOpen.value = true
+}
+
 function closeHistoryDialog() {
   if (replacingHistory.value) return
   historyOpen.value = false
+  historyRangeKey.value = null
+  historyRangeLabel.value = ''
 }
 
 function openDrawer() {
@@ -309,21 +343,61 @@ function selectDrawerSummary(record: SummaryRecord) {
   selectedSavedId.value = record.id
 }
 
-async function deleteSavedSummary(record: SummaryRecord) {
+async function deleteSavedSummary(record: SummaryRecord, versions?: SummaryRecord[]) {
   if (!isTauri() || deletingSavedId.value || disabled.value) return
+  const targets = versions?.length ? versions : [record]
+  const targetIds = new Set(targets.map((item) => item.id))
   deletingSavedId.value = record.id
   try {
-    await summaryApi.delete(record.id)
+    for (const item of targets) {
+      await summaryApi.delete(item.id)
+    }
     invalidateSummaryCache()
-    const wasSelected = selectedSavedId.value === record.id
+    const wasSelected = Boolean(selectedSavedId.value && targetIds.has(selectedSavedId.value))
     if (wasSelected) selectedSavedId.value = null
     await refreshSavedSummaries(undefined, false, true)
     if (wasSelected && !summaryResult.value) {
       actions.directSummary()
     }
-    pushMessage({ tone: 'success', text: '已删除该条总结。' })
+    pushMessage({
+      tone: 'success',
+      text: targets.length > 1 ? `已删除该日期区间的全部 ${targets.length} 条总结记录。` : '已删除该条总结。',
+    })
   } catch (cause) {
     pushMessage({ tone: 'error', text: `删除总结失败：${String(cause)}` })
+  } finally {
+    deletingSavedId.value = null
+  }
+}
+
+async function deleteHistorySummary(record: SummaryRecord) {
+  if (!isTauri() || deletingSavedId.value || disabled.value || replacingHistory.value) return
+  deletingSavedId.value = record.id
+  try {
+    const rangeKey = summaryRangeKey(record) || `id:${record.id}`
+    const wasSelected = selectedSavedId.value === record.id
+    await summaryApi.delete(record.id)
+    invalidateSummaryCache()
+    if (wasSelected) selectedSavedId.value = null
+    await refreshSavedSummaries(undefined, false, true)
+    const remainingInRange = intersectingSummaries.value
+      .filter((item) => (summaryRangeKey(item) || `id:${item.id}`) === rangeKey)
+      .sort((a, b) => (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt))
+    if (wasSelected) {
+      if (remainingInRange[0]) {
+        selectedSavedId.value = remainingInRange[0].id
+      } else if (!summaryResult.value) {
+        actions.directSummary()
+      }
+    }
+    if (!remainingInRange.length && historyOpen.value && historyRangeKey.value === rangeKey) {
+      historyOpen.value = false
+      historyRangeKey.value = null
+      historyRangeLabel.value = ''
+    }
+    pushMessage({ tone: 'success', text: '已删除该条历史总结。' })
+  } catch (cause) {
+    pushMessage({ tone: 'error', text: `删除历史总结失败：${String(cause)}` })
   } finally {
     deletingSavedId.value = null
   }
@@ -339,16 +413,19 @@ async function persistSummaryRecord(params: {
 }): Promise<SummaryRecord | null> {
   if (!isTauri() || !params.content.trim() || !params.dates.length) return null
   const sorted = [...new Set(params.dates)].sort()
-  const latest = savedSummaries.value[0]
+  const rangeKey = summaryRangeKey({ startDate: sorted[0]!, endDate: sorted[sorted.length - 1]!, dates: sorted })
+  const latestInRange = savedSummaries.value
+    .filter((item) => summaryRangeKey(item) === rangeKey)
+    .sort((a, b) => (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt))[0]
   if (
-    latest &&
-    latest.mode === params.mode &&
-    latest.providerName === params.providerName &&
-    latest.content.trim() === params.content.trim() &&
-    latest.dates.join(',') === sorted.join(',')
+    latestInRange &&
+    latestInRange.mode === params.mode &&
+    latestInRange.providerName === params.providerName &&
+    latestInRange.content.trim() === params.content.trim() &&
+    latestInRange.dates.join(',') === sorted.join(',')
   ) {
-    selectedSavedId.value = latest.id
-    return latest
+    selectedSavedId.value = latestInRange.id
+    return latestInRange
   }
   const now = Date.now()
   const record: SummaryRecord = {
@@ -415,6 +492,8 @@ async function replaceWithHistoryRecord(chosen: SummaryRecord) {
     })
     invalidateSummaryCache()
     historyOpen.value = false
+    historyRangeKey.value = null
+    historyRangeLabel.value = ''
     await refreshSavedSummaries(promoted.id, true, true)
     pushMessage({ tone: 'success', text: '已替换为所选历史总结，原总结已保留在历史中。' })
   } catch (cause) {
@@ -498,14 +577,9 @@ function switchToMergedSummary() {
   actions.directSummary()
 }
 
-function handleExport(format: FileFormat) {
+function handleExport(format: SummaryExportFormat = 'txt') {
   if (activeSaved.value || hasUnsavedEdit.value) {
-    void summaryOutput.exportSummary(
-      displayedDates.value,
-      displayedResult.value,
-      format,
-      displayedMode.value || 'direct',
-    )
+    void summaryOutput.exportSummary(displayedDates.value, displayedResult.value, format)
     return
   }
   actions.exportSummary(format)
@@ -588,6 +662,11 @@ watch(
   scopeKey,
   () => {
     if (sessionOpen.value) closeGeneration()
+    if (historyOpen.value) {
+      historyOpen.value = false
+      historyRangeKey.value = null
+      historyRangeLabel.value = ''
+    }
     editedDraft.value = null
     selectedSavedId.value = null
     directKind.value = 'merge'
@@ -656,9 +735,6 @@ watch(
   },
   { immediate: true },
 )
-watch(isSingleDateSelection, (single) => {
-  if (!single && historyOpen.value) historyOpen.value = false
-})
 watch(disabled, (nowDisabled, prevDisabled) => {
   if (prevDisabled && !nowDisabled) {
     invalidateSummaryCache()
@@ -744,6 +820,7 @@ watch(
       @close="closeDrawer"
       @toggle="toggleDrawer"
       @select="selectDrawerSummary"
+      @history="openRangeHistory"
       @delete="deleteSavedSummary"
     />
     <SummaryGenerationDialog
@@ -771,12 +848,15 @@ watch(
     <SummaryHistoryDialog
       :visible="historyOpen"
       :date="selectedDate"
-      :records="savedSummaries"
+      :range-label="historyRangeLabel || activeRangeLabel || undefined"
+      :records="historyDialogRecords"
       :current-record-id="activeSaved?.id ?? null"
       :loading="loadingSaved"
       :replacing="replacingHistory"
+      :deleting-id="deletingSavedId"
       @close="closeHistoryDialog"
       @replace="replaceWithHistoryRecord"
+      @delete="deleteHistorySummary"
     />
   </div>
 </template>

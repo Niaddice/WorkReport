@@ -362,7 +362,12 @@ async fn load_ai_settings(
     state: State<'_, AppState>,
 ) -> Result<ai::Settings, String> {
     ensure_store_initialized(&app, &state)?;
-    run_store(state.0.clone(), |store| Ok(store.stored_settings()?.ai)).await
+    run_store(state.0.clone(), |store| {
+        let mut ai = store.stored_settings()?.ai;
+        ai::repair_stale_cli_paths(&mut ai);
+        Ok(ai)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -440,7 +445,12 @@ async fn load_app_settings(
     state: State<'_, AppState>,
 ) -> Result<settings::StoredSettings, String> {
     ensure_store_initialized(&app, &state)?;
-    run_store(state.0.clone(), |store| store.stored_settings()).await
+    run_store(state.0.clone(), |store| {
+        let mut stored = store.stored_settings()?;
+        ai::repair_stale_cli_paths(&mut stored.ai);
+        Ok(stored)
+    })
+    .await
 }
 
 fn save_app_settings_at(
@@ -448,6 +458,7 @@ fn save_app_settings_at(
     mut stored: settings::StoredSettings,
 ) -> Result<settings::StoredSettings, String> {
     appearance::validate(&stored.appearance)?;
+    ai::repair_stale_cli_paths(&mut stored.ai);
     ai::validate(&stored.ai)?;
     git::validate(&stored.git)?;
     validate_excel_settings(&stored.excel, &stored.ai)?;
@@ -988,6 +999,316 @@ async fn restore_from_cloud(
     .await
 }
 
+fn unready_cloud_sync_comparison(
+    provider: database::CloudProvider,
+    reason: String,
+    local_modified_at: Option<u64>,
+    local_counts: database::DatabaseCounts,
+) -> cloud_backup::CloudSyncComparison {
+    cloud_backup::CloudSyncComparison {
+        enabled: true,
+        provider,
+        ready: false,
+        reason,
+        has_cloud_backup: false,
+        in_sync: true,
+        cloud_filename: None,
+        cloud_modified_at: None,
+        local_modified_at,
+        local_counts,
+        cloud_counts: None,
+        diff_count: 0,
+        diffs: Vec::new(),
+    }
+}
+
+fn missing_cloud_backup_comparison(
+    provider: database::CloudProvider,
+    local_modified_at: Option<u64>,
+    local_snapshot: &database::DatabaseSnapshot,
+) -> cloud_backup::CloudSyncComparison {
+    let empty_cloud = database::DatabaseSnapshot::default();
+    let has_local_data = local_snapshot.counts.journals > 0
+        || local_snapshot.counts.summaries > 0
+        || local_snapshot.counts.history > 0;
+    let (diff_count, diffs) = if has_local_data {
+        cloud_backup::compare_database_snapshots(local_snapshot, &empty_cloud, false)
+    } else {
+        (0, Vec::new())
+    };
+    cloud_backup::CloudSyncComparison {
+        enabled: true,
+        provider,
+        ready: true,
+        reason: String::new(),
+        has_cloud_backup: false,
+        in_sync: diff_count == 0,
+        cloud_filename: None,
+        cloud_modified_at: None,
+        local_modified_at,
+        local_counts: local_snapshot.counts.clone(),
+        cloud_counts: None,
+        diff_count,
+        diffs,
+    }
+}
+
+#[tauri::command]
+async fn check_cloud_sync_diff(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    settings: Option<database::Settings>,
+) -> Result<cloud_backup::CloudSyncComparison, String> {
+    ensure_store_initialized(&app, &state)?;
+    let (effective, local_modified_at, local_snapshot) =
+        run_store(state.0.clone(), move |store| {
+            let effective = effective_cloud_settings(store, settings, false)?;
+            let (local_modified_at, local_snapshot) = store.local_snapshot()?;
+            Ok((effective, local_modified_at, local_snapshot))
+        })
+        .await?;
+
+    let provider = effective.cloud_backup_provider;
+    if !effective.cloud_backup_enabled {
+        return Ok(cloud_backup::CloudSyncComparison {
+            enabled: false,
+            provider,
+            ready: true,
+            reason: String::new(),
+            has_cloud_backup: false,
+            in_sync: true,
+            cloud_filename: None,
+            cloud_modified_at: None,
+            local_modified_at,
+            local_counts: local_snapshot.counts,
+            cloud_counts: None,
+            diff_count: 0,
+            diffs: Vec::new(),
+        });
+    }
+
+    let (staging, staged_copy, cloud_counts, cloud_filename, cloud_modified_at) = match provider {
+        database::CloudProvider::Icloud => {
+            let dir_setting = effective.icloud_backup_directory.clone();
+            let outcome: Result<
+                Option<(
+                    tempfile::TempDir,
+                    std::path::PathBuf,
+                    database::DatabaseCounts,
+                    String,
+                    Option<u64>,
+                )>,
+                String,
+            > = tokio::task::spawn_blocking(move || -> Result<_, String> {
+                let status = icloud_backup::inspect_status(&dir_setting);
+                if !status.ready {
+                    return Ok(Err(status.reason));
+                }
+                let dir = icloud_backup::resolve_backup_dir(&dir_setting, false)?;
+                let newest = icloud_backup::list_backups_in_dir(&dir)?
+                    .into_iter()
+                    .next();
+                let Some(newest) = newest else {
+                    return Ok(Ok(None));
+                };
+                let (staging, staged_copy, counts, filename) =
+                    icloud_backup::prepare_verified_backup_copy(&dir, &newest.filename)?;
+                Ok(Ok(Some((
+                    staging,
+                    staged_copy,
+                    counts,
+                    filename,
+                    Some(newest.created_at),
+                ))))
+            })
+            .await
+            .map_err(|_| "检查 iCloud 云端版本任务失败".to_string())??;
+            match outcome {
+                Err(reason) => {
+                    return Ok(unready_cloud_sync_comparison(
+                        provider,
+                        reason,
+                        local_modified_at,
+                        local_snapshot.counts,
+                    ));
+                }
+                Ok(None) => {
+                    return Ok(missing_cloud_backup_comparison(
+                        provider,
+                        local_modified_at,
+                        &local_snapshot,
+                    ));
+                }
+                Ok(Some(loaded)) => loaded,
+            }
+        }
+        database::CloudProvider::Webdav => {
+            if effective.webdav_url.trim().is_empty() {
+                return Ok(unready_cloud_sync_comparison(
+                    provider,
+                    "请先填写有效的 WebDAV 服务器地址".into(),
+                    local_modified_at,
+                    local_snapshot.counts,
+                ));
+            }
+            let (has_cloud, _, modified_at, _) =
+                match cloud_backup::inspect_webdav_backup(&effective).await {
+                    Ok(meta) => meta,
+                    Err(reason) => {
+                        return Ok(unready_cloud_sync_comparison(
+                            provider,
+                            reason,
+                            local_modified_at,
+                            local_snapshot.counts,
+                        ));
+                    }
+                };
+            if !has_cloud {
+                return Ok(missing_cloud_backup_comparison(
+                    provider,
+                    local_modified_at,
+                    &local_snapshot,
+                ));
+            }
+            let (staging, staged_copy, counts, filename) =
+                match cloud_backup::download_webdav_backup(&effective).await {
+                    Ok(downloaded) => downloaded,
+                    Err(reason) => {
+                        return Ok(unready_cloud_sync_comparison(
+                            provider,
+                            reason,
+                            local_modified_at,
+                            local_snapshot.counts,
+                        ));
+                    }
+                };
+            (staging, staged_copy, counts, filename, modified_at)
+        }
+        database::CloudProvider::Dropbox => {
+            if effective.dropbox_access_token.trim().is_empty() {
+                return Ok(unready_cloud_sync_comparison(
+                    provider,
+                    "请先填写有效的 Dropbox Access Token".into(),
+                    local_modified_at,
+                    local_snapshot.counts,
+                ));
+            }
+            let (has_cloud, _, modified_at, _) =
+                match cloud_backup::inspect_dropbox_backup(&effective).await {
+                    Ok(meta) => meta,
+                    Err(reason) => {
+                        return Ok(unready_cloud_sync_comparison(
+                            provider,
+                            reason,
+                            local_modified_at,
+                            local_snapshot.counts,
+                        ));
+                    }
+                };
+            if !has_cloud {
+                return Ok(missing_cloud_backup_comparison(
+                    provider,
+                    local_modified_at,
+                    &local_snapshot,
+                ));
+            }
+            let (staging, staged_copy, counts, filename) =
+                match cloud_backup::download_dropbox_backup(&effective).await {
+                    Ok(downloaded) => downloaded,
+                    Err(reason) => {
+                        return Ok(unready_cloud_sync_comparison(
+                            provider,
+                            reason,
+                            local_modified_at,
+                            local_snapshot.counts,
+                        ));
+                    }
+                };
+            (staging, staged_copy, counts, filename, modified_at)
+        }
+        database::CloudProvider::Github => {
+            if effective.github_repo.trim().is_empty() {
+                return Ok(unready_cloud_sync_comparison(
+                    provider,
+                    "请先填写有效的 GitHub 备份仓库（如 owner/repo）".into(),
+                    local_modified_at,
+                    local_snapshot.counts,
+                ));
+            }
+            let token = match cloud_backup::resolve_github_token(&effective) {
+                Ok(token) => token,
+                Err(reason) => {
+                    return Ok(unready_cloud_sync_comparison(
+                        provider,
+                        reason,
+                        local_modified_at,
+                        local_snapshot.counts,
+                    ));
+                }
+            };
+            let (has_cloud, _, modified_at, _) =
+                match cloud_backup::inspect_github_backup(&effective, &token).await {
+                    Ok(meta) => meta,
+                    Err(reason) => {
+                        return Ok(unready_cloud_sync_comparison(
+                            provider,
+                            reason,
+                            local_modified_at,
+                            local_snapshot.counts,
+                        ));
+                    }
+                };
+            if !has_cloud {
+                return Ok(missing_cloud_backup_comparison(
+                    provider,
+                    local_modified_at,
+                    &local_snapshot,
+                ));
+            }
+            let (staging, staged_copy, counts, filename) =
+                match cloud_backup::download_github_backup(&effective, &token).await {
+                    Ok(downloaded) => downloaded,
+                    Err(reason) => {
+                        return Ok(unready_cloud_sync_comparison(
+                            provider,
+                            reason,
+                            local_modified_at,
+                            local_snapshot.counts,
+                        ));
+                    }
+                };
+            (staging, staged_copy, counts, filename, modified_at)
+        }
+    };
+
+    let cloud_snapshot = tokio::task::spawn_blocking(move || {
+        let _keep_staging = staging;
+        cloud_backup::load_snapshot_from_sqlite_file(&staged_copy)
+    })
+    .await
+    .map_err(|_| "读取云端备份内容任务失败".to_string())??;
+
+    let (diff_count, diffs) =
+        cloud_backup::compare_database_snapshots(&local_snapshot, &cloud_snapshot, true);
+    let effective_cloud_modified_at = cloud_modified_at.or(cloud_snapshot.latest_modified_at);
+
+    Ok(cloud_backup::CloudSyncComparison {
+        enabled: true,
+        provider,
+        ready: true,
+        reason: String::new(),
+        has_cloud_backup: true,
+        in_sync: diff_count == 0,
+        cloud_filename: Some(cloud_filename),
+        cloud_modified_at: effective_cloud_modified_at,
+        local_modified_at,
+        local_counts: local_snapshot.counts,
+        cloud_counts: Some(cloud_counts),
+        diff_count,
+        diffs,
+    })
+}
+
 fn normalize_optional_arg(value: Option<String>) -> Option<String> {
     value
         .map(|item| item.trim().to_string())
@@ -1010,12 +1331,18 @@ fn resolve_ai_provider(
         .find(|provider| provider.id == target_id)
         .ok_or_else(|| "所选 AI 不存在或已被移除，请重新选择".to_string())?
         .clone();
-    ai::validate(&ai::Settings {
-        providers: vec![provider.clone()],
-        default_provider_id: Some(provider.id.clone()),
+    let mut single = ai::Settings {
+        providers: vec![provider],
+        default_provider_id: Some(target_id.to_string()),
         ..ai::Settings::default()
-    })?;
-    Ok(provider)
+    };
+    ai::repair_stale_cli_paths(&mut single);
+    ai::validate(&single)?;
+    single
+        .providers
+        .into_iter()
+        .next()
+        .ok_or_else(|| "所选 AI 不存在或已被移除，请重新选择".to_string())
 }
 
 fn validate_excel_settings_with_overrides(
@@ -2216,6 +2543,7 @@ pub fn run() {
             delete_sqlite_icloud_backup,
             open_sqlite_icloud_directory,
             inspect_cloud_backup,
+            check_cloud_sync_diff,
             backup_to_cloud,
             restore_from_cloud,
             open_excel_output_directory,

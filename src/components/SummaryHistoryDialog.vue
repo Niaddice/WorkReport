@@ -1,9 +1,8 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import dayjs from 'dayjs'
-import { marked } from 'marked'
-import DOMPurify from 'dompurify'
-import { PhClockCounterClockwise, PhX } from '@phosphor-icons/vue'
+import { PhClockCounterClockwise, PhTrash, PhX } from '@phosphor-icons/vue'
+import CloseConfirmPopover from './CloseConfirmPopover.vue'
 import { createDialogMotion } from '../lib/dialogMotion'
 import {
   formatSummaryModeLabel,
@@ -16,33 +15,34 @@ import {
 const props = defineProps<{
   visible: boolean
   date: string
+  rangeLabel?: string
   records: SummaryRecord[]
   currentRecordId: string | null
   loading: boolean
   replacing: boolean
+  deletingId?: string | null
 }>()
 
 const emit = defineEmits<{
   close: []
   replace: [record: SummaryRecord]
+  delete: [record: SummaryRecord]
 }>()
 
 const dialog = ref<HTMLDialogElement>()
 const motion = createDialogMotion(() => dialog.value)
 const selectedId = ref<string | null>(null)
+const deletePopoverOpen = ref(false)
+const deleteAnchor = ref<HTMLElement>()
 
 const formattedDate = computed(() => (props.date.length === 8 ? dayjs(props.date).format('YYYY年M月D日') : props.date))
+const headerBadgeLabel = computed(() => props.rangeLabel?.trim() || formattedDate.value)
 
 const selectedRecord = computed(() => props.records.find((item) => item.id === selectedId.value) ?? null)
-
-const renderedMarkdown = computed(() => {
-  const record = selectedRecord.value
-  if (!record || record.mode === 'direct') return ''
-  return DOMPurify.sanitize(marked.parse(record.content, { async: false }) as string, {
-    FORBID_TAGS: ['img', 'style', 'input', 'a'],
-    FORBID_ATTR: ['style'],
-  })
-})
+const isSelectedCurrent = computed(() =>
+  Boolean(selectedRecord.value && selectedRecord.value.id === props.currentRecordId),
+)
+const busy = computed(() => props.replacing || Boolean(props.deletingId))
 
 const formatRange = formatSummaryRange
 const formatModeLabel = formatSummaryModeLabel
@@ -52,6 +52,7 @@ const snippetOf = summaryContentSnippet
 watch(
   () => props.visible,
   (visible) => {
+    deletePopoverOpen.value = false
     if (visible) {
       motion.open()
       const preferred = props.records.find((item) => item.id !== props.currentRecordId) ?? props.records[0] ?? null
@@ -65,6 +66,7 @@ watch(
 watch(
   () => props.records,
   (records) => {
+    deletePopoverOpen.value = false
     if (!props.visible) return
     if (selectedId.value && records.some((item) => item.id === selectedId.value)) return
     const preferred = records.find((item) => item.id !== props.currentRecordId) ?? records[0] ?? null
@@ -72,12 +74,46 @@ watch(
   },
 )
 
+watch(selectedId, () => {
+  deletePopoverOpen.value = false
+})
+
 function confirmReplace() {
-  if (!selectedRecord.value || props.replacing || props.loading) return
+  if (!selectedRecord.value || isSelectedCurrent.value || busy.value || props.loading) return
   emit('replace', selectedRecord.value)
 }
 
-onBeforeUnmount(() => motion.dispose())
+function toggleDeletePopover() {
+  if (!selectedRecord.value || busy.value || props.loading) return
+  deletePopoverOpen.value = !deletePopoverOpen.value
+}
+
+function confirmDelete() {
+  if (!selectedRecord.value || busy.value || props.loading) return
+  deletePopoverOpen.value = false
+  emit('delete', selectedRecord.value)
+}
+
+function onDialogCancel() {
+  if (deletePopoverOpen.value) {
+    deletePopoverOpen.value = false
+    return
+  }
+  if (!busy.value) emit('close')
+}
+
+function onOutsidePointer(event: PointerEvent) {
+  if (!deletePopoverOpen.value) return
+  const target = event.target as Node | null
+  if (!target) return
+  if (!deleteAnchor.value?.contains(target)) deletePopoverOpen.value = false
+}
+
+onMounted(() => document.addEventListener('pointerdown', onOutsidePointer))
+onBeforeUnmount(() => {
+  document.removeEventListener('pointerdown', onOutsidePointer)
+  motion.dispose()
+})
 </script>
 
 <template>
@@ -89,20 +125,20 @@ onBeforeUnmount(() => motion.dispose())
       aria-modal="true"
       class="summary-history-dialog"
       aria-labelledby="summary-history-title"
-      @cancel.prevent="!replacing && emit('close')"
+      @cancel.prevent="onDialogCancel"
     >
       <header class="summary-history-header">
         <div class="summary-history-heading">
           <PhClockCounterClockwise :size="18" aria-hidden="true" />
           <h2 id="summary-history-title">总结历史</h2>
-          <span class="summary-history-date-badge">{{ formattedDate }}</span>
+          <span class="summary-history-date-badge">{{ headerBadgeLabel }}</span>
         </div>
         <button
           type="button"
           class="summary-history-close"
           data-window-close="default"
           aria-label="关闭总结历史"
-          :disabled="replacing"
+          :disabled="busy"
           @click="emit('close')"
         >
           <PhX :size="16" aria-hidden="true" />
@@ -112,7 +148,9 @@ onBeforeUnmount(() => motion.dispose())
       <div class="summary-history-body" :aria-busy="loading">
         <aside class="summary-history-list" aria-label="历史总结列表">
           <p v-if="loading && !records.length" class="summary-history-empty">正在读取总结历史…</p>
-          <p v-else-if="!records.length" class="summary-history-empty">暂无包含 {{ formattedDate }} 的历史总结记录。</p>
+          <p v-else-if="!records.length" class="summary-history-empty">
+            暂无包含 {{ headerBadgeLabel }} 的历史总结记录。
+          </p>
           <button
             v-for="item in records"
             :key="item.id"
@@ -144,15 +182,42 @@ onBeforeUnmount(() => motion.dispose())
               <span>{{ formatModeLabel(selectedRecord) }}</span>
               <span>·</span>
               <span>{{ formatTimestamp(selectedRecord.updatedAt || selectedRecord.createdAt) }}</span>
+              <div ref="deleteAnchor" class="summary-close-anchor summary-history-delete-anchor">
+                <button
+                  type="button"
+                  class="summary-history-delete-btn"
+                  :disabled="busy || loading"
+                  :aria-expanded="deletePopoverOpen"
+                  aria-haspopup="dialog"
+                  aria-label="删除此历史版本"
+                  title="删除此历史版本"
+                  @click="toggleDeletePopover"
+                >
+                  <PhTrash :size="13" aria-hidden="true" />
+                  <span>{{ deletingId === selectedRecord.id ? '删除中…' : '删除' }}</span>
+                </button>
+                <CloseConfirmPopover
+                  :open="deletePopoverOpen"
+                  anchor="header"
+                  placement="bottom"
+                  id-prefix="summary-history-delete-confirm"
+                  title="确认删除此条历史总结？"
+                  description="删除后无法恢复，其他历史版本不受影响。"
+                  cancel-label="取消"
+                  confirm-label="确认删除"
+                  :danger="true"
+                  :disabled="busy"
+                  @cancel="deletePopoverOpen = false"
+                  @confirm="confirmDelete"
+                />
+              </div>
             </div>
             <details v-if="selectedRecord.prompt.trim()" class="summary-history-prompt">
               <summary>查看本次提示词</summary>
               <p>{{ selectedRecord.prompt }}</p>
             </details>
             <div class="summary-history-preview-scroll">
-              <pre v-if="selectedRecord.mode === 'direct'" class="summary-plain">{{ selectedRecord.content }}</pre>
-              <!-- eslint-disable-next-line vue/no-v-html -- 已由 DOMPurify 清洗 -->
-              <div v-else class="summary-markdown" v-html="renderedMarkdown"></div>
+              <pre class="summary-plain">{{ selectedRecord.content }}</pre>
             </div>
           </template>
         </section>
@@ -162,15 +227,15 @@ onBeforeUnmount(() => motion.dispose())
         <md-text-button
           class="dialog-button dialog-button-secondary"
           data-window-close="default"
-          :disabled="replacing"
+          :disabled="busy"
           @click="emit('close')"
           >取消</md-text-button
         >
         <md-filled-button
           class="dialog-button dialog-button-primary summary-history-replace-btn"
-          :disabled="!selectedRecord || replacing || loading"
+          :disabled="!selectedRecord || isSelectedCurrent || busy || loading"
           @click="confirmReplace"
-          >{{ replacing ? '正在替换…' : '替换当前' }}</md-filled-button
+          >{{ replacing ? '正在替换…' : isSelectedCurrent ? '已是当前版本' : '替换当前' }}</md-filled-button
         >
       </footer>
     </dialog>

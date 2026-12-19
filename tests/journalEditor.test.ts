@@ -416,6 +416,10 @@ describe('journal actions', () => {
 
     dialog.querySelector<HTMLButtonElement>('[aria-label="关闭 AI 润色"]')?.click()
     await flushPromises()
+    expect(dialog.open).toBe(true)
+    expect(dialog.querySelector('.summary-close-popover')?.textContent).toContain('放弃提示词调整并关闭')
+    dialog.querySelector<HTMLButtonElement>('.summary-close-confirm-ok')?.click()
+    await flushPromises()
     expect(dialog.open).toBe(false)
 
     await wrapper.find('.ai-polish-button').trigger('click')
@@ -440,7 +444,11 @@ describe('journal actions', () => {
     await flushPromises()
     expect(dialog.querySelector('.polish-diff-view')).not.toBeNull()
 
-    dialog.querySelector<HTMLButtonElement>('.dialog-button-secondary')?.click()
+    dialog.querySelector<HTMLButtonElement>('[aria-label="关闭 AI 润色"]')?.click()
+    await flushPromises()
+    expect(dialog.open).toBe(true)
+    expect(dialog.querySelector('.summary-close-popover')?.textContent).toContain('确认关闭 AI 润色')
+    dialog.querySelector<HTMLButtonElement>('.summary-close-confirm-ok')?.click()
     await flushPromises()
     expect(dialog.open).toBe(false)
 

@@ -122,6 +122,38 @@ export interface CloudRestoreResult {
   counts: DatabaseCounts
 }
 
+export type CloudSyncDiffCategory = 'journal' | 'summary' | 'history' | 'settings'
+export type CloudSyncDiffStatus = 'localOnly' | 'cloudOnly' | 'modified'
+
+export interface CloudSyncDiffItem {
+  id: string
+  category: CloudSyncDiffCategory
+  status: CloudSyncDiffStatus
+  key: string
+  title: string
+  summary: string
+  localUpdatedAt: number | null
+  cloudUpdatedAt: number | null
+  localContent: string | null
+  cloudContent: string | null
+}
+
+export interface CloudSyncComparison {
+  enabled: boolean
+  provider: CloudBackupProvider
+  ready: boolean
+  reason: string
+  hasCloudBackup: boolean
+  inSync: boolean
+  cloudFilename: string | null
+  cloudModifiedAt: number | null
+  localModifiedAt: number | null
+  localCounts: DatabaseCounts
+  cloudCounts: DatabaseCounts | null
+  diffCount: number
+  diffs: CloudSyncDiffItem[]
+}
+
 export interface LegacyWorkspacePreview {
   sourcePath: string
   journalsFound: number
@@ -346,6 +378,8 @@ export const databaseApi = {
     invoke<ICloudStatus>('get_sqlite_icloud_status', settings ? { settings: cloneDatabaseSettings(settings) } : {}),
   inspectCloudBackup: (settings?: DatabaseSettings) =>
     invoke<CloudBackupProbe>('inspect_cloud_backup', settings ? { settings: cloneDatabaseSettings(settings) } : {}),
+  checkCloudSyncDiff: (settings?: DatabaseSettings) =>
+    invoke<CloudSyncComparison>('check_cloud_sync_diff', settings ? { settings: cloneDatabaseSettings(settings) } : {}),
   backupToCloud: (settings?: DatabaseSettings) =>
     invoke<CloudBackupResult>('backup_to_cloud', settings ? { settings: cloneDatabaseSettings(settings) } : {}),
   restoreFromCloud: (settings?: DatabaseSettings) =>

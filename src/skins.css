@@ -51,6 +51,15 @@
     var(--bg-frame) 48%,
     color-mix(in srgb, var(--skin-accent-strong) 9%, var(--bg-frame)) 100%
   );
+  --calendar-range-bg: color-mix(in srgb, var(--skin-accent-fill) 16%, transparent);
+  --calendar-range-bg-hover: color-mix(in srgb, var(--skin-accent-fill) 22%, transparent);
+  --calendar-range-text: var(--skin-accent-strong);
+  --calendar-range-lunar: color-mix(in srgb, var(--skin-accent-strong) 68%, var(--skin-text-muted));
+  --calendar-range-edge-bg: var(--skin-accent-fill);
+  --calendar-range-edge-bg-hover: var(--skin-accent-fill-hover);
+  --calendar-range-edge-text: var(--skin-on-accent);
+  --calendar-range-dot: var(--skin-accent-strong);
+  --calendar-range-today-ring: var(--skin-accent-fill);
 }
 
 :root[data-skin] {
@@ -102,6 +111,15 @@
   --skin-warning-border: transparent;
   --skin-scrollbar: #a8a9aa85;
   --skin-scrollbar-hover: #a8a9aa90;
+  --calendar-range-bg: color-mix(in srgb, var(--skin-accent-fill) 28%, transparent);
+  --calendar-range-bg-hover: color-mix(in srgb, var(--skin-accent-fill) 38%, transparent);
+  --calendar-range-text: #c0e6f7;
+  --calendar-range-lunar: #83c2de;
+  --calendar-range-edge-bg: #297aa0;
+  --calendar-range-edge-bg-hover: #318ab4;
+  --calendar-range-edge-text: #ffffff;
+  --calendar-range-dot: #6bc0e6;
+  --calendar-range-today-ring: #6bc0e6;
 }
 
 :root[data-skin='vscode-light-2026'] {
@@ -135,6 +153,15 @@
   --skin-warning-border: transparent;
   --skin-scrollbar: #646464c0;
   --skin-scrollbar-hover: #646464d0;
+  --calendar-range-bg: color-mix(in srgb, var(--skin-accent-fill) 15%, transparent);
+  --calendar-range-bg-hover: color-mix(in srgb, var(--skin-accent-fill) 22%, transparent);
+  --calendar-range-text: #004e99;
+  --calendar-range-lunar: #285f94;
+  --calendar-range-edge-bg: #0069cc;
+  --calendar-range-edge-bg-hover: #005cb3;
+  --calendar-range-edge-text: #ffffff;
+  --calendar-range-dot: #0052a3;
+  --calendar-range-today-ring: #0069cc;
 }
 
 /* Apple 极简与毛玻璃风格：圆润控件与灰白/深空灰分层。 */
@@ -181,6 +208,15 @@
   --skin-warning-border: transparent;
   --skin-scrollbar: #c2c2c8;
   --skin-scrollbar-hover: #99999f;
+  --calendar-range-bg: color-mix(in srgb, var(--skin-accent-fill) 14%, transparent);
+  --calendar-range-bg-hover: color-mix(in srgb, var(--skin-accent-fill) 21%, transparent);
+  --calendar-range-text: #004e9e;
+  --calendar-range-lunar: #316094;
+  --calendar-range-edge-bg: #0066cc;
+  --calendar-range-edge-bg-hover: #005bb8;
+  --calendar-range-edge-text: #ffffff;
+  --calendar-range-dot: #0055ad;
+  --calendar-range-today-ring: #0066cc;
 }
 
 :root[data-skin='apple-dark'] {
@@ -215,6 +251,15 @@
   --skin-warning-border: transparent;
   --skin-scrollbar: #545458;
   --skin-scrollbar-hover: #7c7c80;
+  --calendar-range-bg: color-mix(in srgb, var(--skin-accent-fill) 24%, transparent);
+  --calendar-range-bg-hover: color-mix(in srgb, var(--skin-accent-fill) 32%, transparent);
+  --calendar-range-text: #d6ecff;
+  --calendar-range-lunar: #8fc4ff;
+  --calendar-range-edge-bg: #0a84ff;
+  --calendar-range-edge-bg-hover: #2591ff;
+  --calendar-range-edge-text: #ffffff;
+  --calendar-range-dot: #64d2ff;
+  --calendar-range-today-ring: #64d2ff;
 }
 
 :root[data-skin='apple'] .module-panel,
@@ -320,6 +365,15 @@
   --glass-chrome: #eaf0f8;
   --glass-edge: transparent;
   --glass-filter: none;
+  --calendar-range-bg: color-mix(in srgb, var(--skin-accent-fill) 16%, transparent);
+  --calendar-range-bg-hover: color-mix(in srgb, var(--skin-accent-fill) 24%, transparent);
+  --calendar-range-text: #1e407a;
+  --calendar-range-lunar: #3b5989;
+  --calendar-range-edge-bg: #315caa;
+  --calendar-range-edge-bg-hover: #284f96;
+  --calendar-range-edge-text: #ffffff;
+  --calendar-range-dot: #224784;
+  --calendar-range-today-ring: #315caa;
 }
 :root[data-skin='frosted-glass-dark'] {
   color-scheme: dark;
@@ -358,6 +412,15 @@
   --glass-chrome: #18202e;
   --glass-edge: transparent;
   --glass-filter: none;
+  --calendar-range-bg: color-mix(in srgb, var(--skin-accent-fill) 26%, transparent);
+  --calendar-range-bg-hover: color-mix(in srgb, var(--skin-accent-fill) 35%, transparent);
+  --calendar-range-text: #d8e8ff;
+  --calendar-range-lunar: #9bc0f7;
+  --calendar-range-edge-bg: #3d7cf0;
+  --calendar-range-edge-bg-hover: #528cf5;
+  --calendar-range-edge-text: #ffffff;
+  --calendar-range-dot: #a8cbff;
+  --calendar-range-today-ring: #a8cbff;
 }
 
 :root[data-skin='frosted-glass'] .app-shell {
@@ -561,6 +624,15 @@
   --desktop-tool: var(--bg-toolwindow);
   --desktop-tab: var(--bg-selection-active);
   --bg-frame-gradient: linear-gradient(135deg, #dce6f9 0%, #ebecf0 48%, #e2e6f3 100%);
+  --calendar-range-bg: color-mix(in srgb, var(--skin-accent-fill) 16%, transparent);
+  --calendar-range-bg-hover: color-mix(in srgb, var(--skin-accent-fill) 22%, transparent);
+  --calendar-range-text: #224799;
+  --calendar-range-lunar: color-mix(in srgb, #254c9f 68%, var(--skin-text-muted));
+  --calendar-range-edge-bg: var(--skin-accent-fill);
+  --calendar-range-edge-bg-hover: var(--skin-accent-fill-hover);
+  --calendar-range-edge-text: var(--skin-on-accent);
+  --calendar-range-dot: #254c9f;
+  --calendar-range-today-ring: var(--skin-accent-fill);
 }
 
 :root[data-skin='islands-dark'] {
@@ -609,6 +681,15 @@
   --desktop-tool: var(--bg-toolwindow);
   --desktop-tab: var(--bg-selection-active);
   --bg-frame-gradient: linear-gradient(135deg, #2b3344 0%, #2b2d30 48%, #222631 100%);
+  --calendar-range-bg: color-mix(in srgb, var(--skin-accent-fill) 26%, transparent);
+  --calendar-range-bg-hover: color-mix(in srgb, var(--skin-accent-fill) 34%, transparent);
+  --calendar-range-text: #d6e4ff;
+  --calendar-range-lunar: #9cb8f0;
+  --calendar-range-edge-bg: #3574f0;
+  --calendar-range-edge-bg-hover: #4682fa;
+  --calendar-range-edge-text: #ffffff;
+  --calendar-range-dot: #adc8ff;
+  --calendar-range-today-ring: #adc8ff;
 }
 
 /* Nebula Aura：晴空紫极光浅色版与深邃夜幕极光深色版。 */
@@ -657,6 +738,15 @@
   --desktop-frame: var(--bg-frame);
   --desktop-tool: var(--bg-toolwindow);
   --desktop-tab: var(--bg-selection-active);
+  --calendar-range-bg: color-mix(in srgb, var(--skin-accent-fill) 14%, transparent);
+  --calendar-range-bg-hover: color-mix(in srgb, var(--skin-accent-fill) 21%, transparent);
+  --calendar-range-text: #4730b8;
+  --calendar-range-lunar: #5948a8;
+  --calendar-range-edge-bg: #6d54e8;
+  --calendar-range-edge-bg-hover: #5b40e0;
+  --calendar-range-edge-text: #ffffff;
+  --calendar-range-dot: #5b40e0;
+  --calendar-range-today-ring: #6d54e8;
 }
 
 :root[data-skin='nebula-aura'] {
@@ -705,6 +795,15 @@
   --desktop-frame: var(--bg-frame);
   --desktop-tool: var(--bg-toolwindow);
   --desktop-tab: var(--bg-selection-active);
+  --calendar-range-bg: color-mix(in srgb, var(--skin-accent-fill) 25%, transparent);
+  --calendar-range-bg-hover: color-mix(in srgb, var(--skin-accent-fill) 34%, transparent);
+  --calendar-range-text: #e5dfff;
+  --calendar-range-lunar: #b8aaf7;
+  --calendar-range-edge-bg: #7858f5;
+  --calendar-range-edge-bg-hover: #886af9;
+  --calendar-range-edge-text: #ffffff;
+  --calendar-range-dot: #c5b8ff;
+  --calendar-range-today-ring: #c5b8ff;
 }
 
 :root[data-skin='vscode-dark-2026'] dialog::backdrop,

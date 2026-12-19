@@ -14,10 +14,11 @@ import SettingsView from './components/SettingsView.vue'
 import SettingsDialog from './components/SettingsDialog.vue'
 import ModuleSettingsDialog from './components/ModuleSettingsDialog.vue'
 import ConfirmDialog from './components/ConfirmDialog.vue'
+import CloudSyncDiffDialog from './components/CloudSyncDiffDialog.vue'
 import SettingsLeaveDialog from './components/SettingsLeaveDialog.vue'
 import MessageHost from './components/MessageHost.vue'
 import ButtonTooltip from './components/ButtonTooltip.vue'
-import { api, type AppInfo, type Document, type FileFormat } from './lib/workspace'
+import { api, type AppInfo, type Document } from './lib/workspace'
 import { cheatsheetShortcut, historyShortcut, saveShortcut, searchShortcut } from './lib/shortcuts'
 import { installContextMenuGuard } from './lib/contextMenus'
 import TextContextMenu from './components/TextContextMenu.vue'
@@ -32,11 +33,17 @@ import { useModuleLayout } from './modules/useModuleLayout'
 import { skinById, toggleSkinMode, type SkinId } from './lib/skins'
 import { resolveFontFamilyStack, useAppearance } from './lib/useAppearance'
 import { validExcelDates, useExcel } from './lib/useExcel'
-import { useSummaryOutput } from './lib/useSummaryOutput'
+import { useSummaryOutput, type SummaryExportFormat } from './lib/useSummaryOutput'
 import { settingsApi, type AppSettings } from './lib/settingsDraft'
 import type { GlobalSettingsSection } from './lib/settingsSections'
 import type { SettingSearchTarget } from './lib/settingsSearch'
-import { databaseApi, cloneDatabaseSettings, DEFAULT_DATABASE_SETTINGS } from './lib/database'
+import {
+  databaseApi,
+  cloneDatabaseSettings,
+  DEFAULT_DATABASE_SETTINGS,
+  type CloudBackupProvider,
+  type CloudSyncComparison,
+} from './lib/database'
 import { dateKey } from './lib/calendar'
 import { useHolidays } from './lib/holidays'
 import { useHolidayReminder } from './lib/useHolidayReminder'
@@ -88,7 +95,7 @@ watch(
   },
   { immediate: true, flush: 'sync' },
 )
-const { settings: aiSettings, error: aiSettingsError, defaultProvider, summaryVisible, summaryResult, summaryMode } = ai
+const { settings: aiSettings, error: aiSettingsError, defaultProvider, summaryVisible, summaryResult } = ai
 watch(summaryResult, () => summaryOutput.clearExport())
 const page = ref<'home' | 'settings'>('home')
 const startupPending = ref(nativeApp)
@@ -509,6 +516,117 @@ async function onBackupRestored() {
     storageRefreshing.value = false
   }
 }
+
+const cloudSyncComparison = ref<CloudSyncComparison | null>(null)
+const cloudSyncDialogVisible = ref(false)
+const cloudSyncAction = ref<'' | 'restore' | 'upload'>('')
+
+function cloudProviderLabel(provider: CloudBackupProvider): string {
+  switch (provider) {
+    case 'webdav':
+      return 'WebDAV'
+    case 'dropbox':
+      return 'Dropbox'
+    case 'github':
+      return 'GitHub'
+    default:
+      return 'iCloud'
+  }
+}
+
+async function checkStartupCloudSync() {
+  if (!nativeApp || !databaseSettings.value.cloudBackupEnabled) return
+  try {
+    const result = await databaseApi.checkCloudSyncDiff()
+    if (!result || !result.enabled) return
+    if (!result.ready) {
+      pushMessage({
+        tone: 'warning',
+        text: `启动检查 ${cloudProviderLabel(result.provider)} 云端版本失败：${result.reason}`,
+        actions: [{ label: '前往云端设置', run: () => void openDatabaseSettings() }],
+      })
+      return
+    }
+    if (!result.inSync && result.diffCount > 0) {
+      cloudSyncComparison.value = result
+      cloudSyncDialogVisible.value = true
+    }
+  } catch (cause) {
+    pushMessage({
+      tone: 'warning',
+      text: `启动检查云端版本失败：${String(cause)}`,
+      actions: [{ label: '前往云端设置', run: () => void openDatabaseSettings() }],
+    })
+  }
+}
+
+function closeCloudSyncDialog() {
+  if (cloudSyncAction.value) return
+  cloudSyncDialogVisible.value = false
+  const pending = cloudSyncComparison.value
+  if (pending && pending.diffCount > 0) {
+    pushMessage({
+      tone: 'info',
+      text: `本地与 ${cloudProviderLabel(pending.provider)} 仍有 ${pending.diffCount} 处版本不一致，已暂缓处理。`,
+      actions: [
+        {
+          label: '查看差异',
+          run: () => {
+            cloudSyncDialogVisible.value = true
+          },
+        },
+      ],
+    })
+  }
+}
+
+async function confirmCloudSyncRestore() {
+  if (cloudSyncAction.value || !cloudSyncComparison.value?.hasCloudBackup) return
+  cloudSyncAction.value = 'restore'
+  databaseActivity.value = true
+  try {
+    const result = await databaseApi.restoreFromCloud()
+    cloudSyncDialogVisible.value = false
+    cloudSyncComparison.value = null
+    await onBackupRestored()
+    pushMessage({
+      tone: 'success',
+      text: `已使用 ${cloudProviderLabel(result.provider)} 云端版本覆盖本地（日报 ${result.counts.journals} 篇 · 总结 ${result.counts.summaries} 份 · 历史 ${result.counts.history} 条）。`,
+    })
+  } catch (cause) {
+    pushMessage({
+      tone: 'error',
+      text: `云端覆盖本地失败：${String(cause)}`,
+    })
+  } finally {
+    cloudSyncAction.value = ''
+    databaseActivity.value = false
+  }
+}
+
+async function confirmCloudSyncUpload() {
+  if (cloudSyncAction.value || !cloudSyncComparison.value) return
+  cloudSyncAction.value = 'upload'
+  databaseActivity.value = true
+  try {
+    await journal.flush()
+    const result = await databaseApi.backupToCloud()
+    cloudSyncDialogVisible.value = false
+    cloudSyncComparison.value = null
+    pushMessage({
+      tone: 'success',
+      text: `已使用本地版本覆盖 ${cloudProviderLabel(result.provider)} 云端备份（日报 ${result.counts.journals} 篇 · 总结 ${result.counts.summaries} 份 · 历史 ${result.counts.history} 条）。`,
+    })
+  } catch (cause) {
+    pushMessage({
+      tone: 'error',
+      text: `本地覆盖云端失败：${String(cause)}`,
+    })
+  } finally {
+    cloudSyncAction.value = ''
+    databaseActivity.value = false
+  }
+}
 async function saveAppSettings(value: AppSettings): Promise<boolean> {
   if (settingsCommitting.value || databaseBusy.value) return false
   if (!settingsReady.value) {
@@ -787,12 +905,12 @@ function closeSummary() {
   ai.closeSummary()
   summaryOutput.clearExport()
 }
-function exportSummary(format: FileFormat, dates?: string[], content?: string) {
+function exportSummary(format: SummaryExportFormat = 'txt', dates?: string[], content?: string) {
   if (ai.summaryGenerating.value || summaryOutput.exporting.value || excelBusy.value) return
   const targetDates = dates ?? [...ai.summaryScopeDates.value]
   const targetContent = content ?? summaryResult.value
   if (!targetContent.trim()) return
-  void summaryOutput.exportSummary(targetDates, targetContent, format, summaryMode.value)
+  void summaryOutput.exportSummary(targetDates, targetContent, format)
 }
 function excelActionBlockedReason(dates: string[], options?: { providerId?: string; templatePath?: string }): string {
   if (!excelSettings.value.outputDirectory.trim()) return '使用前请先选定 Excel 输出目录。'
@@ -1152,6 +1270,7 @@ onMounted(async () => {
   }
 
   if (nativeApp) {
+    void checkStartupCloudSync()
     if (import.meta.env.PROD) updateTimer = setTimeout(() => void updater.checkForUpdates(false), 30000)
     try {
       const currentWindow = getCurrentWindow() as {
@@ -1347,6 +1466,14 @@ onBeforeUnmount(() => {
         :busy="busy"
         @confirm="confirmModal"
         @cancel="cancelConfirm"
+      />
+      <CloudSyncDiffDialog
+        :visible="cloudSyncDialogVisible"
+        :comparison="cloudSyncComparison"
+        :syncing-action="cloudSyncAction"
+        @close="closeCloudSyncDialog"
+        @restore="confirmCloudSyncRestore"
+        @upload="confirmCloudSyncUpload"
       />
       <SkinDialog ref="skinDialog" :active="activeSkin" @select="applySkin" @close="closeSkinDialog" />
       <GlobalSearchDialog

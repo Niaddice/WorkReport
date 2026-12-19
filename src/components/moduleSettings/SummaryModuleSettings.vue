@@ -84,7 +84,7 @@ defineExpose({ validate, focusInvalid })
         <div class="settings-form-label">
           <label for="summary-prompt">总结提示词</label>
           <SettingHint
-            text="在总结窗口中临时修改提示词只影响本次生成，不会写回这里的设置。追加在固定的事实、安全、Markdown 结构规则之后；留空时使用默认总结规则。"
+            text="在总结窗口中临时修改提示词只影响本次生成，不会写回这里的设置。追加在固定的事实、安全、纯文本（TXT）格式规则之后；留空时使用默认总结规则。"
           />
         </div>
         <div class="settings-form-control generation-preference">

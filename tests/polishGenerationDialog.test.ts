@@ -86,6 +86,14 @@ describe('PolishGenerationDialog', () => {
     expect(steps[1]!.classList.contains('is-current')).toBe(true)
 
     dialog.querySelector<HTMLButtonElement>('.dialog-button-secondary')!.click()
+    await flushPromises()
+    expect(wrapper.emitted('close')).toBeUndefined()
+    const popover = dialog.querySelector<HTMLElement>('.summary-close-popover')
+    expect(popover).not.toBeNull()
+    expect(popover!.dataset.anchor).toBe('footer')
+    expect(popover!.textContent).toContain('停止润色并关闭')
+    popover!.querySelector<HTMLButtonElement>('.summary-close-confirm-ok')!.click()
+    await flushPromises()
     expect(wrapper.emitted('close')).toHaveLength(1)
   })
 
@@ -158,5 +166,70 @@ describe('PolishGenerationDialog', () => {
     await wrapper.setProps({ prompt: customDefault })
     await flushPromises()
     expect(resetBtn.disabled).toBe(true)
+  })
+
+  it('only closes via header or cancel buttons, shows popover when prompt modified or result generated, and returns to step 1 from step 3', async () => {
+    const wrapper = setup()
+    await flushPromises()
+
+    const dialog = document.querySelector<HTMLDialogElement>('#polish-generation-dialog')!
+    // Backdrop click and Esc must not close the dialog directly
+    dialog.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    dialog.dispatchEvent(new Event('cancel', { cancelable: true }))
+    await flushPromises()
+    expect(wrapper.emitted('close')).toBeUndefined()
+
+    // Unmodified step 1 closes directly via footer cancel
+    dialog.querySelector<HTMLButtonElement>('.dialog-button-secondary')!.click()
+    await flushPromises()
+    expect(wrapper.emitted('close')).toHaveLength(1)
+
+    // Modified prompt requires popover confirmation
+    await wrapper.setProps({ prompt: `${DEFAULT_POLISH_PROMPT}\n更精炼` })
+    await flushPromises()
+    dialog.querySelector<HTMLButtonElement>('[aria-label="关闭 AI 润色"]')!.click()
+    await flushPromises()
+    expect(wrapper.emitted('close')).toHaveLength(1)
+    let popover = dialog.querySelector<HTMLElement>('.summary-close-popover')
+    expect(popover).not.toBeNull()
+    expect(popover!.dataset.anchor).toBe('header')
+    expect(popover!.textContent).toContain('放弃提示词调整并关闭')
+
+    // Esc dismisses open popover without closing dialog
+    dialog.dispatchEvent(new Event('cancel', { cancelable: true }))
+    await flushPromises()
+    expect(dialog.querySelector('.summary-close-popover')).toBeNull()
+    expect(wrapper.emitted('close')).toHaveLength(1)
+
+    // Reopen popover on footer cancel and confirm close
+    dialog.querySelector<HTMLButtonElement>('.dialog-button-secondary')!.click()
+    await flushPromises()
+    popover = dialog.querySelector<HTMLElement>('.summary-close-popover')
+    expect(popover).not.toBeNull()
+    expect(popover!.dataset.anchor).toBe('footer')
+    popover!.querySelector<HTMLButtonElement>('.summary-close-confirm-ok')!.click()
+    await flushPromises()
+    expect(wrapper.emitted('close')).toHaveLength(2)
+
+    // Step 3: footer 返回 returns to step 1 (edit), while top-right × shows close popover
+    await wrapper.setProps({
+      configuring: false,
+      generating: false,
+      result: '润色后的正文',
+    })
+    await flushPromises()
+    dialog.querySelector<HTMLButtonElement>('.dialog-button-secondary')!.click()
+    await flushPromises()
+    expect(wrapper.emitted('edit')).toHaveLength(1)
+    expect(wrapper.emitted('close')).toHaveLength(2)
+
+    dialog.querySelector<HTMLButtonElement>('[aria-label="关闭 AI 润色"]')!.click()
+    await flushPromises()
+    popover = dialog.querySelector<HTMLElement>('.summary-close-popover')
+    expect(popover).not.toBeNull()
+    expect(popover!.textContent).toContain('确认关闭 AI 润色')
+    popover!.querySelector<HTMLButtonElement>('.summary-close-confirm-ok')!.click()
+    await flushPromises()
+    expect(wrapper.emitted('close')).toHaveLength(3)
   })
 })

@@ -28,35 +28,40 @@ afterEach(() => {
 })
 
 describe('summary export via native save dialog', () => {
-  it('exports sorted unique dates and leaves Markdown intact', async () => {
-    vi.mocked(save).mockResolvedValueOnce('/exports/总结_20261019-20261022.md')
+  it('exports sorted unique dates as TXT and keeps content verbatim', async () => {
+    vi.mocked(save).mockResolvedValueOnce('/exports/总结_20261019-20261022.txt')
     vi.mocked(invoke).mockResolvedValueOnce(undefined)
     const output = useSummaryOutput()
-    const content = '# 总结\n\n**完成**\n'
-    expect(await output.exportSummary(['20261022', '20261019', '20261022'], content, 'md', 'ai')).toBe(true)
-    expect(save).toHaveBeenCalledOnce()
+    const content = '一、工作总结\n\n1. 完成核心功能开发\n'
+    expect(await output.exportSummary(['20261022', '20261019', '20261022'], content, 'txt')).toBe(true)
+    expect(save).toHaveBeenCalledExactlyOnceWith({
+      title: '导出总结为纯文本',
+      defaultPath: '总结_20261019-20261022.txt',
+      filters: [{ name: '纯文本文件', extensions: ['txt'] }],
+    })
     expect(invoke).toHaveBeenCalledExactlyOnceWith('export_text_file', {
-      path: '/exports/总结_20261019-20261022.md',
+      path: '/exports/总结_20261019-20261022.txt',
       content,
     })
     expect(output.result.value).toEqual({
-      filename: '总结_20261019-20261022.md',
-      path: '/exports/总结_20261019-20261022.md',
+      filename: '总结_20261019-20261022.txt',
+      path: '/exports/总结_20261019-20261022.txt',
     })
     expect(output.exporting.value).toBe(false)
   })
 
-  it('exports readable AI text while keeping direct text unchanged', async () => {
+  it('keeps both AI and direct TXT summary content unchanged on export', async () => {
     vi.mocked(save).mockResolvedValue('/exports/summary.txt')
     vi.mocked(invoke).mockResolvedValue(undefined)
     const output = useSummaryOutput()
-    expect(await output.exportSummary(['20261022'], '# 总结\n\n**完成**', 'txt', 'ai')).toBe(true)
+    const aiContent = '总结 #1\n\n保留 **原样**'
+    expect(await output.exportSummary(['20261022'], aiContent, 'txt')).toBe(true)
     expect(invoke).toHaveBeenLastCalledWith('export_text_file', {
       path: '/exports/summary.txt',
-      content: '总结\n\n完成',
+      content: aiContent,
     })
     const direct = '1. 保留 **原文**\n   第二行\n'
-    expect(await output.exportSummary(['20261022'], direct, 'txt', 'direct')).toBe(true)
+    expect(await output.exportSummary(['20261022'], direct, 'txt')).toBe(true)
     expect(invoke).toHaveBeenLastCalledWith('export_text_file', {
       path: '/exports/summary.txt',
       content: direct,
@@ -66,19 +71,19 @@ describe('summary export via native save dialog', () => {
   it('returns false cleanly when user cancels save dialog', async () => {
     vi.mocked(save).mockResolvedValueOnce(null)
     const output = useSummaryOutput()
-    expect(await output.exportSummary(['20261022'], '总结内容', 'md')).toBe(false)
+    expect(await output.exportSummary(['20261022'], '总结内容', 'txt')).toBe(false)
     expect(invoke).not.toHaveBeenCalled()
     expect(output.exportError.value).toBe('')
   })
 
   it('deduplicates concurrent exports and cancels stale presentation results', async () => {
     const write = deferred<void>()
-    vi.mocked(save).mockResolvedValueOnce('/exports/out.md')
+    vi.mocked(save).mockResolvedValueOnce('/exports/out.txt')
     vi.mocked(invoke).mockReturnValueOnce(write.promise)
     const output = useSummaryOutput()
-    const pending = output.exportSummary(['20261022'], '总结', 'md')
+    const pending = output.exportSummary(['20261022'], '总结', 'txt')
     await tick()
-    expect(await output.exportSummary(['20261022'], '重复', 'md')).toBe(false)
+    expect(await output.exportSummary(['20261022'], '重复', 'txt')).toBe(false)
     output.clearExport()
     expect(output.exporting.value).toBe(true)
     write.resolve(undefined)
@@ -91,7 +96,7 @@ describe('summary export via native save dialog', () => {
   it('rejects non-desktop summary export without invoking backend', async () => {
     vi.mocked(isTauri).mockReturnValue(false)
     const output = useSummaryOutput()
-    expect(await output.exportSummary(['20261022'], '总结', 'md')).toBe(false)
+    expect(await output.exportSummary(['20261022'], '总结', 'txt')).toBe(false)
     expect(output.exportError.value).toContain('桌面应用')
     expect(invoke).not.toHaveBeenCalled()
   })

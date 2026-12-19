@@ -432,6 +432,22 @@ dialog::backdrop {
 .app-shell .day-cell {
   border-radius: 6px;
 }
+.app-shell .day-cell.range-selected,
+.app-shell .day-cell.range-selected:hover {
+  border-radius: 0;
+}
+.app-shell .day-cell.range-start,
+.app-shell .day-cell.range-start:hover {
+  border-radius: 10px 0 0 10px;
+}
+.app-shell .day-cell.range-end,
+.app-shell .day-cell.range-end:hover {
+  border-radius: 0 10px 10px 0;
+}
+.app-shell .day-cell.range-start.range-end,
+.app-shell .day-cell.range-start.range-end:hover {
+  border-radius: 10px;
+}
 
 /* Island 标签：一块活动底色，标签间不再使用表格分隔或底部强调线。 */
 :root .island-tabs {

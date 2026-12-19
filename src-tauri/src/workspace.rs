@@ -878,7 +878,7 @@ impl AppStore {
                     summary_id: Some(summary.id),
                     path: range_label,
                     title,
-                    format: Some(Format::Md),
+                    format: Some(Format::Txt),
                     snippet,
                     match_count,
                 },
@@ -1021,10 +1021,10 @@ impl AppStore {
         for summary in &summaries {
             let short_id: String = summary.id.chars().take(8).collect();
             let base = format!("summaries/总结_{}-{}", summary.start_date, summary.end_date);
-            let mut entry_name = format!("{base}_{short_id}.md");
+            let mut entry_name = format!("{base}_{short_id}.txt");
             let mut suffix = 2usize;
             while !used_paths.insert(entry_name.clone()) {
-                entry_name = format!("{base}_{short_id}_{suffix}.md");
+                entry_name = format!("{base}_{short_id}_{suffix}.txt");
                 suffix += 1;
             }
             writer
@@ -1150,6 +1150,13 @@ impl AppStore {
             (None, None) => None,
         };
         Ok((latest, counts))
+    }
+
+    pub fn local_snapshot(&self) -> Result<(Option<u64>, database::DatabaseSnapshot), String> {
+        let database = self.connected_database()?;
+        let (local_modified_at, _) = self.local_backup_state()?;
+        let snapshot = database::run_blocking(|| database.load_snapshot())?;
+        Ok((local_modified_at, snapshot))
     }
 
     pub fn snapshot_bytes(&self) -> Result<(Vec<u8>, DatabaseCounts), String> {
@@ -1673,7 +1680,7 @@ mod tests {
             .collect();
         assert!(names.contains(&"journals/20261120.txt".to_string()));
         assert!(names.contains(&"journals/20261121.txt".to_string()));
-        assert!(names.contains(&"summaries/总结_20261118-20261122_12345678.md".to_string()));
+        assert!(names.contains(&"summaries/总结_20261118-20261122_12345678.txt".to_string()));
         assert!(names.iter().any(|name| name.starts_with("history/20261120/") && name.ends_with(".txt")));
         assert!(names.iter().any(|name| name.starts_with("history/20261121/") && name.ends_with(".txt")));
 

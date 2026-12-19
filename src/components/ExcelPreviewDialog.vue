@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import dayjs from 'dayjs'
 import {
   PhArrowClockwise,
@@ -11,6 +11,7 @@ import {
   PhX,
 } from '@phosphor-icons/vue'
 import AppSelect from './AppSelect.vue'
+import CloseConfirmPopover from './CloseConfirmPopover.vue'
 import { createDialogMotion } from '../lib/dialogMotion'
 import type { SelectOption } from '../lib/select'
 import type { ExcelPreview } from '../lib/useExcel'
@@ -61,10 +62,63 @@ const emit = defineEmits<{
 }>()
 const dialog = ref<HTMLDialogElement>()
 const motion = createDialogMotion(() => dialog.value)
+type CloseAnchor = 'header' | 'footer'
+const closePopoverAnchor = ref<CloseAnchor | null>(null)
+const headerCloseAnchor = ref<HTMLElement>()
+const footerCloseAnchor = ref<HTMLElement>()
 const displayed = shallowRef<ExcelPreview | null>(null)
 const view = ref<'sheet' | 'changes'>('sheet')
 const session = computed(() => props.prompt !== undefined)
 const twoStep = computed(() => props.contentPrompt !== undefined)
+const initialPrompt = ref(props.prompt ?? '')
+const initialContentPrompt = ref(props.contentPrompt ?? '')
+const isGenerating = computed(() => Boolean(props.preparing || props.generatingContent))
+const sessionGenerated = ref(
+  Boolean((props.reviewingContent && props.content?.trim()) || props.preview || displayed.value),
+)
+const promptModified = computed(
+  () => (props.prompt ?? '') !== initialPrompt.value || (props.contentPrompt ?? '') !== initialContentPrompt.value,
+)
+const needsCloseConfirm = computed(() => isGenerating.value || sessionGenerated.value || promptModified.value)
+const closeConfirmCopy = computed(() => {
+  if (isGenerating.value) {
+    return props.generatingContent
+      ? {
+          title: '停止生成内容并关闭？',
+          description: 'AI 正在生成报告内容，关闭弹窗将中止本次生成。',
+          cancelLabel: '继续生成',
+          confirmLabel: '停止并关闭',
+        }
+      : {
+          title: '停止填充并关闭？',
+          description: 'AI 正在填充 Excel 模板，关闭弹窗将中止本次填充。',
+          cancelLabel: '继续填充',
+          confirmLabel: '停止并关闭',
+        }
+  }
+  if (sessionGenerated.value && promptModified.value) {
+    return {
+      title: '确认关闭 Excel报告？',
+      description: '本次内容或预览尚未输出，关闭后临时提示词调整与生成结果将不会保留。',
+      cancelLabel: '继续留在弹窗',
+      confirmLabel: '确认关闭',
+    }
+  }
+  if (sessionGenerated.value) {
+    return {
+      title: '确认关闭 Excel报告？',
+      description: '本次报告内容或预览尚未输出，确定关闭当前弹窗吗？',
+      cancelLabel: '继续查看',
+      confirmLabel: '确认关闭',
+    }
+  }
+  return {
+    title: '放弃提示词调整并关闭？',
+    description: '当前已调整本次提示词，关闭后修改将不会保留。',
+    cancelLabel: '继续编辑',
+    confirmLabel: '确认关闭',
+  }
+})
 const providerOptions = computed(() => props.providers ?? [])
 const hasProviderSelect = computed(() => providerOptions.value.length > 0)
 const activeProviderLabel = computed(
@@ -144,6 +198,33 @@ watch(
   },
 )
 watch(
+  () => props.visible,
+  (visible) => {
+    if (visible) {
+      initialPrompt.value = props.prompt ?? ''
+      initialContentPrompt.value = props.contentPrompt ?? ''
+      sessionGenerated.value = Boolean(
+        (props.reviewingContent && props.content?.trim()) || props.preview || displayed.value,
+      )
+      closePopoverAnchor.value = null
+    } else {
+      closePopoverAnchor.value = null
+      sessionGenerated.value = false
+    }
+  },
+)
+watch(
+  [() => props.visible, () => props.reviewingContent, () => props.content, () => props.preview, displayed],
+  ([visible, reviewing, content, preview, currentDisplayed]) => {
+    if (visible && ((reviewing && content?.trim()) || preview || currentDisplayed)) {
+      sessionGenerated.value = true
+    }
+  },
+)
+watch([() => props.configuring, () => props.reviewingContent, () => props.preparing, displayed], () => {
+  if (closePopoverAnchor.value === 'footer') closePopoverAnchor.value = null
+})
+watch(
   [() => props.visible, dialog],
   ([visible]) => {
     if (props.inline) return
@@ -152,7 +233,38 @@ watch(
   },
   { immediate: true, flush: 'post' },
 )
-onBeforeUnmount(() => motion.dispose())
+function onOutsidePointer(event: PointerEvent) {
+  if (!closePopoverAnchor.value) return
+  const target = event.target as Node | null
+  if (!target) return
+  const activeRoot = closePopoverAnchor.value === 'header' ? headerCloseAnchor.value : footerCloseAnchor.value
+  if (!activeRoot?.contains(target)) closePopoverAnchor.value = null
+}
+onMounted(() => document.addEventListener('pointerdown', onOutsidePointer))
+onBeforeUnmount(() => {
+  document.removeEventListener('pointerdown', onOutsidePointer)
+  motion.dispose()
+})
+function requestClose(anchor: CloseAnchor) {
+  if (props.exporting) return
+  if (!needsCloseConfirm.value) {
+    closePopoverAnchor.value = null
+    emit('close')
+    return
+  }
+  closePopoverAnchor.value = closePopoverAnchor.value === anchor ? null : anchor
+}
+function cancelCloseConfirm() {
+  closePopoverAnchor.value = null
+}
+function confirmClose() {
+  if (!closePopoverAnchor.value || props.exporting) return
+  closePopoverAnchor.value = null
+  emit('close')
+}
+function onDialogCancel() {
+  if (closePopoverAnchor.value) closePopoverAnchor.value = null
+}
 const sheets = computed(() => {
   const preview = displayed.value
   if (!preview) return []
@@ -207,7 +319,7 @@ function styleText(style: ExcelPreviewStyle): string {
       :class="{ 'is-inline': inline }"
       aria-labelledby="excel-preview-title"
       aria-describedby="excel-preview-description"
-      @cancel.prevent="!exporting && emit('close')"
+      @cancel.prevent="onDialogCancel"
     >
       <header class="ai-dialog-heading">
         <div>
@@ -231,17 +343,34 @@ function styleText(style: ExcelPreviewStyle): string {
                 ? 'AI 处理中'
                 : '预览与导出'
         }}</span>
-        <button
-          v-if="!inline"
-          type="button"
-          class="toolbar-icon-button"
-          data-window-close="default"
-          aria-label="关闭 Excel报告"
-          :disabled="exporting"
-          @click="emit('close')"
-        >
-          <PhX :size="16" />
-        </button>
+        <div v-if="!inline" ref="headerCloseAnchor" class="summary-close-anchor">
+          <button
+            type="button"
+            class="toolbar-icon-button"
+            data-window-close="default"
+            aria-label="关闭 Excel报告"
+            :aria-expanded="closePopoverAnchor === 'header'"
+            aria-haspopup="dialog"
+            :disabled="exporting"
+            @click="requestClose('header')"
+          >
+            <PhX :size="16" />
+          </button>
+          <CloseConfirmPopover
+            :open="closePopoverAnchor === 'header'"
+            anchor="header"
+            placement="bottom"
+            id-prefix="excel-close-confirm"
+            :title="closeConfirmCopy.title"
+            :description="closeConfirmCopy.description"
+            :cancel-label="closeConfirmCopy.cancelLabel"
+            :confirm-label="closeConfirmCopy.confirmLabel"
+            :danger="isGenerating"
+            :disabled="exporting"
+            @cancel="cancelCloseConfirm"
+            @confirm="confirmClose"
+          />
+        </div>
       </header>
       <p id="excel-preview-description" class="ai-dialog-description">
         {{
@@ -382,9 +511,30 @@ function styleText(style: ExcelPreviewStyle): string {
             <PhFolderOpen :size="15" aria-hidden="true" /><span>{{ outputDirectory }}</span>
           </div>
           <div class="ai-dialog-confirm-actions">
-            <md-text-button class="dialog-button dialog-button-secondary" data-window-close @click="emit('close')"
-              >取消</md-text-button
-            >
+            <div ref="footerCloseAnchor" class="summary-close-anchor">
+              <md-text-button
+                class="dialog-button dialog-button-secondary"
+                data-window-close
+                :aria-expanded="closePopoverAnchor === 'footer'"
+                :disabled="exporting"
+                @click="requestClose('footer')"
+                >取消</md-text-button
+              >
+              <CloseConfirmPopover
+                :open="closePopoverAnchor === 'footer'"
+                anchor="footer"
+                placement="top"
+                id-prefix="excel-close-confirm"
+                :title="closeConfirmCopy.title"
+                :description="closeConfirmCopy.description"
+                :cancel-label="closeConfirmCopy.cancelLabel"
+                :confirm-label="closeConfirmCopy.confirmLabel"
+                :danger="isGenerating"
+                :disabled="exporting"
+                @cancel="cancelCloseConfirm"
+                @confirm="confirmClose"
+              />
+            </div>
             <md-filled-button
               class="dialog-button dialog-button-primary excel-start-generation"
               :disabled="!!blockedReason || !!promptError || preparing || exporting"
@@ -500,9 +650,30 @@ function styleText(style: ExcelPreviewStyle): string {
             <PhArrowClockwise :size="14" aria-hidden="true" />返回内容生成
           </button>
           <div class="ai-dialog-confirm-actions">
-            <md-text-button class="dialog-button dialog-button-secondary" data-window-close @click="emit('close')"
-              >取消</md-text-button
-            >
+            <div ref="footerCloseAnchor" class="summary-close-anchor">
+              <md-text-button
+                class="dialog-button dialog-button-secondary"
+                data-window-close
+                :aria-expanded="closePopoverAnchor === 'footer'"
+                :disabled="exporting"
+                @click="requestClose('footer')"
+                >取消</md-text-button
+              >
+              <CloseConfirmPopover
+                :open="closePopoverAnchor === 'footer'"
+                anchor="footer"
+                placement="top"
+                id-prefix="excel-close-confirm"
+                :title="closeConfirmCopy.title"
+                :description="closeConfirmCopy.description"
+                :cancel-label="closeConfirmCopy.cancelLabel"
+                :confirm-label="closeConfirmCopy.confirmLabel"
+                :danger="isGenerating"
+                :disabled="exporting"
+                @cancel="cancelCloseConfirm"
+                @confirm="confirmClose"
+              />
+            </div>
             <md-filled-button
               class="dialog-button dialog-button-primary excel-confirm-content"
               :disabled="!!blockedReason || !!contentError || !!promptError || preparing || exporting"
@@ -545,9 +716,30 @@ function styleText(style: ExcelPreviewStyle): string {
             <PhFolderOpen :size="15" aria-hidden="true" /><span>{{ outputDirectory }}</span>
           </div>
           <div class="ai-dialog-confirm-actions">
-            <md-text-button class="dialog-button dialog-button-secondary" data-window-close @click="emit('close')"
-              >取消生成</md-text-button
-            >
+            <div ref="footerCloseAnchor" class="summary-close-anchor">
+              <md-text-button
+                class="dialog-button dialog-button-secondary"
+                data-window-close
+                :aria-expanded="closePopoverAnchor === 'footer'"
+                :disabled="exporting"
+                @click="requestClose('footer')"
+                >取消生成</md-text-button
+              >
+              <CloseConfirmPopover
+                :open="closePopoverAnchor === 'footer'"
+                anchor="footer"
+                placement="top"
+                id-prefix="excel-close-confirm"
+                :title="closeConfirmCopy.title"
+                :description="closeConfirmCopy.description"
+                :cancel-label="closeConfirmCopy.cancelLabel"
+                :confirm-label="closeConfirmCopy.confirmLabel"
+                :danger="isGenerating"
+                :disabled="exporting"
+                @cancel="cancelCloseConfirm"
+                @confirm="confirmClose"
+              />
+            </div>
           </div>
         </footer>
       </template>
@@ -641,13 +833,30 @@ function styleText(style: ExcelPreviewStyle): string {
                 twoStep ? '返回修改内容与填充规则' : session ? '修改提示词并重新生成' : '重新生成'
               }}
             </button>
-            <md-text-button
-              class="dialog-button dialog-button-secondary"
-              data-window-close
-              :disabled="exporting"
-              @click="emit('close')"
-              >返回</md-text-button
-            >
+            <div ref="footerCloseAnchor" class="summary-close-anchor">
+              <md-text-button
+                class="dialog-button dialog-button-secondary"
+                :data-window-close="session ? undefined : ''"
+                :aria-expanded="session ? undefined : closePopoverAnchor === 'footer'"
+                :disabled="exporting"
+                @click="session ? emit('regenerate') : requestClose('footer')"
+                >返回</md-text-button
+              >
+              <CloseConfirmPopover
+                :open="!session && closePopoverAnchor === 'footer'"
+                anchor="footer"
+                placement="top"
+                id-prefix="excel-close-confirm"
+                :title="closeConfirmCopy.title"
+                :description="closeConfirmCopy.description"
+                :cancel-label="closeConfirmCopy.cancelLabel"
+                :confirm-label="closeConfirmCopy.confirmLabel"
+                :danger="isGenerating"
+                :disabled="exporting"
+                @cancel="cancelCloseConfirm"
+                @confirm="confirmClose"
+              />
+            </div>
             <md-filled-button
               class="dialog-button dialog-button-primary"
               data-window-close
@@ -662,9 +871,30 @@ function styleText(style: ExcelPreviewStyle): string {
       </template>
       <div v-else-if="!configuring && !reviewingContent && error" class="excel-generation-progress">
         <div class="ai-dialog-confirm-actions">
-          <md-text-button class="dialog-button dialog-button-secondary" data-window-close @click="emit('close')"
-            >返回</md-text-button
-          >
+          <div ref="footerCloseAnchor" class="summary-close-anchor">
+            <md-text-button
+              class="dialog-button dialog-button-secondary"
+              data-window-close
+              :aria-expanded="closePopoverAnchor === 'footer'"
+              :disabled="exporting"
+              @click="requestClose('footer')"
+              >返回</md-text-button
+            >
+            <CloseConfirmPopover
+              :open="closePopoverAnchor === 'footer'"
+              anchor="footer"
+              placement="top"
+              id-prefix="excel-close-confirm"
+              :title="closeConfirmCopy.title"
+              :description="closeConfirmCopy.description"
+              :cancel-label="closeConfirmCopy.cancelLabel"
+              :confirm-label="closeConfirmCopy.confirmLabel"
+              :danger="isGenerating"
+              :disabled="exporting"
+              @cancel="cancelCloseConfirm"
+              @confirm="confirmClose"
+            />
+          </div>
           <md-filled-button class="dialog-button dialog-button-primary" @click="emit('regenerate')"
             >重新生成</md-filled-button
           >

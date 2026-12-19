@@ -1,8 +1,6 @@
 <script setup lang="ts">
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import dayjs from 'dayjs'
-import { marked } from 'marked'
-import DOMPurify from 'dompurify'
 import { isTauri } from '@tauri-apps/api/core'
 import {
   PhCircleNotch,
@@ -11,16 +9,14 @@ import {
   PhFileText,
   PhCopy,
   PhCheck,
-  PhEye,
   PhListChecks,
-  PhPencilSimple,
   PhSparkle,
   PhFileText as PhMergeDoc,
   PhMicrosoftExcelLogo,
   PhX,
 } from '@phosphor-icons/vue'
 import { api } from '../lib/workspace'
-import type { FileFormat } from '../lib/workspace'
+import type { SummaryExportFormat } from '../lib/useSummaryOutput'
 import { createDialogMotion } from '../lib/dialogMotion'
 import type { SummaryMode } from '../lib/ai'
 import type { ExcelExportResult, ExcelPreview } from '../lib/useExcel'
@@ -68,7 +64,7 @@ const emit = defineEmits<{
   directOrganize: []
   switchMerged: []
   configureAi: []
-  export: [format: FileFormat]
+  export: [format: SummaryExportFormat]
   'update:result': [value: string]
   excel: []
   excelUnavailable: []
@@ -84,7 +80,6 @@ const excelConfirmation = ref<HTMLDialogElement>()
 const excelConfirmationMotion = createDialogMotion(() => excelConfirmation.value)
 const excelConfirming = ref(false)
 const copied = ref(false)
-const editingMarkdown = ref(false)
 type MenuKind = 'export'
 const activeMenu = ref<MenuKind | null>(null)
 const exportMenuOpen = computed(() => activeMenu.value === 'export')
@@ -99,29 +94,10 @@ const exportDisabled = computed(
   () => props.generating || props.outputLoading || props.outputExporting || excelBusy.value || !props.result.trim(),
 )
 const canEditResult = computed(() => Boolean(props.editable) && !props.generating && !props.preparing && props.prepared)
-const showEditor = computed(
-  () => canEditResult.value && (editingMarkdown.value || props.mode === 'direct' || !props.result),
-)
-watch([() => props.generating, () => props.mode], ([generating, mode]) => {
-  if (generating || mode === 'direct') editingMarkdown.value = false
-})
-function toggleEditMarkdown() {
-  if (!canEditResult.value) return
-  editingMarkdown.value = !editingMarkdown.value
-}
-function startEditMarkdown() {
-  if (!canEditResult.value) return
-  editingMarkdown.value = true
-}
+const showEditor = computed(() => canEditResult.value)
 function onResultInput(event: Event) {
   emit('update:result', (event.target as HTMLTextAreaElement).value)
 }
-const rendered = computed(() =>
-  DOMPurify.sanitize(marked.parse(props.result, { async: false }) as string, {
-    FORBID_TAGS: ['img', 'style', 'input', 'a'],
-    FORBID_ATTR: ['style'],
-  }),
-)
 const rangeLabel = computed(() => {
   const dates = [...props.dates].sort()
   if (!dates.length) return '所选日期没有日报'
@@ -214,7 +190,7 @@ function onMenuKeydown(kind: MenuKind, event: KeyboardEvent) {
         : (index + (event.key === 'ArrowUp' ? -1 : 1) + items.length) % items.length
   items[next]?.focus()
 }
-function exportAs(format: FileFormat) {
+function exportAs(format: SummaryExportFormat) {
   closeMenu()
   emit('export', format)
 }
@@ -338,15 +314,6 @@ if (props.inline) {
         onClick: () => emit('switchMerged'),
       })
     }
-    if (props.result && props.mode === 'ai' && canEditResult.value) {
-      items.push({
-        id: 'summary-edit-toggle',
-        label: editingMarkdown.value ? '预览排版' : '编辑总结',
-        icon: editingMarkdown.value ? PhEye : PhPencilSimple,
-        active: editingMarkdown.value,
-        onClick: () => toggleEditMarkdown(),
-      })
-    }
     if (props.result) {
       items.push(
         {
@@ -357,20 +324,12 @@ if (props.inline) {
           onClick: () => void copySummary(),
         },
         {
-          id: 'summary-export-md',
-          label: '导出为 Markdown (.md)',
-          icon: PhDownloadSimple,
-          loading: props.outputExporting,
-          disabled: exportDisabled.value,
-          separatorBefore: true,
-          onClick: () => exportAs('md'),
-        },
-        {
           id: 'summary-export-txt',
           label: '导出为 TXT (.txt)',
           icon: PhDownloadSimple,
           loading: props.outputExporting,
           disabled: exportDisabled.value,
+          separatorBefore: true,
           onClick: () => exportAs('txt'),
         },
       )
@@ -381,7 +340,6 @@ if (props.inline) {
 </script>
 
 <template>
-  <!-- eslint-disable vue/no-v-html -- AI 结果先经 DOMPurify 清洗再渲染 -->
   <Teleport to="body" :disabled="inline">
     <dialog
       ref="dialog"
@@ -405,19 +363,6 @@ if (props.inline) {
           role="group"
           aria-label="总结操作"
         >
-          <button
-            v-if="result && mode === 'ai' && canEditResult"
-            type="button"
-            class="summary-result-icon summary-edit-icon"
-            :class="{ 'is-active': editingMarkdown }"
-            :title="editingMarkdown ? '预览排版' : '编辑总结'"
-            :aria-label="editingMarkdown ? '预览排版' : '编辑总结'"
-            :aria-pressed="editingMarkdown"
-            @click="toggleEditMarkdown"
-          >
-            <PhEye v-if="editingMarkdown" :size="14" aria-hidden="true" />
-            <PhPencilSimple v-else :size="14" aria-hidden="true" />
-          </button>
           <button
             v-if="result"
             type="button"
@@ -463,15 +408,7 @@ if (props.inline) {
                 role="menu"
                 :aria-label="additionalTools?.length ? '总结操作' : '选择总结导出格式'"
               >
-                <button v-if="result" type="button" role="menuitem" :disabled="exportDisabled" @click="exportAs('md')">
-                  <PhFileText :size="16" aria-hidden="true" /><span>Markdown <small>.md</small></span></button
-                ><button
-                  v-if="result"
-                  type="button"
-                  role="menuitem"
-                  :disabled="exportDisabled"
-                  @click="exportAs('txt')"
-                >
+                <button v-if="result" type="button" role="menuitem" :disabled="exportDisabled" @click="exportAs('txt')">
                   <PhFileText :size="16" aria-hidden="true" /><span>TXT <small>.txt</small></span>
                 </button>
                 <button
@@ -532,7 +469,7 @@ if (props.inline) {
               <PhCircleNotch class="spin" :size="14" /><span>正在流式生成… ({{ elapsedLabel }})</span>
               <button type="button" class="text-action summary-stop" @click="emit('close')">停止总结</button>
             </div>
-            <div class="summary-markdown" v-html="rendered"></div>
+            <pre class="summary-plain">{{ result }}</pre>
           </div>
           <div v-else-if="generating" key="generating" class="summary-empty">
             <section class="ai-progress summary-progress" aria-live="polite">
@@ -564,15 +501,7 @@ if (props.inline) {
             placeholder="暂无总结内容，可直接输入总结，或点击右上角「总结」由 AI 生成"
             @input="onResultInput"
           />
-          <pre v-else-if="result && mode === 'direct'" key="direct" class="summary-plain">{{ result }}</pre>
-          <div
-            v-else-if="result"
-            key="result"
-            class="summary-markdown"
-            :title="canEditResult ? '双击编辑总结内容' : undefined"
-            @dblclick="startEditMarkdown"
-            v-html="rendered"
-          ></div>
+          <pre v-else-if="result" key="result" class="summary-plain">{{ result }}</pre>
           <div v-else-if="!prepared" key="prepare" class="summary-empty">
             <template v-if="preparing">正在读取所选日报原文…</template>
           </div>

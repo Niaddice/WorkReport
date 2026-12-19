@@ -1,12 +1,17 @@
-use crate::database::{now_millis, CloudProvider, DatabaseCounts, Settings};
+use crate::database::{
+    self, now_millis, CloudProvider, Database, DatabaseCounts, DatabaseSnapshot, HistoryRecord,
+    JournalRecord, Settings, SummaryRecord,
+};
 use crate::icloud_backup;
 use crate::network;
+use crate::settings::StoredSettings;
 use chrono::DateTime;
 use quick_xml::events::Event;
 use quick_xml::Reader;
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
     time::Duration,
@@ -48,6 +53,454 @@ pub struct CloudRestoreResult {
     pub provider: CloudProvider,
     pub filename: String,
     pub counts: DatabaseCounts,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum CloudSyncDiffCategory {
+    Journal,
+    Summary,
+    History,
+    Settings,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum CloudSyncDiffStatus {
+    LocalOnly,
+    CloudOnly,
+    Modified,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudSyncDiffItem {
+    pub id: String,
+    pub category: CloudSyncDiffCategory,
+    pub status: CloudSyncDiffStatus,
+    pub key: String,
+    pub title: String,
+    pub summary: String,
+    pub local_updated_at: Option<u64>,
+    pub cloud_updated_at: Option<u64>,
+    pub local_content: Option<String>,
+    pub cloud_content: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudSyncComparison {
+    pub enabled: bool,
+    pub provider: CloudProvider,
+    pub ready: bool,
+    pub reason: String,
+    pub has_cloud_backup: bool,
+    pub in_sync: bool,
+    pub cloud_filename: Option<String>,
+    pub cloud_modified_at: Option<u64>,
+    pub local_modified_at: Option<u64>,
+    pub local_counts: DatabaseCounts,
+    pub cloud_counts: Option<DatabaseCounts>,
+    pub diff_count: usize,
+    pub diffs: Vec<CloudSyncDiffItem>,
+}
+
+const MAX_SYNC_DIFF_ITEMS: usize = 200;
+const MAX_DIFF_CONTENT_CHARS: usize = 50_000;
+
+fn cap_preview_content(raw: &str) -> String {
+    let mut chars = raw.chars();
+    let preview: String = chars.by_ref().take(MAX_DIFF_CONTENT_CHARS).collect();
+    if chars.next().is_some() {
+        format!("{preview}\n\n…（内容过长，已截断预览）")
+    } else {
+        preview
+    }
+}
+
+fn format_compact_date(raw: &str) -> String {
+    if raw.len() == 8 && raw.chars().all(|ch| ch.is_ascii_digit()) {
+        format!("{}-{}-{}", &raw[0..4], &raw[4..6], &raw[6..8])
+    } else {
+        raw.to_string()
+    }
+}
+
+fn format_date_range(start: &str, end: &str) -> String {
+    if start == end || end.is_empty() {
+        format_compact_date(start)
+    } else {
+        format!("{} ~ {}", format_compact_date(start), format_compact_date(end))
+    }
+}
+
+fn summary_display_text(record: &SummaryRecord) -> String {
+    let mut lines = Vec::new();
+    let scope = format_date_range(&record.start_date, &record.end_date);
+    if !record.provider_name.trim().is_empty() {
+        lines.push(format!("范围：{scope} · 模型：{}", record.provider_name.trim()));
+    } else {
+        lines.push(format!("范围：{scope}"));
+    }
+    if !record.prompt.trim().is_empty() {
+        lines.push(format!("提示词：{}", record.prompt.trim()));
+    }
+    lines.push(String::new());
+    lines.push(record.content.clone());
+    lines.join("\n")
+}
+
+fn sanitize_settings_for_diff(stored: Option<&StoredSettings>) -> StoredSettings {
+    let mut sanitized = stored.cloned().unwrap_or_default();
+    sanitized.database = Settings::default();
+    for provider in &mut sanitized.ai.providers {
+        if !provider.api_key.trim().is_empty() {
+            provider.api_key = "***".to_string();
+        } else {
+            provider.api_key.clear();
+        }
+    }
+    sanitized.ui = sanitized.ui.map(crate::ui::normalize);
+    sanitized
+}
+
+fn compare_settings_section<T: Serialize>(
+    key: &str,
+    title: &str,
+    local: &T,
+    cloud: &T,
+) -> Option<CloudSyncDiffItem> {
+    let local_val = serde_json::to_value(local).ok()?;
+    let cloud_val = serde_json::to_value(cloud).ok()?;
+    if local_val == cloud_val {
+        return None;
+    }
+    let local_text = serde_json::to_string_pretty(&local_val).unwrap_or_default();
+    let cloud_text = serde_json::to_string_pretty(&cloud_val).unwrap_or_default();
+    Some(CloudSyncDiffItem {
+        id: format!("settings:{key}"),
+        category: CloudSyncDiffCategory::Settings,
+        status: CloudSyncDiffStatus::Modified,
+        key: key.to_string(),
+        title: title.to_string(),
+        summary: "本地与云端配置不一致".to_string(),
+        local_updated_at: None,
+        cloud_updated_at: None,
+        local_content: Some(cap_preview_content(&local_text)),
+        cloud_content: Some(cap_preview_content(&cloud_text)),
+    })
+}
+
+pub fn load_snapshot_from_sqlite_file(path: &Path) -> Result<DatabaseSnapshot, String> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| "无法解析云端校验数据库目录".to_string())?;
+    let verify_settings = Settings {
+        sqlite_path: path.to_string_lossy().into_owned(),
+        ..Settings::default()
+    };
+    let (snapshot, db) = database::run_blocking(|| async {
+        let db = Database::connect(parent, &verify_settings).await?;
+        let snapshot = db.load_snapshot().await?;
+        Ok((snapshot, db))
+    })?;
+    database::run_blocking(|| async move {
+        db.close().await;
+        Ok(())
+    })?;
+    Ok(snapshot)
+}
+
+pub fn compare_database_snapshots(
+    local: &DatabaseSnapshot,
+    cloud: &DatabaseSnapshot,
+    compare_settings: bool,
+) -> (usize, Vec<CloudSyncDiffItem>) {
+    let mut diffs = Vec::new();
+
+    // 1. Journals (newest date first)
+    let local_journals: BTreeMap<&str, &JournalRecord> =
+        local.journals.iter().map(|r| (r.date.as_str(), r)).collect();
+    let cloud_journals: BTreeMap<&str, &JournalRecord> =
+        cloud.journals.iter().map(|r| (r.date.as_str(), r)).collect();
+    let journal_dates: BTreeSet<&str> = local_journals
+        .keys()
+        .chain(cloud_journals.keys())
+        .copied()
+        .collect();
+    for date in journal_dates.into_iter().rev() {
+        let title = format!("{} 日报", format_compact_date(date));
+        match (local_journals.get(date), cloud_journals.get(date)) {
+            (Some(l), None) => {
+                let chars = l.content.chars().count();
+                diffs.push(CloudSyncDiffItem {
+                    id: format!("journal:{date}"),
+                    category: CloudSyncDiffCategory::Journal,
+                    status: CloudSyncDiffStatus::LocalOnly,
+                    key: date.to_string(),
+                    title,
+                    summary: format!("仅本地存在（{chars} 字）"),
+                    local_updated_at: (l.updated_at > 0).then_some(l.updated_at),
+                    cloud_updated_at: None,
+                    local_content: Some(cap_preview_content(&l.content)),
+                    cloud_content: None,
+                });
+            }
+            (None, Some(c)) => {
+                let chars = c.content.chars().count();
+                diffs.push(CloudSyncDiffItem {
+                    id: format!("journal:{date}"),
+                    category: CloudSyncDiffCategory::Journal,
+                    status: CloudSyncDiffStatus::CloudOnly,
+                    key: date.to_string(),
+                    title,
+                    summary: format!("仅云端存在（{chars} 字）"),
+                    local_updated_at: None,
+                    cloud_updated_at: (c.updated_at > 0).then_some(c.updated_at),
+                    local_content: None,
+                    cloud_content: Some(cap_preview_content(&c.content)),
+                });
+            }
+            (Some(l), Some(c)) => {
+                if l.content != c.content {
+                    let l_chars = l.content.chars().count();
+                    let c_chars = c.content.chars().count();
+                    diffs.push(CloudSyncDiffItem {
+                        id: format!("journal:{date}"),
+                        category: CloudSyncDiffCategory::Journal,
+                        status: CloudSyncDiffStatus::Modified,
+                        key: date.to_string(),
+                        title,
+                        summary: format!("本地 {l_chars} 字 · 云端 {c_chars} 字"),
+                        local_updated_at: (l.updated_at > 0).then_some(l.updated_at),
+                        cloud_updated_at: (c.updated_at > 0).then_some(c.updated_at),
+                        local_content: Some(cap_preview_content(&l.content)),
+                        cloud_content: Some(cap_preview_content(&c.content)),
+                    });
+                }
+            }
+            (None, None) => {}
+        }
+    }
+
+    // 2. Summaries (newest end_date / updated_at first)
+    let local_summaries: BTreeMap<&str, &SummaryRecord> =
+        local.summaries.iter().map(|r| (r.id.as_str(), r)).collect();
+    let cloud_summaries: BTreeMap<&str, &SummaryRecord> =
+        cloud.summaries.iter().map(|r| (r.id.as_str(), r)).collect();
+    let mut summary_keys: Vec<(&str, &str, u64)> = local_summaries
+        .keys()
+        .chain(cloud_summaries.keys())
+        .copied()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .map(|id| {
+            let end = local_summaries
+                .get(id)
+                .or_else(|| cloud_summaries.get(id))
+                .map(|r| r.end_date.as_str())
+                .unwrap_or("");
+            let ts = local_summaries
+                .get(id)
+                .map(|r| r.updated_at)
+                .unwrap_or(0)
+                .max(cloud_summaries.get(id).map(|r| r.updated_at).unwrap_or(0));
+            (id, end, ts)
+        })
+        .collect();
+    summary_keys.sort_by(|a, b| b.1.cmp(a.1).then_with(|| b.2.cmp(&a.2)).then_with(|| a.0.cmp(b.0)));
+
+    for (id, _, _) in summary_keys {
+        match (local_summaries.get(id), cloud_summaries.get(id)) {
+            (Some(l), None) => {
+                let chars = l.content.chars().count();
+                diffs.push(CloudSyncDiffItem {
+                    id: format!("summary:{id}"),
+                    category: CloudSyncDiffCategory::Summary,
+                    status: CloudSyncDiffStatus::LocalOnly,
+                    key: id.to_string(),
+                    title: format!("{} 总结", format_date_range(&l.start_date, &l.end_date)),
+                    summary: format!("仅本地存在（{chars} 字）"),
+                    local_updated_at: (l.updated_at > 0).then_some(l.updated_at),
+                    cloud_updated_at: None,
+                    local_content: Some(cap_preview_content(&l.content)),
+                    cloud_content: None,
+                });
+            }
+            (None, Some(c)) => {
+                let chars = c.content.chars().count();
+                diffs.push(CloudSyncDiffItem {
+                    id: format!("summary:{id}"),
+                    category: CloudSyncDiffCategory::Summary,
+                    status: CloudSyncDiffStatus::CloudOnly,
+                    key: id.to_string(),
+                    title: format!("{} 总结", format_date_range(&c.start_date, &c.end_date)),
+                    summary: format!("仅云端存在（{chars} 字）"),
+                    local_updated_at: None,
+                    cloud_updated_at: (c.updated_at > 0).then_some(c.updated_at),
+                    local_content: None,
+                    cloud_content: Some(cap_preview_content(&c.content)),
+                });
+            }
+            (Some(l), Some(c)) => {
+                let content_diff = l.content != c.content;
+                let meta_diff = l.start_date != c.start_date
+                    || l.end_date != c.end_date
+                    || l.dates != c.dates
+                    || l.mode != c.mode
+                    || l.prompt != c.prompt
+                    || l.provider_name != c.provider_name;
+                if content_diff || meta_diff {
+                    let l_chars = l.content.chars().count();
+                    let c_chars = c.content.chars().count();
+                    let summary = if content_diff {
+                        format!("本地 {l_chars} 字 · 云端 {c_chars} 字")
+                    } else {
+                        "总结元数据或提示词不一致".to_string()
+                    };
+                    let (l_body, c_body) = if content_diff {
+                        (l.content.clone(), c.content.clone())
+                    } else {
+                        (summary_display_text(l), summary_display_text(c))
+                    };
+                    diffs.push(CloudSyncDiffItem {
+                        id: format!("summary:{id}"),
+                        category: CloudSyncDiffCategory::Summary,
+                        status: CloudSyncDiffStatus::Modified,
+                        key: id.to_string(),
+                        title: format!("{} 总结", format_date_range(&l.start_date, &l.end_date)),
+                        summary,
+                        local_updated_at: (l.updated_at > 0).then_some(l.updated_at),
+                        cloud_updated_at: (c.updated_at > 0).then_some(c.updated_at),
+                        local_content: Some(cap_preview_content(&l_body)),
+                        cloud_content: Some(cap_preview_content(&c_body)),
+                    });
+                }
+            }
+            (None, None) => {}
+        }
+    }
+
+    // 3. History versions (newest date & saved_at first)
+    let local_history: BTreeMap<(&str, &str), &HistoryRecord> = local
+        .history
+        .iter()
+        .map(|r| ((r.date.as_str(), r.id.as_str()), r))
+        .collect();
+    let cloud_history: BTreeMap<(&str, &str), &HistoryRecord> = cloud
+        .history
+        .iter()
+        .map(|r| ((r.date.as_str(), r.id.as_str()), r))
+        .collect();
+    let mut history_keys: Vec<(&str, &str, u64)> = local_history
+        .keys()
+        .chain(cloud_history.keys())
+        .copied()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .map(|(date, id)| {
+            let ts = local_history
+                .get(&(date, id))
+                .map(|r| r.saved_at)
+                .unwrap_or(0)
+                .max(
+                    cloud_history
+                        .get(&(date, id))
+                        .map(|r| r.saved_at)
+                        .unwrap_or(0),
+                );
+            (date, id, ts)
+        })
+        .collect();
+    history_keys.sort_by(|a, b| b.0.cmp(a.0).then_with(|| b.2.cmp(&a.2)).then_with(|| b.1.cmp(a.1)));
+
+    for (date, id, _) in history_keys {
+        let title = format!("{} 历史版本", format_compact_date(date));
+        let compound_key = format!("{date}/{id}");
+        match (local_history.get(&(date, id)), cloud_history.get(&(date, id))) {
+            (Some(l), None) => {
+                let chars = l.content.chars().count();
+                diffs.push(CloudSyncDiffItem {
+                    id: format!("history:{compound_key}"),
+                    category: CloudSyncDiffCategory::History,
+                    status: CloudSyncDiffStatus::LocalOnly,
+                    key: compound_key,
+                    title,
+                    summary: format!("仅本地存在（{chars} 字）"),
+                    local_updated_at: (l.saved_at > 0).then_some(l.saved_at),
+                    cloud_updated_at: None,
+                    local_content: Some(cap_preview_content(&l.content)),
+                    cloud_content: None,
+                });
+            }
+            (None, Some(c)) => {
+                let chars = c.content.chars().count();
+                diffs.push(CloudSyncDiffItem {
+                    id: format!("history:{compound_key}"),
+                    category: CloudSyncDiffCategory::History,
+                    status: CloudSyncDiffStatus::CloudOnly,
+                    key: compound_key,
+                    title,
+                    summary: format!("仅云端存在（{chars} 字）"),
+                    local_updated_at: None,
+                    cloud_updated_at: (c.saved_at > 0).then_some(c.saved_at),
+                    local_content: None,
+                    cloud_content: Some(cap_preview_content(&c.content)),
+                });
+            }
+            (Some(l), Some(c)) => {
+                if l.content != c.content {
+                    let l_chars = l.content.chars().count();
+                    let c_chars = c.content.chars().count();
+                    diffs.push(CloudSyncDiffItem {
+                        id: format!("history:{compound_key}"),
+                        category: CloudSyncDiffCategory::History,
+                        status: CloudSyncDiffStatus::Modified,
+                        key: compound_key,
+                        title,
+                        summary: format!("本地 {l_chars} 字 · 云端 {c_chars} 字"),
+                        local_updated_at: (l.saved_at > 0).then_some(l.saved_at),
+                        cloud_updated_at: (c.saved_at > 0).then_some(c.saved_at),
+                        local_content: Some(cap_preview_content(&l.content)),
+                        cloud_content: Some(cap_preview_content(&c.content)),
+                    });
+                }
+            }
+            (None, None) => {}
+        }
+    }
+
+    // 4. Settings sections (sanitized, excluding machine-local database credentials)
+    if compare_settings {
+        let local_settings = sanitize_settings_for_diff(local.settings.as_ref());
+        let cloud_settings = sanitize_settings_for_diff(cloud.settings.as_ref());
+        for item in [
+            compare_settings_section(
+                "appearance",
+                "外观设置",
+                &local_settings.appearance,
+                &cloud_settings.appearance,
+            ),
+            compare_settings_section("ai", "AI 设置", &local_settings.ai, &cloud_settings.ai),
+            compare_settings_section(
+                "excel",
+                "Excel 设置",
+                &local_settings.excel,
+                &cloud_settings.excel,
+            ),
+            compare_settings_section("git", "Git 设置", &local_settings.git, &cloud_settings.git),
+            compare_settings_section("ui", "界面布局", &local_settings.ui, &cloud_settings.ui),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            diffs.push(item);
+        }
+    }
+
+    let total_count = diffs.len();
+    diffs.truncate(MAX_SYNC_DIFF_ITEMS);
+    (total_count, diffs)
 }
 
 fn webdav_client() -> Result<reqwest::Client, String> {
@@ -868,5 +1321,210 @@ mod tests {
         assert_eq!(encode_base64(b"fo"), "Zm8=");
         assert_eq!(encode_base64(b"foo"), "Zm9v");
         assert_eq!(encode_base64(b"foobar"), "Zm9vYmFy");
+    }
+
+    #[test]
+    fn compares_database_snapshots_across_journals_summaries_history_and_settings() {
+        use crate::ai::{Provider, ProviderKind};
+        use crate::workspace::Format;
+
+        let mut local_settings = StoredSettings::default();
+        local_settings.ai.summary_prompt = "本地总结提示词".into();
+        local_settings.ai.providers.push(Provider {
+            id: "p1".into(),
+            name: "Model".into(),
+            kind: ProviderKind::Http,
+            executable: String::new(),
+            model: "gpt-5".into(),
+            base_url: "https://example.test".into(),
+            api_key: "sk-super-secret-local".into(),
+        });
+        local_settings.database.webdav_password = "local-secret-password".into();
+
+        let mut cloud_settings = local_settings.clone();
+        cloud_settings.ai.summary_prompt = "云端总结提示词".into();
+        cloud_settings.database.webdav_password = "cloud-secret-password".into();
+
+        let local = DatabaseSnapshot {
+            journals: vec![
+                JournalRecord {
+                    date: "20261218".into(),
+                    format: Format::Txt,
+                    content: "本地 18 日工作内容".into(),
+                    revision: "rev-l-18".into(),
+                    updated_at: 2000,
+                },
+                JournalRecord {
+                    date: "20261219".into(),
+                    format: Format::Txt,
+                    content: "仅本地 19 日工作内容".into(),
+                    revision: "rev-l-19".into(),
+                    updated_at: 3000,
+                },
+            ],
+            summaries: vec![SummaryRecord {
+                id: "s-1".into(),
+                start_date: "20261214".into(),
+                end_date: "20261218".into(),
+                dates: vec!["20261218".into()],
+                mode: "ai".into(),
+                prompt: "总结".into(),
+                provider_name: "Codex".into(),
+                content: "本地周报总结".into(),
+                created_at: 1000,
+                updated_at: 2000,
+            }],
+            history: vec![HistoryRecord {
+                id: "h-1".into(),
+                date: "20261218".into(),
+                saved_at: 1500,
+                format: Format::Txt,
+                content_hash: "11111111".into(),
+                bytes: 12,
+                content: "历史快照内容".into(),
+            }],
+            settings: Some(local_settings),
+            counts: DatabaseCounts {
+                journals: 2,
+                summaries: 1,
+                history: 1,
+            },
+            latest_modified_at: Some(3000),
+        };
+
+        let cloud = DatabaseSnapshot {
+            journals: vec![
+                JournalRecord {
+                    date: "20261217".into(),
+                    format: Format::Txt,
+                    content: "仅云端 17 日工作内容".into(),
+                    revision: "rev-c-17".into(),
+                    updated_at: 1000,
+                },
+                JournalRecord {
+                    date: "20261218".into(),
+                    format: Format::Txt,
+                    content: "云端 18 日工作内容".into(),
+                    revision: "rev-c-18".into(),
+                    updated_at: 1800,
+                },
+            ],
+            summaries: vec![SummaryRecord {
+                id: "s-1".into(),
+                start_date: "20261214".into(),
+                end_date: "20261218".into(),
+                dates: vec!["20261218".into()],
+                mode: "ai".into(),
+                prompt: "总结".into(),
+                provider_name: "Codex".into(),
+                content: "云端周报总结".into(),
+                created_at: 1000,
+                updated_at: 1900,
+            }],
+            history: vec![HistoryRecord {
+                id: "h-1".into(),
+                date: "20261218".into(),
+                saved_at: 1500,
+                format: Format::Txt,
+                content_hash: "11111111".into(),
+                bytes: 12,
+                content: "历史快照内容".into(),
+            }],
+            settings: Some(cloud_settings),
+            counts: DatabaseCounts {
+                journals: 2,
+                summaries: 1,
+                history: 1,
+            },
+            latest_modified_at: Some(1900),
+        };
+
+        // Identical snapshots yield zero diffs
+        let (same_count, same_diffs) = compare_database_snapshots(&local, &local, true);
+        assert_eq!(same_count, 0);
+        assert!(same_diffs.is_empty());
+
+        // Divergent snapshots report exact count, order, categories, and redact secrets
+        let (count, diffs) = compare_database_snapshots(&local, &cloud, true);
+        assert_eq!(count, 5);
+        assert_eq!(diffs.len(), 5);
+        assert_eq!(diffs[0].id, "journal:20261219");
+        assert_eq!(diffs[0].status, CloudSyncDiffStatus::LocalOnly);
+        assert_eq!(diffs[1].id, "journal:20261218");
+        assert_eq!(diffs[1].status, CloudSyncDiffStatus::Modified);
+        assert_eq!(diffs[2].id, "journal:20261217");
+        assert_eq!(diffs[2].status, CloudSyncDiffStatus::CloudOnly);
+        assert_eq!(diffs[3].id, "summary:s-1");
+        assert_eq!(diffs[3].status, CloudSyncDiffStatus::Modified);
+        assert_eq!(diffs[4].id, "settings:ai");
+        assert_eq!(diffs[4].status, CloudSyncDiffStatus::Modified);
+        assert!(!diffs[4]
+            .local_content
+            .as_deref()
+            .unwrap_or("")
+            .contains("sk-super-secret-local"));
+        assert!(!diffs
+            .iter()
+            .any(|item| item.id.starts_with("settings:database")));
+    }
+
+    #[test]
+    fn loads_and_compares_two_real_sqlite_backup_files() {
+        use crate::workspace::Format;
+
+        let dir = tempfile::tempdir().unwrap();
+        let local_path = dir.path().join("local.sqlite");
+        let cloud_path = dir.path().join("cloud.sqlite");
+
+        database::run_blocking(|| async {
+            let local_db = Database::connect(
+                dir.path(),
+                &Settings {
+                    sqlite_path: local_path.to_string_lossy().into_owned(),
+                    ..Settings::default()
+                },
+            )
+            .await?;
+            local_db
+                .save(
+                    &JournalRecord::new("20261218", Format::Txt, "本地 18 日内容"),
+                    None,
+                )
+                .await?;
+            local_db.close().await;
+
+            let cloud_db = Database::connect(
+                dir.path(),
+                &Settings {
+                    sqlite_path: cloud_path.to_string_lossy().into_owned(),
+                    ..Settings::default()
+                },
+            )
+            .await?;
+            cloud_db
+                .save(
+                    &JournalRecord::new("20261218", Format::Txt, "云端 18 日内容"),
+                    None,
+                )
+                .await?;
+            cloud_db
+                .save(
+                    &JournalRecord::new("20261217", Format::Txt, "仅云端 17 日内容"),
+                    None,
+                )
+                .await?;
+            cloud_db.close().await;
+            Ok(())
+        })
+        .unwrap();
+
+        let local_snapshot = load_snapshot_from_sqlite_file(&local_path).unwrap();
+        let cloud_snapshot = load_snapshot_from_sqlite_file(&cloud_path).unwrap();
+        let (count, diffs) = compare_database_snapshots(&local_snapshot, &cloud_snapshot, true);
+        assert_eq!(count, 2);
+        assert_eq!(diffs[0].id, "journal:20261218");
+        assert_eq!(diffs[0].status, CloudSyncDiffStatus::Modified);
+        assert_eq!(diffs[1].id, "journal:20261217");
+        assert_eq!(diffs[1].status, CloudSyncDiffStatus::CloudOnly);
     }
 }

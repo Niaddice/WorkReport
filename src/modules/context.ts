@@ -1,11 +1,11 @@
 import { inject, type ComputedRef, type InjectionKey, type Ref } from 'vue'
 import type { Dayjs } from 'dayjs'
-import type { Document, FileFormat } from '../lib/workspace'
+import type { Document } from '../lib/workspace'
 import type { useJournal } from '../lib/useJournal'
 import type { useAi } from '../lib/ai'
 import type { useHolidays } from '../lib/holidays'
 import type { useExcel } from '../lib/useExcel'
-import type { useSummaryOutput } from '../lib/useSummaryOutput'
+import type { SummaryExportFormat, useSummaryOutput } from '../lib/useSummaryOutput'
 import type { useJournalPreview } from '../lib/useJournalPreview'
 import type { useGit } from '../lib/useGit'
 import type { ModuleToolsMode } from '../lib/useAppearance'
@@ -38,7 +38,7 @@ export interface ModuleActions {
   directSummary(): void
   organizedDirectSummary?: () => void
   closeSummary(): void
-  exportSummary(format: FileFormat, dates?: string[], content?: string): Promise<void> | void
+  exportSummary(format?: SummaryExportFormat, dates?: string[], content?: string): Promise<void> | void
   /** 第一步：按所选日报生成可供用户确认和修改的报告正文。 */
   generateExcelContent(
     dates: string[],

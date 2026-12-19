@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import dayjs from 'dayjs'
 import {
   PhArrowUUpLeft,
@@ -12,6 +12,7 @@ import {
   PhListDashes,
   PhX,
 } from '@phosphor-icons/vue'
+import CloseConfirmPopover from './CloseConfirmPopover.vue'
 import { createDialogMotion } from '../lib/dialogMotion'
 import { computeLineDiff, type DiffResult } from '../lib/lineDiff'
 import type { HistoryVersion } from '../lib/history'
@@ -42,6 +43,7 @@ const targetContent = ref<string>('')
 const loading = ref<boolean>(false)
 const error = ref<string>('')
 const confirmingRestore = ref<boolean>(false)
+const restoreAnchor = ref<HTMLElement>()
 const copied = ref<boolean>(false)
 let copiedTimer: ReturnType<typeof setTimeout> | undefined
 
@@ -164,7 +166,16 @@ defineExpose({
   isOpen: () => !!dialog.value?.open,
 })
 
+function onOutsidePointer(event: PointerEvent) {
+  if (!confirmingRestore.value) return
+  const target = event.target as Node | null
+  if (!target) return
+  if (!restoreAnchor.value?.contains(target)) confirmingRestore.value = false
+}
+
+onMounted(() => document.addEventListener('pointerdown', onOutsidePointer))
 onBeforeUnmount(() => {
+  document.removeEventListener('pointerdown', onOutsidePointer)
   clearTimeout(copiedTimer)
   motion.dispose()
 })
@@ -344,26 +355,34 @@ onBeforeUnmount(() => {
             <span>{{ copied ? '已复制' : '复制此版本全文' }}</span>
           </button>
 
-          <!-- 恢复确认操作条 -->
-          <template v-if="confirmingRestore">
-            <div class="restore-confirm-popover" role="alertdialog">
-              <span class="confirm-prompt">覆盖并恢复到此版本？</span>
-              <button type="button" class="btn danger small" @click="handleRestore">确认恢复</button>
-              <button type="button" class="btn subtle small" @click="confirmingRestore = false">取消</button>
-            </div>
-          </template>
-          <template v-else>
+          <!-- 恢复确认 Popover -->
+          <div ref="restoreAnchor" class="summary-close-anchor">
             <button
               type="button"
               class="btn primary restore-btn"
               title="将当前编辑区内容恢复为此历史版本（可通过 ⌘Z 撤销）"
+              :aria-expanded="confirmingRestore"
+              aria-haspopup="dialog"
               :disabled="loading || !baseVersion || diff.identical"
-              @click="confirmingRestore = true"
+              @click="confirmingRestore = !confirmingRestore"
             >
               <PhArrowUUpLeft :size="14" aria-hidden="true" />
               <span>恢复此历史版本</span>
             </button>
-          </template>
+            <CloseConfirmPopover
+              :open="confirmingRestore"
+              anchor="footer"
+              placement="top"
+              id-prefix="history-restore-confirm"
+              title="覆盖并恢复到此版本？"
+              description="当前编辑区内容将替换为所选历史版本并自动保存。"
+              cancel-label="取消"
+              confirm-label="确认恢复"
+              :danger="true"
+              @cancel="confirmingRestore = false"
+              @confirm="handleRestore"
+            />
+          </div>
 
           <button type="button" class="btn default" @click="close">关闭</button>
         </div>

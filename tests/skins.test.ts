@@ -19,6 +19,15 @@ const CRITICAL_TOKENS = [
   '--bg-selection-active',
   '--bg-selection-inactive',
   '--bg-frame-gradient',
+  '--calendar-range-bg',
+  '--calendar-range-bg-hover',
+  '--calendar-range-text',
+  '--calendar-range-lunar',
+  '--calendar-range-edge-bg',
+  '--calendar-range-edge-bg-hover',
+  '--calendar-range-edge-text',
+  '--calendar-range-dot',
+  '--calendar-range-today-ring',
 ]
 
 function stripCssComments(css: string): string {

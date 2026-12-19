@@ -152,13 +152,13 @@ describe('HistoryDiffDialog component', () => {
     const restoreBtn = wrapper.find('.restore-btn')
     expect(restoreBtn.exists()).toBe(true)
 
-    // Clicking restore button reveals confirmation prompt
+    // Clicking restore button reveals anchored confirmation popover
     await restoreBtn.trigger('click')
-    expect(wrapper.find('.restore-confirm-popover').exists()).toBe(true)
+    expect(wrapper.find('.summary-close-popover').exists()).toBe(true)
     expect(wrapper.text()).toContain('覆盖并恢复到此版本？')
 
     // Confirm
-    const confirmBtn = wrapper.find('.btn.danger')
+    const confirmBtn = wrapper.find('.summary-close-confirm-ok')
     await confirmBtn.trigger('click')
 
     expect(wrapper.emitted('restore')).toBeTruthy()

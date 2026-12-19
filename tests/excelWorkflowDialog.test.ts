@@ -140,4 +140,72 @@ describe('Excel two-step generation dialog', () => {
     await wrapper.get('.excel-fill-template .excel-overview-action[aria-label="打开 AI 设置"]').trigger('click')
     expect(wrapper.emitted('configure-ai')).toHaveLength(2)
   })
+
+  it('requires popover confirmation when prompt edited, generating, or reviewing content, and returns to edit on preview back', async () => {
+    const wrapper = dialog({ inline: false })
+    const el = document.querySelector<HTMLDialogElement>('#excel-generation-dialog')!
+    expect(el).not.toBeNull()
+
+    // Esc does not close the dialog directly
+    el.dispatchEvent(new Event('cancel', { cancelable: true }))
+    expect(wrapper.emitted('close')).toBeUndefined()
+
+    // Unmodified step 1 closes directly
+    el.querySelector<HTMLButtonElement>('.excel-generation-actions .dialog-button-secondary')!.click()
+    expect(wrapper.emitted('close')).toHaveLength(1)
+
+    // Edited contentPrompt requires popover confirmation on header close
+    await wrapper.setProps({ contentPrompt: '调整后的内容提示词' })
+    el.querySelector<HTMLButtonElement>('[aria-label="关闭 Excel报告"]')!.click()
+    await wrapper.vm.$nextTick()
+    expect(wrapper.emitted('close')).toHaveLength(1)
+    let popover = el.querySelector<HTMLElement>('.summary-close-popover')
+    expect(popover).not.toBeNull()
+    expect(popover!.dataset.anchor).toBe('header')
+    expect(popover!.textContent).toContain('放弃提示词调整并关闭')
+
+    // Esc dismisses popover only
+    el.dispatchEvent(new Event('cancel', { cancelable: true }))
+    await wrapper.vm.$nextTick()
+    expect(el.querySelector('.summary-close-popover')).toBeNull()
+    expect(wrapper.emitted('close')).toHaveLength(1)
+
+    // Generating content shows danger stop confirmation on footer cancel
+    await wrapper.setProps({ configuring: false, preparing: true, generatingContent: true })
+    el.querySelector<HTMLButtonElement>('.excel-generation-actions .dialog-button-secondary')!.click()
+    await wrapper.vm.$nextTick()
+    popover = el.querySelector<HTMLElement>('.summary-close-popover')
+    expect(popover).not.toBeNull()
+    expect(popover!.dataset.anchor).toBe('footer')
+    expect(popover!.textContent).toContain('停止生成内容并关闭')
+    popover!.querySelector<HTMLButtonElement>('.summary-close-confirm-ok')!.click()
+    await wrapper.vm.$nextTick()
+    expect(wrapper.emitted('close')).toHaveLength(2)
+
+    // Preview stage: footer 返回 emits regenerate instead of closing; header × shows popover
+    const preview: ExcelPreview = {
+      id: 'report-2',
+      templateName: '周报.xlsx',
+      outputDirectory: '/workspace/excel',
+      start: '20261101',
+      end: '20261105',
+      cells: [],
+      styles: [],
+      sheets: [],
+    }
+    await wrapper.setProps({ preparing: false, generatingContent: false, preview })
+    el.querySelector<HTMLButtonElement>('.excel-preview-actions .dialog-button-secondary')!.click()
+    await wrapper.vm.$nextTick()
+    expect(wrapper.emitted('regenerate')).toHaveLength(1)
+    expect(wrapper.emitted('close')).toHaveLength(2)
+
+    el.querySelector<HTMLButtonElement>('[aria-label="关闭 Excel报告"]')!.click()
+    await wrapper.vm.$nextTick()
+    popover = el.querySelector<HTMLElement>('.summary-close-popover')
+    expect(popover).not.toBeNull()
+    expect(popover!.textContent).toContain('确认关闭 Excel报告')
+    popover!.querySelector<HTMLButtonElement>('.summary-close-confirm-ok')!.click()
+    await wrapper.vm.$nextTick()
+    expect(wrapper.emitted('close')).toHaveLength(3)
+  })
 })
