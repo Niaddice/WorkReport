@@ -320,6 +320,10 @@ md-filled-tonal-button svg[slot='icon'] {
   position: absolute;
   inset: 0;
   z-index: 90;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--app-gap);
 }
 .settings-dialog-backdrop {
   position: absolute;
@@ -329,11 +333,14 @@ md-filled-tonal-button svg[slot='icon'] {
   backdrop-filter: blur(4px);
 }
 .settings-dialog {
-  position: absolute;
-  inset: var(--app-gap);
+  position: relative;
   z-index: 1;
   display: flex;
   flex-direction: column;
+  width: var(--dialog-standard-width);
+  height: var(--dialog-standard-height);
+  max-width: calc(100% - var(--app-gap) * 2);
+  max-height: calc(100% - var(--app-gap) * 2);
   min-width: 0;
   min-height: 0;
   overflow: hidden;
@@ -427,10 +434,11 @@ md-filled-tonal-button svg[slot='icon'] {
   grid-template-columns: 210px minmax(0, 1fr);
   grid-template-rows: 100%;
   align-items: stretch;
-  width: min(1040px, 94vw);
-  height: min(720px, 86vh);
-  max-height: 88vh;
-  min-height: 480px;
+  width: var(--dialog-standard-width);
+  height: var(--dialog-standard-height);
+  max-width: calc(100% - var(--app-gap) * 2);
+  max-height: calc(100% - var(--app-gap) * 2);
+  min-height: 0;
   min-width: 0;
   overflow: hidden;
   border: 1px solid var(--skin-border);
@@ -2049,17 +2057,26 @@ md-filled-tonal-button svg[slot='icon'] {
   line-height: 1.7;
 }
 .confirmation-dialog {
-  max-height: calc(var(--viewport-height) - 40px);
+  width: var(--dialog-standard-width);
+  height: var(--dialog-standard-height);
+  max-width: none;
+  max-height: calc(var(--viewport-height) - 48px);
   overflow: auto;
   overscroll-behavior: contain;
   border: 0;
   border-radius: 28px;
-  padding: 30px;
+  padding: 28px 30px;
   background: var(--skin-canvas);
   color: var(--skin-text);
-  max-width: min(430px, calc(var(--viewport-width) - 32px));
-  width: 430px;
   box-shadow: 0 24px 90px #12203b26;
+}
+.confirmation-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+.confirmation-dialog > .dialog-actions {
+  margin-top: auto;
+  flex-shrink: 0;
 }
 .confirmation-dialog::backdrop {
   background: #1d2b464d;
@@ -3419,8 +3436,8 @@ input[type='radio'] {
   margin: 0 auto 12px;
 }
 .ai-dialog {
-  width: min(1000px, calc(var(--viewport-width) - 48px));
-  height: min(700px, calc(var(--viewport-height) - 48px));
+  width: var(--dialog-standard-width);
+  height: var(--dialog-standard-height);
   max-width: none;
   max-height: calc(var(--viewport-height) - 48px);
   overflow: hidden;
@@ -4144,13 +4161,13 @@ input[type='radio'] {
 }
 .excel-preview-dialog,
 .summary-generation-dialog {
-  width: min(920px, calc(var(--viewport-width) - 48px));
-  height: min(700px, calc(var(--viewport-height) - 48px));
+  width: var(--dialog-standard-width);
+  height: var(--dialog-standard-height);
   padding: 22px 26px 20px;
 }
 .excel-preview-dialog:not(.is-inline):has(.excel-preview-stage) {
-  width: min(1140px, calc(var(--viewport-width) - 48px));
-  height: min(780px, calc(var(--viewport-height) - 48px));
+  width: var(--dialog-standard-width);
+  height: var(--dialog-standard-height);
 }
 :is(.excel-preview-dialog:not(.is-inline), .summary-generation-dialog) .ai-dialog-heading {
   justify-content: flex-start;
@@ -5046,11 +5063,10 @@ input[type='radio'] {
   cursor: default;
 }
 .export-options-dialog,
-.cloud-sync-dialog {
-  width: min(460px, calc(var(--viewport-width) - 32px));
-}
+.cloud-sync-dialog,
 .legacy-import-dialog {
-  width: min(520px, calc(var(--viewport-width) - 32px));
+  width: var(--dialog-standard-width);
+  height: var(--dialog-standard-height);
 }
 .legacy-import-body {
   display: grid;
@@ -5163,8 +5179,8 @@ input[type='radio'] {
   min-width: 0;
 }
 dialog.summary-history-dialog {
-  width: min(840px, calc(var(--viewport-width) - 32px));
-  height: min(600px, calc(var(--viewport-height) - 48px));
+  width: var(--dialog-standard-width);
+  height: var(--dialog-standard-height);
   max-width: none;
   max-height: none;
   margin: auto;
@@ -5962,14 +5978,21 @@ dialog[open].has-window-motion.is-closing::backdrop {
 
 /* 皮肤切换弹窗 */
 .skin-dialog {
-  width: min(640px, calc(var(--viewport-width) - 40px));
-  max-height: calc(var(--viewport-height) - 40px);
-  overflow-y: auto;
+  width: var(--dialog-standard-width);
+  height: var(--dialog-standard-height);
+  max-width: none;
+  max-height: calc(var(--viewport-height) - 48px);
+  overflow: hidden;
   border: 0;
   border-radius: 24px;
   background: var(--skin-surface);
   padding: 22px 24px 18px;
   color: var(--skin-text);
+  display: none;
+  flex-direction: column;
+}
+.skin-dialog[open] {
+  display: flex;
 }
 .skin-dialog::backdrop {
   background: #1d2b4659;
@@ -5993,6 +6016,10 @@ dialog[open].has-window-motion.is-closing::backdrop {
   font-size: var(--text-body);
 }
 .skin-grid {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  align-content: start;
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
   gap: 12px;
@@ -8418,8 +8445,8 @@ body.is-module-maximized * {
 
 /* 启动云端版本不一致对比弹窗 */
 .cloud-sync-diff-dialog {
-  width: min(1040px, calc(var(--viewport-width) - 48px));
-  height: min(740px, calc(var(--viewport-height) - 48px));
+  width: var(--dialog-standard-width);
+  height: var(--dialog-standard-height);
   padding: 22px 26px 20px;
 }
 .cloud-sync-diff-dialog .ai-dialog-heading {
@@ -9320,4 +9347,331 @@ body.is-module-maximized * {
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
+}
+
+/* 横向手风琴多弹窗：所有弹窗统一以 AI 总结弹窗尺寸为基准；任意折叠弹窗可位于左侧或右侧，点击标题条平滑展开并折叠原活动弹窗，相邻间距恒为 0.5rem。 */
+:root {
+  --dialog-standard-width: min(920px, calc(var(--viewport-width) - 48px));
+  --dialog-standard-height: min(700px, calc(var(--viewport-height) - 48px));
+  --dialog-stack-inset: 24px;
+  --dialog-stack-gap: 0.5rem;
+  --dialog-stack-collapsed-width: 54px;
+}
+.dialog-stack-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 150;
+  background: rgba(17, 29, 46, 0.34);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  border-radius: var(--desktop-window-radius, 0);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 200ms ease;
+}
+.dialog-stack-backdrop.is-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+:root [data-dialog-stack-layer] {
+  position: fixed !important;
+  inset: 0 !important;
+  padding: 0 !important;
+  pointer-events: none !important;
+  z-index: calc(160 + var(--dialog-stack-index, 0) * 2) !important;
+}
+:root [data-dialog-stack-layer='active'] {
+  z-index: 175 !important;
+}
+:root [data-dialog-stack-layer='leaving'] {
+  z-index: 185 !important;
+}
+:root [data-dialog-stack-layer] > :is(.settings-dialog-backdrop, .module-settings-backdrop) {
+  display: none !important;
+}
+:root:root
+  :is(dialog, .settings-dialog, .module-settings-dialog, [role='dialog']):is(
+    [data-dialog-stack-state='collapsed'],
+    [data-dialog-stack-state='active'],
+    [data-dialog-stack-state='leaving']
+  ) {
+  --dialog-stack-strips-width: calc(
+    var(--dialog-stack-collapsed-count, 1) * (var(--dialog-stack-collapsed-width) + var(--dialog-stack-gap))
+  );
+  --dialog-stack-active-width: min(
+    var(--dialog-standard-width),
+    calc(100vw - var(--dialog-stack-inset) * 2 - var(--dialog-stack-strips-width))
+  );
+  --dialog-stack-group-left: max(
+    var(--dialog-stack-inset),
+    calc((100vw - var(--dialog-stack-strips-width) - var(--dialog-stack-active-width)) / 2)
+  );
+}
+:root:root dialog[open][data-dialog-stack-non-modal='true'] {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  z-index: 160;
+}
+:root:root
+  :is(dialog, .settings-dialog, .module-settings-dialog, [role='dialog'])[data-dialog-stack-state='collapsed'] {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: calc(
+    var(--dialog-stack-group-left) + var(--dialog-stack-index, 0) *
+      (var(--dialog-stack-collapsed-width) + var(--dialog-stack-gap))
+  );
+  right: auto;
+  inset-inline-end: auto;
+  width: var(--dialog-stack-collapsed-width);
+  min-width: var(--dialog-stack-collapsed-width);
+  max-width: var(--dialog-stack-collapsed-width);
+  height: var(--dialog-standard-height);
+  min-height: 0;
+  max-height: calc(100vh - var(--dialog-stack-inset) * 2);
+  margin: auto 0;
+  overflow: hidden;
+  pointer-events: auto;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--skin-surface) 92%, var(--skin-canvas));
+  border: 1px solid color-mix(in srgb, var(--skin-outline) 26%, transparent);
+  box-shadow:
+    0 12px 32px rgba(15, 23, 42, 0.14),
+    0 2px 6px rgba(15, 23, 42, 0.08);
+  z-index: calc(160 + var(--dialog-stack-index, 0) * 2);
+}
+:root:root
+  :is(
+    dialog,
+    .settings-dialog,
+    .module-settings-dialog,
+    [role='dialog']
+  )[data-dialog-stack-state='collapsed'][data-dialog-stack-side='right'] {
+  left: calc(
+    var(--dialog-stack-group-left) + (var(--dialog-stack-index, 1) - 1) *
+      (var(--dialog-stack-collapsed-width) + var(--dialog-stack-gap)) + var(--dialog-stack-active-width) +
+      var(--dialog-stack-gap)
+  );
+}
+:root [data-dialog-stack-state='collapsed']::backdrop {
+  display: none !important;
+}
+:root [data-dialog-stack-state='collapsed']:not(.is-stack-collapsing) > :not(.dialog-stack-collapsed-rail) {
+  opacity: 0 !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+:root [data-dialog-stack-state='collapsed'].is-stack-collapsing-left > :not(.dialog-stack-collapsed-rail) {
+  pointer-events: none !important;
+  animation: dialog-stack-content-out-left 160ms cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+:root [data-dialog-stack-state='collapsed'].is-stack-collapsing-right > :not(.dialog-stack-collapsed-rail) {
+  pointer-events: none !important;
+  animation: dialog-stack-content-out-right 160ms cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+:root .is-stack-expanding-left > :not(.dialog-stack-collapsed-rail) {
+  animation: dialog-stack-content-in-left 240ms 90ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+:root .is-stack-expanding-right > :not(.dialog-stack-collapsed-rail) {
+  animation: dialog-stack-content-in-right 240ms 90ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes dialog-stack-content-out-left {
+  0% {
+    opacity: 1;
+    transform: translateX(0);
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(-16px);
+  }
+}
+@keyframes dialog-stack-content-out-right {
+  0% {
+    opacity: 1;
+    transform: translateX(0);
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+}
+@keyframes dialog-stack-content-in-left {
+  0% {
+    opacity: 0;
+    transform: translateX(-14px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+@keyframes dialog-stack-content-in-right {
+  0% {
+    opacity: 0;
+    transform: translateX(14px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+.dialog-stack-collapsed-rail {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  border-radius: inherit;
+  background: transparent;
+  transition: background-color 160ms ease;
+}
+.dialog-stack-collapsed-rail:hover {
+  background: color-mix(in srgb, var(--skin-accent-fill) 8%, transparent);
+}
+.dialog-stack-collapsed-trigger {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 12px;
+  padding: 16px 8px 10px;
+  margin: 0;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: var(--skin-text);
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: color 160ms ease;
+}
+.dialog-stack-collapsed-trigger:hover {
+  color: var(--skin-accent);
+}
+.dialog-stack-collapsed-trigger:focus-visible {
+  outline: 2px solid var(--skin-accent);
+  outline-offset: -2px;
+}
+.dialog-stack-collapsed-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--skin-accent-fill) 12%, transparent);
+  color: var(--skin-accent);
+  transition:
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 160ms ease;
+}
+.dialog-stack-collapsed-rail[data-side='left'] .dialog-stack-collapsed-trigger:hover .dialog-stack-collapsed-icon {
+  transform: translateX(2px);
+  background: color-mix(in srgb, var(--skin-accent-fill) 18%, transparent);
+}
+.dialog-stack-collapsed-rail[data-side='right'] .dialog-stack-collapsed-trigger:hover .dialog-stack-collapsed-icon {
+  transform: translateX(-2px);
+  background: color-mix(in srgb, var(--skin-accent-fill) 18%, transparent);
+}
+.dialog-stack-collapsed-divider {
+  width: 18px;
+  height: 1px;
+  flex: none;
+  background: color-mix(in srgb, var(--skin-outline) 32%, transparent);
+}
+.dialog-stack-collapsed-title {
+  writing-mode: vertical-rl;
+  text-orientation: mixed;
+  font-size: var(--text-subtitle);
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-height: calc(100% - 56px);
+}
+.dialog-stack-collapsed-close {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  margin: 0 auto 14px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--skin-text-muted);
+  cursor: pointer;
+  opacity: 0.72;
+  transition:
+    background-color 150ms ease,
+    color 150ms ease,
+    opacity 150ms ease,
+    transform 150ms ease;
+}
+.dialog-stack-collapsed-rail:hover .dialog-stack-collapsed-close {
+  opacity: 1;
+}
+.dialog-stack-collapsed-close:hover {
+  background: color-mix(in srgb, var(--skin-danger) 14%, transparent);
+  color: var(--skin-danger);
+}
+.dialog-stack-collapsed-close:active {
+  transform: scale(0.92);
+}
+.dialog-stack-collapsed-close:focus-visible {
+  outline: 2px solid var(--skin-accent);
+  outline-offset: -2px;
+}
+:root:root
+  :is(dialog, .settings-dialog, .module-settings-dialog, [role='dialog']):is(
+    [data-dialog-stack-state='active'],
+    [data-dialog-stack-state='leaving']
+  ) {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: calc(
+    var(--dialog-stack-group-left) + var(--dialog-stack-active-index, 1) *
+      (var(--dialog-stack-collapsed-width) + var(--dialog-stack-gap))
+  );
+  right: auto;
+  inset-inline-end: auto;
+  margin: auto 0;
+  width: var(--dialog-stack-active-width);
+  height: var(--dialog-standard-height);
+  max-width: var(--dialog-stack-active-width);
+  max-height: calc(100vh - var(--dialog-stack-inset) * 2);
+  pointer-events: auto;
+  z-index: 175;
+}
+:root :is([data-dialog-stack-state='active'], [data-dialog-stack-state='leaving'])::backdrop {
+  display: none !important;
+}
+:root [data-dialog-stack-state='leaving'] {
+  z-index: 185 !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .dialog-stack-backdrop,
+  .dialog-stack-collapsed-rail,
+  .dialog-stack-collapsed-trigger,
+  .dialog-stack-collapsed-icon,
+  .dialog-stack-collapsed-close {
+    transition: none;
+  }
+  :root [data-dialog-stack-state='collapsed'].is-stack-collapsing > :not(.dialog-stack-collapsed-rail),
+  :root .is-stack-expanding > :not(.dialog-stack-collapsed-rail) {
+    animation: none;
+  }
 }

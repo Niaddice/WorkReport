@@ -102,6 +102,7 @@ const startupPending = ref(nativeApp)
 const requestingAi = ref(false)
 const excelBusy = computed(() => excelGeneratingContent.value || excelPreparing.value || excelExporting.value)
 const summarySelectionDates = ref<string[]>([])
+const settingsDialog = ref<InstanceType<typeof SettingsDialog>>()
 const settingsView = ref<InstanceType<typeof SettingsView>>()
 const moduleSettingsDialog = ref<InstanceType<typeof ModuleSettingsDialog>>()
 /** 当前从模块标题栏打开设置的模块；为空表示没有模块设置弹窗。 */
@@ -253,7 +254,6 @@ async function onSearchSelectSummary(date: string | null) {
   if (date) await selectReport(date)
 }
 async function onSearchSelectSetting(target: SettingSearchTarget) {
-  await searchDialog.value?.close()
   if (target.type === 'global') {
     if (page.value !== 'settings') {
       await navigate('settings')
@@ -364,8 +364,10 @@ async function refreshAppInfo() {
 }
 
 async function navigate(target: 'home' | 'settings', closeTarget: 'settings' | 'close' = 'settings') {
-  // 模块设置弹窗是模态的；关闭它之后再切换页面。
-  if (moduleSettingsModule.value) return
+  if (target === 'settings' && page.value === 'settings') {
+    settingsDialog.value?.activate()
+    return
+  }
   if (
     busy.value ||
     settingsCommitting.value ||
@@ -417,18 +419,15 @@ async function toggleSettings() {
 /** 打开模块自己的设置弹窗；模块标题栏齿轮与模块内「设置」入口共用。 */
 async function openModuleSettings(module: ModuleType, source: ModuleId = module, initialSectionId?: string) {
   if (busy.value || settingsCommitting.value || databaseBusy.value || excelBusy.value) return
-  if (page.value !== 'home') {
-    await navigate('home')
-    if ((page.value as string) !== 'home') return
-  }
   settingsError.value = ''
   if (!settingsReady.value) await loadAllSettings(false)
   if (busy.value) return
   moduleSettingsSource.value = source
   moduleSettingsInitialSection.value = initialSectionId ?? null
   moduleSettingsModule.value = module
+  await nextTick()
+  moduleSettingsDialog.value?.activate()
   if (initialSectionId) {
-    await nextTick()
     moduleSettingsDialog.value?.navigateToSection(initialSectionId)
   }
 }
@@ -436,10 +435,8 @@ function closeModuleSettings() {
   moduleSettingsModule.value = null
   moduleSettingsInitialSection.value = null
 }
-/** 模块设置里点「前往模型配置」等入口时，先关闭弹窗再去全局设置对应分类。 */
+/** 模块设置里点「前往模型配置」等入口时，保持模块设置弹窗收缩在左侧，并在右侧打开全局设置。 */
 async function openModuleGlobalSettings(section: GlobalSettingsSection) {
-  moduleSettingsModule.value = null
-  await nextTick()
   await navigate('settings')
   if (page.value === 'settings') await settingsView.value?.navigate(section)
 }
@@ -1298,11 +1295,6 @@ onMounted(async () => {
       }
       unlistenClose = await getCurrentWindow().onCloseRequested(async (event) => {
         event.preventDefault()
-        // 模块设置弹窗优先关闭；有未保存修改时先弹出弹窗内的放弃确认。
-        if (moduleSettingsVisible.value) {
-          moduleSettingsDialog.value?.requestClose()
-          return
-        }
         if (
           journal.appendingGit.value ||
           updater.busy.value ||
@@ -1316,6 +1308,11 @@ onMounted(async () => {
         )
           return
         if (requestSettingsExit('close')) return
+        // 模块设置弹窗有未保存修改时先弹出放弃确认。
+        if (moduleSettingsVisible.value) {
+          moduleSettingsDialog.value?.requestClose()
+          return
+        }
         await closeWindow()
       })
       unlistenHistory = await listen<string>('history-action', (event) => {
@@ -1404,6 +1401,7 @@ onBeforeUnmount(() => {
         <span v-if="activeDocument">纯文本</span>
       </footer>
       <SettingsDialog
+        ref="settingsDialog"
         :visible="page === 'settings'"
         :busy="settingsDialogBusy"
         :button-rect="settingsButtonRect"

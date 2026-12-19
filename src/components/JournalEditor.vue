@@ -545,7 +545,6 @@ function closePolishDialog() {
   }
 }
 function configurePolishAi() {
-  closePolishDialog()
   moduleContext?.actions?.openAiSettings()
 }
 function applyPolishResult() {

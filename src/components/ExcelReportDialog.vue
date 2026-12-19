@@ -209,11 +209,9 @@ function editContent() {
   generationEditing.value = true
 }
 function configureExcel() {
-  closeGeneration()
   actions.openExcelSettings()
 }
 function configureAi() {
-  closeGeneration()
   actions.openAiSettings()
 }
 async function pickTemplate() {

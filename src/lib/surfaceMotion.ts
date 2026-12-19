@@ -8,10 +8,16 @@ import {
 } from './windowMotion'
 
 interface Anchor {
-  element: Element
+  element: Element | null
   rect: WindowMotionRect
   sequence: number
   kind: 'pointer' | 'keyboard'
+  /** Dialog root captured at click time so unmounted popovers still resolve to their owning dialog. */
+  dialogRoot: Element | null
+  /** True when the clicked element is explicitly marked as a close/cancel trigger. */
+  isWindowClose: boolean
+  /** If clicked inside a confirmation popover anchored to a close/cancel button, points to that anchor button's rect. */
+  closeAnchorRect: WindowMotionRect | null
 }
 interface TriggerTracker {
   users: number
@@ -22,7 +28,8 @@ interface TriggerTracker {
 }
 const trackers = new WeakMap<Document, TriggerTracker>()
 const triggers =
-  'button, [role="button"], a[href], md-icon-button, md-filled-button, md-filled-tonal-button, md-outlined-button, md-text-button'
+  'button, [role="button"], [role="menuitem"], [role="option"], a[href], md-icon-button, md-filled-button, md-filled-tonal-button, md-outlined-button, md-text-button'
+const dialogRootSelector = 'dialog, .settings-dialog, .module-settings-dialog, [role="dialog"]'
 
 function rectOf(element: Element | null | undefined): WindowMotionRect | null {
   const rect = element?.getBoundingClientRect?.()
@@ -34,6 +41,25 @@ function rectOf(element: Element | null | undefined): WindowMotionRect | null {
   )
     return null
   return { left: rect.left, top: rect.top, width: rect.width, height: rect.height }
+}
+
+function pointRectOf(event: Event): WindowMotionRect | null {
+  if (!(event instanceof MouseEvent)) return null
+  const { clientX, clientY } = event
+  if (!Number.isFinite(clientX) || !Number.isFinite(clientY) || (clientX === 0 && clientY === 0)) return null
+  return { left: clientX - 10, top: clientY - 10, width: 20, height: 20 }
+}
+
+function resolveCloseAnchorRect(element: Element | null): WindowMotionRect | null {
+  if (!element) return null
+  const popover = element.closest('.close-confirm-popover')
+  if (!popover) return null
+  const anchorContainer = popover.closest('.summary-close-anchor')
+  if (!anchorContainer) return null
+  const anchorButton = anchorContainer.querySelector<HTMLElement>(
+    ':scope > [data-window-close], :scope > button, :scope > md-text-button',
+  )
+  return rectOf(anchorButton)
 }
 
 /** 在 WebKit 不聚焦点击按钮、或异步操作移除按钮前记录真实触发位置。 */
@@ -61,8 +87,22 @@ function trackTriggers(ownerDocument?: Document) {
         state.lastKind = kind
         const target = event.target
         const element = target instanceof Element ? target.closest(triggers) : null
-        const rect = rectOf(element)
-        if (element && rect) state.latest = { element, rect, sequence: ++state.sequence, kind }
+        const rect = rectOf(element) ?? (kind === 'pointer' ? pointRectOf(event) : null)
+        if (!rect) return
+        const dialogRoot =
+          element?.closest(dialogRootSelector) ??
+          (target instanceof Element ? target.closest(dialogRootSelector) : null)
+        const isWindowClose = Boolean(element?.matches('[data-window-close]'))
+        const closeAnchorRect = isWindowClose ? resolveCloseAnchorRect(element) : null
+        state.latest = {
+          element,
+          rect,
+          sequence: ++state.sequence,
+          kind,
+          dialogRoot,
+          isWindowClose,
+          closeAnchorRect,
+        }
       },
     }
     tracker = state
@@ -109,9 +149,14 @@ export function createSurfaceMotion(options: SurfaceMotionOptions = {}) {
   function captureOpening(element?: HTMLElement) {
     const trigger = tracker.current()
     openingSequence = trigger?.sequence ?? 0
+    const externalTrigger =
+      trigger && (!trigger.element || !element?.contains(trigger.element)) && trigger.dialogRoot !== element
+        ? trigger
+        : null
     const next =
+      (externalTrigger?.kind === 'pointer' ? externalTrigger.rect : null) ??
       options.openingRect?.() ??
-      (trigger && !element?.contains(trigger.element) ? trigger.rect : null) ??
+      (externalTrigger ? externalTrigger.rect : null) ??
       (ownerDocument?.activeElement?.matches(triggers) && !element?.contains(ownerDocument.activeElement)
         ? rectOf(ownerDocument.activeElement)
         : null)
@@ -119,13 +164,14 @@ export function createSurfaceMotion(options: SurfaceMotionOptions = {}) {
   }
   function closingRect(element: HTMLElement) {
     const trigger = tracker.current()
-    if (
+    const belongsToElement =
       trigger &&
       trigger.sequence > openingSequence &&
-      element.contains(trigger.element) &&
-      trigger.element.matches('[data-window-close]')
-    )
-      return trigger.rect
+      trigger.isWindowClose &&
+      ((trigger.element && element.contains(trigger.element)) || trigger.dialogRoot === element)
+    if (belongsToElement) {
+      return trigger.closeAnchorRect ?? trigger.rect
+    }
     return (
       options.closingRect?.() ??
       rectOf(

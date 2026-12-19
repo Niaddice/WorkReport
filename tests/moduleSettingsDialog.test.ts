@@ -157,12 +157,18 @@ function motionScene(wrapper: VueWrapper) {
   const dialog = wrapper.get<HTMLElement>('.module-settings-dialog').element
   const backdrop = wrapper.get<HTMLElement>('.module-settings-backdrop').element
   const close = wrapper.get<HTMLButtonElement>('.module-settings-close').element
+  const cancel = wrapper.find<HTMLButtonElement>('.module-settings-actions .text-action')
+  const save = wrapper.find<HTMLButtonElement>('.module-settings-save')
   const gearRect = new DOMRect(1040, 80, 28, 28)
   const panelRect = new DOMRect(100, 100, 800, 480)
   const closeRect = new DOMRect(850, 120, 28, 28)
+  const cancelRect = new DOMRect(680, 520, 64, 32)
+  const saveRect = new DOMRect(760, 520, 96, 32)
   gear.getBoundingClientRect = () => gearRect
   dialog.getBoundingClientRect = () => panelRect
   close.getBoundingClientRect = () => closeRect
+  if (cancel.exists()) cancel.element.getBoundingClientRect = () => cancelRect
+  if (save.exists()) save.element.getBoundingClientRect = () => saveRect
   const animations: { element: HTMLElement; frames: Keyframe[]; duration: number; finish: () => void }[] = []
   for (const element of [dialog, backdrop]) {
     element.animate = ((frames: Keyframe[], options: KeyframeAnimationOptions) => {
@@ -182,6 +188,14 @@ function motionScene(wrapper: VueWrapper) {
     animations,
     gearTransform: windowRectTransform(gearRect, panelRect),
     closeTransform: windowRectTransform(closeRect, panelRect),
+    cancelTransform: windowRectTransform(cancelRect, panelRect),
+    saveTransform: windowRectTransform(saveRect, panelRect),
+    bindFooterRects() {
+      const cancelBtn = wrapper.find<HTMLButtonElement>('.module-settings-actions .text-action')
+      const saveBtn = wrapper.find<HTMLButtonElement>('.module-settings-save')
+      if (cancelBtn.exists()) cancelBtn.element.getBoundingClientRect = () => cancelRect
+      if (saveBtn.exists()) saveBtn.element.getBoundingClientRect = () => saveRect
+    },
     async finish() {
       animations.forEach((animation) => animation.finish())
       await flushPromises()
@@ -208,6 +222,7 @@ describe('module settings motion and dismissal', () => {
           frames: [{ opacity: 0 }, { opacity: 1 }],
         })
         await scene.finish()
+        scene.bindFooterRects()
 
         await wrapper.get('.module-settings-backdrop').trigger('click')
         expect(wrapper.get('.module-settings-dialog').isVisible()).toBe(true)
@@ -223,10 +238,12 @@ describe('module settings motion and dismissal', () => {
             .trigger('click')
         }
         await flushPromises()
+        const expectedCloseTransform =
+          target === 'footer' ? scene.cancelTransform : target === 'save' ? scene.saveTransform : scene.closeTransform
         expect(scene.animations[2]).toMatchObject({
           element: scene.dialog,
           duration: RESTORE_DURATION,
-          frames: [{ opacity: 1 }, { transform: target === 'top' ? scene.closeTransform : scene.gearTransform }],
+          frames: [{ opacity: 1 }, { transform: expectedCloseTransform }],
         })
         expect(scene.animations[3]).toMatchObject({
           element: scene.backdrop,
@@ -250,6 +267,7 @@ describe('module settings motion and dismissal', () => {
       const scene = motionScene(wrapper)
       await openModuleSettings(wrapper, 'editor')
       await scene.finish()
+      scene.bindFooterRects()
       await wrapper.get('#polish-prompt').setValue('临时修改')
       await wrapper.get('.module-settings-backdrop').trigger('click')
       expect(leaveDialog(wrapper).open).toBe(false)
@@ -263,7 +281,7 @@ describe('module settings motion and dismissal', () => {
       await wrapper.findAll('.module-settings-leave-dialog md-text-button')[1]!.trigger('click')
       await flushPromises()
       expect(scene.animations[2]!.frames[1]!.transform).toBe(
-        target === 'top' ? scene.closeTransform : scene.gearTransform,
+        target === 'top' ? scene.closeTransform : scene.cancelTransform,
       )
       expect(wrapper.get<HTMLTextAreaElement>('#polish-prompt').element.value).toBe('临时修改')
       await scene.finish()
@@ -437,10 +455,41 @@ describe('module settings entry in module title bars', () => {
         .trigger('click')
       await flushPromises()
       await flushPromises()
-      expect(wrapper.get('.module-settings-dialog').isVisible()).toBe(false)
+      // 跳转全局设置时不关闭模块设置弹窗，将其收缩在左侧仅展示标题，新弹窗在右侧显示。
+      expect(wrapper.get('.module-settings-dialog').isVisible()).toBe(true)
+      expect(wrapper.get('.module-settings-dialog').attributes('data-dialog-stack-state')).toBe('collapsed')
+      expect(wrapper.get('.module-settings-dialog').attributes('data-dialog-stack-side')).toBe('left')
+      expect(wrapper.get('.module-settings-dialog .dialog-stack-collapsed-title').text()).toBe('总结设置')
       expect(wrapper.get('.settings-dialog').isVisible()).toBe(true)
+      expect(wrapper.get('.settings-dialog').attributes('data-dialog-stack-state')).toBe('active')
       expect(wrapper.get('.settings-nav-item[aria-current="page"]').text()).toContain('模型配置')
       expect(wrapper.get('#settings-panel-ai').isVisible()).toBe(true)
+
+      // 点击左侧收缩标题条触发横向手风琴切换：模块设置展开在左，全局设置折叠到右侧。
+      await wrapper.get('.module-settings-dialog .dialog-stack-collapsed-trigger').trigger('click')
+      await flushPromises()
+      expect(wrapper.get('.module-settings-dialog').attributes('data-dialog-stack-state')).toBe('active')
+      expect(wrapper.get('.settings-dialog').isVisible()).toBe(true)
+      expect(wrapper.get('.settings-dialog').attributes('data-dialog-stack-state')).toBe('collapsed')
+      expect(wrapper.get('.settings-dialog').attributes('data-dialog-stack-side')).toBe('right')
+
+      // 再次点击模块设置里的「前往模型配置」，已打开的全局设置会重新平滑展开。
+      await wrapper
+        .findAll('.module-settings-dialog button')
+        .find((item) => item.text() === '前往模型配置')!
+        .trigger('click')
+      await flushPromises()
+      expect(wrapper.get('.settings-dialog').attributes('data-dialog-stack-state')).toBe('active')
+      expect(wrapper.get('.module-settings-dialog').attributes('data-dialog-stack-state')).toBe('collapsed')
+
+      // 关闭全局设置后，模块设置自动恢复为单弹窗展开态。
+      await wrapper.get('.settings-dialog-close').trigger('click')
+      await flushPromises()
+      await flushPromises()
+      expect(wrapper.get('.settings-dialog').isVisible()).toBe(false)
+      expect(wrapper.get('.module-settings-dialog').isVisible()).toBe(true)
+      expect(wrapper.get('.module-settings-dialog').attributes('data-dialog-stack-state')).toBeUndefined()
+      expect(wrapper.find('.module-settings-dialog .dialog-stack-collapsed-rail').exists()).toBe(false)
     } finally {
       wrapper.unmount()
     }

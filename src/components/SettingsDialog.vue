@@ -2,6 +2,17 @@
 import { nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import { PhGearSix, PhX } from '@phosphor-icons/vue'
 import { createSurfaceMotion } from '../lib/surfaceMotion'
+import {
+  activateDialogStackEntry,
+  animateStackedDialogEnter,
+  beginLeavingDialogStackEntry,
+  createDialogStackId,
+  finishLeavingDialogStackEntry,
+  getDialogStackCount,
+  isBlockedByOtherDialog,
+  pushDialogStackEntry,
+  removeDialogStackEntry,
+} from '../lib/dialogStack'
 import type { WindowMotionRect } from '../lib/windowMotion'
 
 const props = withDefaults(
@@ -15,6 +26,8 @@ const props = withDefaults(
   { closeTarget: 'settings' },
 )
 const emit = defineEmits<{ close: [target: 'settings' | 'close'] }>()
+const stackId = createDialogStackId('settings-dialog')
+const layer = ref<HTMLElement>()
 const panel = ref<HTMLElement>()
 const backdrop = ref<HTMLElement>()
 const closeButton = ref<HTMLButtonElement>()
@@ -25,23 +38,46 @@ const motion = createSurfaceMotion({
   closingRect: () => closeButton.value?.getBoundingClientRect(),
   backdrop: () => backdrop.value,
 })
+function registerStack(): boolean {
+  if (!layer.value || !panel.value) return false
+  return pushDialogStackEntry({
+    id: stackId,
+    kind: 'layer',
+    getElement: () => layer.value,
+    getPanel: () => panel.value,
+    getTitle: () => '设置',
+    requestClose: () => requestClose('close'),
+    onBackdropClick: () => requestClose(),
+  })
+}
 function enter(_element: Element, done: () => void) {
-  if (panel.value) motion.enter(panel.value, done)
-  else done()
+  const stacked = registerStack()
+  if (panel.value) {
+    if (stacked) {
+      motion.captureOpening(panel.value)
+      if (!animateStackedDialogEnter(panel.value, done)) done()
+    } else {
+      motion.enter(panel.value, done)
+    }
+  } else {
+    done()
+  }
 }
 function leave(_element: Element, done: () => void) {
+  beginLeavingDialogStackEntry(stackId)
   if (panel.value) motion.leave(panel.value, done)
   else done()
 }
-
-function nativeDialogOpen() {
-  return !!document.querySelector('dialog[open]:not(.is-inline)')
+function afterLeave() {
+  if (props.visible) return
+  finishLeavingDialogStackEntry(stackId, layer.value, panel.value)
 }
+
 function requestClose(target: 'settings' | 'close' = 'settings') {
   if (props.visible && !props.busy) emit('close', target)
 }
 function onKeydown(event: KeyboardEvent) {
-  if (event.key !== 'Escape' || !props.visible || event.defaultPrevented || nativeDialogOpen()) return
+  if (event.key !== 'Escape' || !props.visible || event.defaultPrevented || isBlockedByOtherDialog(stackId)) return
   event.preventDefault()
   event.stopPropagation()
   requestClose()
@@ -53,13 +89,15 @@ watch(
       const focused = document.activeElement
       if (focused instanceof HTMLElement && !panel.value?.contains(focused)) returnFocus = focused
       await nextTick()
-      if (props.visible && !nativeDialogOpen()) panel.value?.focus({ preventScroll: true })
+      if (props.visible) registerStack()
+      if (props.visible && !isBlockedByOtherDialog(stackId)) panel.value?.focus({ preventScroll: true })
     } else {
+      beginLeavingDialogStackEntry(stackId)
       await nextTick()
       const focused = document.activeElement
       if (
         !props.visible &&
-        !nativeDialogOpen() &&
+        getDialogStackCount() === 0 &&
         returnFocus?.isConnected &&
         (focused === document.body || (focused && panel.value?.contains(focused)))
       )
@@ -71,8 +109,10 @@ watch(
 onMounted(() => window.addEventListener('keydown', onKeydown))
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown)
+  removeDialogStackEntry(stackId)
   motion.dispose()
 })
+defineExpose({ activate: () => activateDialogStackEntry(stackId) })
 </script>
 
 <template>
@@ -81,10 +121,11 @@ onBeforeUnmount(() => {
     appear
     @enter="enter"
     @leave="leave"
+    @after-leave="afterLeave"
     @enter-cancelled="motion.cancel()"
     @leave-cancelled="motion.cancel()"
   >
-    <div v-show="visible" class="settings-dialog-layer" :inert="!visible">
+    <div v-show="visible" ref="layer" class="settings-dialog-layer" :inert="!visible">
       <div ref="backdrop" class="settings-dialog-backdrop" aria-hidden="true" @click.self="requestClose()"></div>
       <section
         ref="panel"

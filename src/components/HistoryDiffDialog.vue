@@ -251,6 +251,7 @@ onBeforeUnmount(() => {
           <button
             type="button"
             class="history-diff-close-btn"
+            data-window-close="default"
             aria-label="关闭对比窗口"
             title="关闭 (Esc)"
             @click="close"
@@ -384,7 +385,7 @@ onBeforeUnmount(() => {
             />
           </div>
 
-          <button type="button" class="btn default" @click="close">关闭</button>
+          <button type="button" class="btn default" data-window-close @click="close">关闭</button>
         </div>
       </footer>
     </div>
@@ -399,10 +400,10 @@ onBeforeUnmount(() => {
   color: var(--skin-text);
   box-shadow: 0 16px 48px rgba(0, 0, 0, 0.28);
   padding: 0;
-  width: min(1080px, calc(100vw - 32px));
-  max-width: min(1080px, calc(100vw - 32px));
-  height: min(720px, calc(100vh - 48px));
-  max-height: min(720px, calc(100vh - 48px));
+  width: var(--dialog-standard-width);
+  max-width: var(--dialog-standard-width);
+  height: var(--dialog-standard-height);
+  max-height: var(--dialog-standard-height);
   overflow: hidden;
 }
 

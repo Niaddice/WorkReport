@@ -117,23 +117,41 @@ onBeforeUnmount(() => motion.dispose())
         />
         <p v-if="validationError" class="git-dialog-error" role="alert">{{ validationError }}</p>
         <div class="dialog-actions">
-          <md-text-button type="button" class="dialog-button dialog-button-secondary" :disabled="busy" @click="cancel">
+          <md-text-button
+            type="button"
+            class="dialog-button dialog-button-secondary"
+            data-window-close="default"
+            :disabled="busy"
+            @click="cancel"
+          >
             取消
           </md-text-button>
-          <md-filled-button type="submit" class="dialog-button dialog-button-primary" :disabled="busy">
+          <md-filled-button
+            type="submit"
+            class="dialog-button dialog-button-primary"
+            data-window-close
+            :disabled="busy"
+          >
             {{ busy ? '处理中…' : config.confirmLabel }}
           </md-filled-button>
         </div>
       </form>
 
       <div v-else class="dialog-actions">
-        <md-text-button type="button" class="dialog-button dialog-button-secondary" :disabled="busy" @click="cancel">
+        <md-text-button
+          type="button"
+          class="dialog-button dialog-button-secondary"
+          data-window-close="default"
+          :disabled="busy"
+          @click="cancel"
+        >
           取消
         </md-text-button>
         <md-filled-button
           type="button"
           class="dialog-button"
           :class="isDanger ? 'dialog-button-danger' : 'dialog-button-primary'"
+          data-window-close
           :disabled="busy"
           @click="submit"
         >
@@ -146,9 +164,10 @@ onBeforeUnmount(() => motion.dispose())
 
 <style scoped>
 .git-action-dialog {
-  width: 400px;
-  max-width: min(400px, calc(var(--viewport-width) - 32px));
-  padding: 20px 22px 18px;
+  width: var(--dialog-standard-width);
+  max-width: none;
+  height: var(--dialog-standard-height);
+  padding: 24px 26px 22px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--desktop-radius);
   background: var(--bg-island);
@@ -185,6 +204,10 @@ p {
   overflow-wrap: anywhere;
 }
 .git-dialog-form {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
   margin-top: 14px;
 }
 .git-dialog-input {
@@ -211,7 +234,8 @@ p {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
-  margin-top: 18px;
+  margin-top: auto;
+  padding-top: 18px;
 }
 .dialog-button-danger {
   --md-filled-button-container-color: var(--skin-danger);

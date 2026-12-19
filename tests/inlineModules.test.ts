@@ -238,7 +238,8 @@ describe('inline modules', () => {
     await flushPromises()
     expect(value.actions.openAiSettings).toHaveBeenCalledTimes(1)
     expect(value.actions.generateSummary).not.toHaveBeenCalled()
-    expect(modal.get('#summary-generation-dialog').attributes('open')).toBeUndefined()
+    // 跳转 AI 设置时不关闭当前总结弹窗，以便弹窗在左侧收缩展示。
+    expect(modal.get('#summary-generation-dialog').attributes('open')).toBeDefined()
 
     value.ai.summaryResult.value = '已合并的总结'
     value.ai.summaryMode.value = 'direct'

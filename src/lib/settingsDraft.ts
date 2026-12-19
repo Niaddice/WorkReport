@@ -103,5 +103,12 @@ export function useSettingsDraft(source: () => AppSettings, persist: (settings: 
     return pending
   }
 
-  return { draft, unchanged, save, reset, saving, saved, error }
+  function syncExternal(merge: (target: AppSettings, latest: AppSettings) => void) {
+    if (pending) return
+    const latest = cloneAppSettings(source())
+    merge(baseline.value, latest)
+    merge(draft.value, latest)
+  }
+
+  return { draft, unchanged, save, reset, syncExternal, saving, saved, error }
 }

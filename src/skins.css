@@ -813,3 +813,10 @@
 :root[data-skin='frosted-glass-dark'] dialog::backdrop {
   background: rgba(0, 0, 0, 0.65);
 }
+:root[data-skin='vscode-dark-2026'] .dialog-stack-backdrop,
+:root[data-skin='islands-dark'] .dialog-stack-backdrop,
+:root[data-skin='nebula-aura'] .dialog-stack-backdrop,
+:root[data-skin='apple-dark'] .dialog-stack-backdrop,
+:root[data-skin='frosted-glass-dark'] .dialog-stack-backdrop {
+  background: rgba(0, 0, 0, 0.58);
+}

@@ -21,6 +21,18 @@ import { aiSettingsReady } from '../lib/ai'
 import type { HolidayState } from '../lib/holidays'
 import type { GlobalSettingsSection } from '../lib/settingsSections'
 import { createSurfaceMotion } from '../lib/surfaceMotion'
+import {
+  activateDialogStackEntry,
+  animateStackedDialogEnter,
+  beginLeavingDialogStackEntry,
+  createDialogStackId,
+  finishLeavingDialogStackEntry,
+  getDialogStackCount,
+  isBlockedByOtherDialog,
+  pushDialogStackEntry,
+  refreshDialogStackTitles,
+  removeDialogStackEntry,
+} from '../lib/dialogStack'
 import type { WindowMotionRect } from '../lib/windowMotion'
 import { watchToast } from '../lib/messages'
 import SettingsLeaveDialog from './SettingsLeaveDialog.vue'
@@ -137,12 +149,16 @@ const moduleDefinition = computed(() => (displayedModule.value ? moduleById(disp
 const definition = computed(() => moduleDefinition.value?.settings)
 const savable = computed(() => definition.value?.savable !== false)
 const titleId = useId()
+const stackId = createDialogStackId('module-settings-dialog')
+const layer = ref<HTMLElement>()
 const panel = ref<HTMLElement>()
 const backdrop = ref<HTMLElement>()
 const closeButton = ref<HTMLButtonElement>()
+const cancelButton = ref<HTMLButtonElement>()
+const saveButton = ref<HTMLButtonElement>()
 const body = ref<HTMLElement>()
 const content = ref<{ validate?: () => boolean; focusInvalid?: () => void }>()
-type CloseTarget = 'settings' | 'close'
+type CloseTarget = 'close' | 'cancel' | 'save'
 type PendingAction = { kind: 'close'; target: CloseTarget } | { kind: 'global'; section: GlobalSettingsSection }
 const pendingAction = ref<PendingAction | null>(null)
 /** 未保存修改确认弹窗：独立的原生模态，不占用底部按钮区。 */
@@ -151,29 +167,56 @@ const leaving = ref(false)
 const leaveError = ref('')
 const lastLeaveAction = ref<'module' | 'global'>('module')
 let returnFocus: HTMLElement | null = null
-let closeTarget: CloseTarget = 'settings'
+let closeTarget: CloseTarget = 'close'
+function resolveClosingRect() {
+  const button =
+    closeTarget === 'cancel' ? cancelButton.value : closeTarget === 'save' ? saveButton.value : closeButton.value
+  return button?.getBoundingClientRect() ?? closeButton.value?.getBoundingClientRect()
+}
 const motion = createSurfaceMotion({
   openingRect: () => props.buttonRect?.(),
-  closingRect: () => (closeTarget === 'close' ? closeButton.value?.getBoundingClientRect() : props.buttonRect?.()),
+  closingRect: resolveClosingRect,
   backdrop: () => backdrop.value,
 })
+function registerStack(): boolean {
+  if (!layer.value || !panel.value) return false
+  return pushDialogStackEntry({
+    id: stackId,
+    kind: 'layer',
+    getElement: () => layer.value,
+    getPanel: () => panel.value,
+    getTitle: () => definition.value?.title ?? '模块设置',
+    requestClose: () => requestClose('close'),
+  })
+}
 function enter(_element: Element, done: () => void) {
-  if (panel.value) motion.enter(panel.value, done)
-  else done()
+  const stacked = registerStack()
+  if (panel.value) {
+    if (stacked) {
+      motion.captureOpening(panel.value)
+      if (!animateStackedDialogEnter(panel.value, done)) done()
+    } else {
+      motion.enter(panel.value, done)
+    }
+  } else {
+    done()
+  }
 }
 function leave(_element: Element, done: () => void) {
+  beginLeavingDialogStackEntry(stackId)
   if (panel.value) motion.leave(panel.value, done)
   else done()
 }
 function afterLeave() {
   if (props.visible) return
+  finishLeavingDialogStackEntry(stackId, layer.value, panel.value)
   displayedModule.value = null
   pendingAction.value = null
   leaveError.value = ''
   void leaveDialog.value?.close()
   const focused = document.activeElement
   if (
-    !document.querySelector('dialog[open]:not(.is-inline)') &&
+    getDialogStackCount() === 0 &&
     returnFocus?.isConnected &&
     (focused === document.body || (focused && panel.value?.contains(focused)))
   )
@@ -186,11 +229,26 @@ const {
   unchanged,
   save: saveDraft,
   reset: resetDraft,
+  syncExternal,
   saving,
   error: draftError,
 } = useSettingsDraft(
   () => props.bundle,
   (settings) => props.save(settings),
+)
+watch(
+  () => props.bundle,
+  () => {
+    if (!props.visible || unchanged.value) return
+    // 全局设置弹窗在右侧保存后，将模块不编辑的全局字段同步进草稿，避免后续保存模块设置时覆盖全局配置。
+    syncExternal((target, latest) => {
+      target.appearance = latest.appearance
+      target.database = latest.database
+      target.ai.providers = latest.ai.providers
+      target.ai.defaultProviderId = latest.ai.defaultProviderId
+    })
+  },
+  { deep: true },
 )
 
 // 当前模块自身拥有的设置选项列表
@@ -311,14 +369,11 @@ function openLeaveConfirm(action: PendingAction) {
 }
 function requestGlobalSettings(section: GlobalSettingsSection) {
   if (busy.value || pendingAction.value) return
-  closeTarget = 'settings'
-  if (!savable.value || unchanged.value) {
-    emit('open-global-settings', section)
-    return
-  }
-  openLeaveConfirm({ kind: 'global', section })
+  closeTarget = 'close'
+  // 跳转全局设置时不关闭当前模块设置弹窗，保留未保存草稿并在左侧收缩展示。
+  emit('open-global-settings', section)
 }
-function requestClose(target: CloseTarget = 'settings') {
+function requestClose(target: CloseTarget = 'close') {
   if (!props.visible || busy.value || pendingAction.value) return
   closeTarget = target
   if (!savable.value || unchanged.value) {
@@ -387,14 +442,13 @@ async function confirmSave() {
 async function saveSettings() {
   if (!savable.value || busy.value || unchanged.value) return
   if (await commitDraft()) {
-    closeTarget = 'settings'
+    closeTarget = 'save'
     emit('close')
   }
 }
 function onKeydown(event: KeyboardEvent) {
   if (!props.visible || event.key !== 'Escape' || event.defaultPrevented) return
-  // 原生 <dialog> 自己处理 Esc；这里只关闭自己的浮层。
-  if (document.querySelector('dialog[open]:not(.is-inline)')) return
+  if (isBlockedByOtherDialog(stackId)) return
   event.preventDefault()
   event.stopPropagation()
   if (pendingAction.value) cancelPending()
@@ -405,7 +459,10 @@ watch(
   (module) => {
     if (module) {
       displayedModule.value = module
-      if (props.visible) resetDraft()
+      if (props.visible) {
+        resetDraft()
+        refreshDialogStackTitles()
+      }
     }
   },
   { flush: 'sync' },
@@ -414,7 +471,7 @@ watch(
   () => props.visible,
   async (visible) => {
     if (visible) {
-      closeTarget = 'settings'
+      closeTarget = 'close'
       pendingAction.value = null
       leaveError.value = ''
       void leaveDialog.value?.close()
@@ -427,6 +484,7 @@ watch(
       const focused = document.activeElement
       if (focused instanceof HTMLElement && !panel.value?.contains(focused)) returnFocus = focused
       await nextTick()
+      if (props.visible) registerStack()
       if (panel.value) panel.value.scrollTop = 0
       if (props.initialSectionId) {
         const target = currentSections.value.find((s) => s.id === props.initialSectionId)
@@ -438,7 +496,9 @@ watch(
       } else {
         body.value?.scrollTo({ top: 0 })
       }
-      if (props.visible) panel.value?.focus({ preventScroll: true })
+      if (props.visible && !isBlockedByOtherDialog(stackId)) panel.value?.focus({ preventScroll: true })
+    } else {
+      beginLeavingDialogStackEntry(stackId)
     }
   },
   { immediate: true },
@@ -465,6 +525,7 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown)
+  removeDialogStackEntry(stackId)
   motion.dispose()
 })
 
@@ -476,7 +537,13 @@ function navigateToSection(sectionId: string) {
   }
 }
 
-defineExpose({ requestClose, unchanged, isOpen: () => props.visible, navigateToSection })
+defineExpose({
+  requestClose,
+  unchanged,
+  isOpen: () => props.visible,
+  navigateToSection,
+  activate: () => activateDialogStackEntry(stackId),
+})
 </script>
 
 <template>
@@ -489,7 +556,7 @@ defineExpose({ requestClose, unchanged, isOpen: () => props.visible, navigateToS
     @enter-cancelled="motion.cancel()"
     @leave-cancelled="motion.cancel()"
   >
-    <div v-show="visible" class="module-settings-layer" :inert="!visible">
+    <div v-show="visible" ref="layer" class="module-settings-layer" :inert="!visible">
       <div ref="backdrop" class="module-settings-backdrop" aria-hidden="true"></div>
       <section
         ref="panel"
@@ -568,6 +635,7 @@ defineExpose({ requestClose, unchanged, isOpen: () => props.visible, navigateToS
               ref="closeButton"
               type="button"
               class="module-settings-close"
+              data-window-close="default"
               aria-label="关闭模块设置"
               title="关闭（Esc）"
               :disabled="busy"
@@ -595,19 +663,35 @@ defineExpose({ requestClose, unchanged, isOpen: () => props.visible, navigateToS
               <p v-else>所有修改已保存</p>
             </div>
             <div class="module-settings-actions">
-              <button v-if="savable || !unchanged" type="button" class="text-action" @click="requestClose()">
+              <button
+                v-if="savable || !unchanged"
+                ref="cancelButton"
+                type="button"
+                class="text-action"
+                data-window-close
+                @click="requestClose('cancel')"
+              >
                 {{ unchanged ? '关闭' : '取消' }}
               </button>
               <button
                 v-if="savable || !unchanged"
+                ref="saveButton"
                 type="button"
                 class="settings-save-button module-settings-save"
+                data-window-close
                 :disabled="busy || unchanged"
                 @click="saveSettings"
               >
                 {{ saving ? '正在保存…' : '保存设置' }}
               </button>
-              <button v-else type="button" class="settings-save-button module-settings-save" @click="requestClose()">
+              <button
+                v-else
+                ref="saveButton"
+                type="button"
+                class="settings-save-button module-settings-save"
+                data-window-close
+                @click="requestClose('save')"
+              >
                 完成
               </button>
             </div>

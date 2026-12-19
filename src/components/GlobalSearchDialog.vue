@@ -310,6 +310,7 @@ onBeforeUnmount(() => {
   <dialog
     ref="dialog"
     class="global-search-dialog confirmation-dialog"
+    data-dialog-title="全局搜索"
     aria-labelledby="global-search-dialog-title"
     @cancel.prevent="emit('close')"
     @click.self="emit('close')"
@@ -455,9 +456,10 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .global-search-dialog {
-  width: min(640px, calc(100vw - 32px));
-  max-width: min(640px, calc(100vw - 32px));
-  max-height: min(560px, calc(100vh - 64px));
+  width: var(--dialog-standard-width);
+  max-width: var(--dialog-standard-width);
+  height: var(--dialog-standard-height);
+  max-height: var(--dialog-standard-height);
   padding: 0;
   border: 1px solid var(--skin-border);
   border-radius: 14px;
@@ -470,7 +472,8 @@ onBeforeUnmount(() => {
 .search-dialog-shell {
   display: flex;
   flex-direction: column;
-  max-height: min(560px, calc(100vh - 64px));
+  height: 100%;
+  max-height: 100%;
 }
 
 .search-dialog-header {
@@ -602,8 +605,7 @@ onBeforeUnmount(() => {
 
 .search-results-body {
   flex: 1;
-  min-height: 180px;
-  max-height: 370px;
+  min-height: 0;
   overflow-y: auto;
   padding: 8px;
 }

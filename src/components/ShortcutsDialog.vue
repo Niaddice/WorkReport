@@ -130,6 +130,7 @@ function onKeydown(event: KeyboardEvent) {
           <button
             type="button"
             class="shortcuts-close-btn"
+            data-window-close="default"
             aria-label="关闭快捷键速查 (Esc)"
             title="关闭 (Esc)"
             @click="emit('close')"
@@ -223,14 +224,17 @@ function onKeydown(event: KeyboardEvent) {
   border: none;
   background: transparent;
   color: inherit;
-  max-width: min(720px, calc(100vw - 32px));
-  width: min(720px, calc(100vw - 32px));
+  width: var(--dialog-standard-width);
+  max-width: var(--dialog-standard-width);
+  height: var(--dialog-standard-height);
+  max-height: var(--dialog-standard-height);
 }
 
 .shortcuts-window {
   display: flex;
   flex-direction: column;
-  max-height: min(680px, calc(100vh - 48px));
+  height: 100%;
+  max-height: 100%;
   background: var(--skin-surface);
   border: 1px solid var(--skin-border);
   border-radius: 12px;

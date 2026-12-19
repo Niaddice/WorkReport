@@ -224,4 +224,45 @@ describe('button anchored surface motion', () => {
     expect(await finalClose).toBe(true)
     expect(dialog.open).toBe(false)
   })
+
+  it('shrinks to top-right close button or bottom cancel button based on which button was clicked, including after popover confirmation', async () => {
+    const s = scene('dialog')
+    const cancelWrap = document.createElement('div')
+    cancelWrap.className = 'summary-close-anchor'
+    const cancelBtn = document.createElement('md-text-button')
+    cancelBtn.dataset.windowClose = ''
+    fixedRect(cancelBtn, new DOMRect(220, 350, 60, 30))
+    const popover = document.createElement('div')
+    popover.className = 'close-confirm-popover'
+    const confirmCloseBtn = document.createElement('button')
+    confirmCloseBtn.dataset.windowClose = ''
+    fixedRect(confirmCloseBtn, new DOMRect(240, 290, 70, 28))
+    popover.append(confirmCloseBtn)
+    cancelWrap.append(cancelBtn, popover)
+    s.panel.append(cancelWrap)
+
+    // Open from clicked opener button
+    click(s.opener)
+    s.motion.enter(s.panel, vi.fn())
+    s.animations[0]!.finish()
+    await flushPromises()
+
+    // Click confirm inside popover anchored to bottom cancel button, then unmount popover before leave()
+    click(confirmCloseBtn)
+    popover.remove()
+    s.motion.leave(s.panel, vi.fn())
+    // Should shrink to cancelBtn (220, 350, 60, 30) relative to panel (100, 100, 400, 300)
+    expect(s.animations[1]!.frames[1]!.transform).toBe('translate(120px, 250px) scale(0.15, 0.1)')
+  })
+
+  it('prefers the clicked pointer trigger over a static fallback openingRect', () => {
+    const s = scene()
+    const fallbackMotion = createSurfaceMotion({
+      openingRect: () => ({ left: 500, top: 20, width: 32, height: 32 }),
+    })
+    cleanup.push(fallbackMotion.dispose)
+    click(s.opener)
+    fallbackMotion.enter(s.panel, vi.fn())
+    expect(s.animations[0]!.frames[0]!.transform).toBe('translate(-80px, -70px) scale(0.1, 0.1)')
+  })
 })

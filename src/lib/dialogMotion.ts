@@ -1,14 +1,67 @@
 import { createSurfaceMotion } from './surfaceMotion'
+import {
+  animateStackedDialogEnter,
+  beginLeavingDialogStackEntry,
+  createDialogStackId,
+  finishLeavingDialogStackEntry,
+  pushDialogStackEntry,
+  removeDialogStackEntry,
+  resolveDialogTitle,
+} from './dialogStack'
+
+function isModalDialog(dialog: HTMLDialogElement): boolean {
+  try {
+    return typeof dialog.matches === 'function' && dialog.matches(':modal')
+  } catch {
+    return false
+  }
+}
 
 /** Keep a native modal in the top layer until its closing animation finishes. */
 export function createDialogMotion(getDialog: () => HTMLDialogElement | null | undefined) {
   const surface = createSurfaceMotion()
+  const stackId = createDialogStackId('native-dialog')
   let revision = 0
   let closeTimer: ReturnType<typeof setTimeout> | undefined
   let activeDialog: HTMLDialogElement | undefined
   let openedByPointer = false
+  let demotedToNonModal = false
   let pendingClose:
     { dialog: HTMLDialogElement; promise: Promise<boolean>; resolve: (closed: boolean) => void } | undefined
+
+  function setStackedMode(stacked: boolean) {
+    const dialog = activeDialog ?? getDialog()
+    if (!dialog?.open) return
+    if (stacked) {
+      if (isModalDialog(dialog) && typeof dialog.show === 'function') {
+        dialog.close()
+        dialog.show()
+        demotedToNonModal = true
+        if (dialog.dataset) dialog.dataset.dialogStackNonModal = 'true'
+      }
+    } else if (demotedToNonModal) {
+      demotedToNonModal = false
+      if (dialog.dataset) delete dialog.dataset.dialogStackNonModal
+      if (dialog.isConnected && typeof dialog.showModal === 'function') {
+        try {
+          dialog.close()
+          dialog.showModal()
+        } catch {
+          if (!dialog.open && typeof dialog.show === 'function') dialog.show()
+        }
+      }
+    }
+  }
+
+  function registerInStack(dialog: HTMLDialogElement): boolean {
+    return pushDialogStackEntry({
+      id: stackId,
+      kind: 'native',
+      getElement: () => activeDialog ?? getDialog() ?? dialog,
+      getTitle: () => resolveDialogTitle(activeDialog ?? getDialog() ?? dialog),
+      setStackedMode,
+    })
+  }
 
   function cancelPendingClose() {
     revision += 1
@@ -30,13 +83,26 @@ export function createDialogMotion(getDialog: () => HTMLDialogElement | null | u
     }
     activeDialog = dialog
     dialog.classList.remove('is-closing')
+    const stacked = registerInStack(dialog)
     if (!dialog.open) {
       openedByPointer = surface.isPointerTriggered()
       surface.captureOpening(dialog)
       dialog.classList.remove('has-window-motion')
-      dialog.showModal()
+      if (stacked && typeof dialog.show === 'function') {
+        dialog.show()
+        demotedToNonModal = true
+        if (dialog.dataset) dialog.dataset.dialogStackNonModal = 'true'
+      } else {
+        demotedToNonModal = false
+        if (dialog.dataset) delete dialog.dataset.dialogStackNonModal
+        dialog.showModal()
+      }
       dialog.focus({ preventScroll: true })
-      surface.animate(dialog, true, () => {})
+      if (stacked) {
+        animateStackedDialogEnter(dialog, () => {})
+      } else {
+        surface.animate(dialog, true, () => {})
+      }
     } else if (reopening) {
       // 快速重新打开时，接续尚未完成的收缩动画。
       surface.animate(dialog, true, () => {})
@@ -45,7 +111,11 @@ export function createDialogMotion(getDialog: () => HTMLDialogElement | null | u
 
   function close(): Promise<boolean> {
     const dialog = getDialog()
-    if (!dialog?.open) return Promise.resolve(true)
+    if (!dialog?.open) {
+      removeDialogStackEntry(stackId)
+      demotedToNonModal = false
+      return Promise.resolve(true)
+    }
     if (pendingClose?.dialog === dialog) return pendingClose.promise
     cancelPendingClose()
     if (activeDialog && activeDialog !== dialog) {
@@ -53,6 +123,7 @@ export function createDialogMotion(getDialog: () => HTMLDialogElement | null | u
       if (activeDialog.open) activeDialog.close()
     }
     activeDialog = dialog
+    beginLeavingDialogStackEntry(stackId)
     const closingRevision = revision
     let resolveClose!: (closed: boolean) => void
     const completion = new Promise<boolean>((resolve) => {
@@ -68,7 +139,10 @@ export function createDialogMotion(getDialog: () => HTMLDialogElement | null | u
       dialog.classList.remove('is-closing')
       const blurOnRestore = openedByPointer
       openedByPointer = false
+      demotedToNonModal = false
+      if (dialog.dataset) delete dialog.dataset.dialogStackNonModal
       if (dialog.open) dialog.close()
+      finishLeavingDialogStackEntry(stackId, dialog, dialog)
       if (blurOnRestore) {
         const restored = dialog.ownerDocument.activeElement
         if (
@@ -110,6 +184,9 @@ export function createDialogMotion(getDialog: () => HTMLDialogElement | null | u
     const dialog = activeDialog ?? getDialog()
     dialog?.classList.remove('is-closing')
     dialog?.classList.remove('has-window-motion')
+    removeDialogStackEntry(stackId)
+    demotedToNonModal = false
+    if (dialog?.dataset) delete dialog.dataset.dialogStackNonModal
     if (dialog?.open) dialog.close()
     activeDialog = undefined
     surface.dispose()

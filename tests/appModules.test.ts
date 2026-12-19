@@ -716,7 +716,10 @@ describe('modular home integration', () => {
       await flushPromises()
       expect(wrapper.get('.module-settings-sidebar-title').text()).toBe('总结设置')
       expect(wrapper.get('.module-settings-nav-item[aria-current="page"]').text()).toContain('Excel 输出')
-      expect(wrapper.find('.excel-preview-dialog[open]').exists()).toBe(false)
+      // 从 Excel 生成弹窗跳转设置时，原弹窗收缩为左侧标题条，新设置弹窗在右侧展示。
+      expect(wrapper.get('.excel-preview-dialog[open]').attributes('data-dialog-stack-state')).toBe('collapsed')
+      expect(wrapper.get('.excel-preview-dialog[open] .dialog-stack-collapsed-title').text()).toContain('Excel')
+      expect(wrapper.get('.module-settings-dialog').attributes('data-dialog-stack-state')).toBe('active')
     } finally {
       wrapper.unmount()
     }

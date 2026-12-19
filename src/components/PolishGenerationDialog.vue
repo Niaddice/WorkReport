@@ -552,6 +552,7 @@ async function copy() {
           <md-filled-button
             v-else-if="!generating && result"
             class="dialog-button dialog-button-primary polish-apply-button"
+            data-window-close
             @click="emit('apply')"
           >
             {{ filePath ? '回填到当前文件' : '回填到当日日报' }}

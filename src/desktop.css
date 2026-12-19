@@ -856,8 +856,9 @@ dialog::backdrop {
 
 /* Settings leave confirmation dialog */
 :root :is(.settings-leave-dialog, .module-settings-leave-dialog) {
-  width: 440px;
-  max-width: min(440px, calc(var(--viewport-width) - 32px));
+  width: var(--dialog-standard-width);
+  height: var(--dialog-standard-height);
+  max-width: none;
   padding: 24px 26px 22px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--desktop-radius);

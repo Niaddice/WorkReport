@@ -649,7 +649,6 @@ function editGeneration() {
   summaryOutput.clearExport()
 }
 function configureAi() {
-  closeGeneration()
   actions.openAiSettings()
 }
 function stopSummary() {
