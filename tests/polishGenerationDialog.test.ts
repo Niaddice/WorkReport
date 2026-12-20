@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { promptStyleKey } from '../src/lib/promptStyles'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import PolishGenerationDialog from '../src/components/PolishGenerationDialog.vue'
@@ -9,6 +10,8 @@ const wrappers: VueWrapper[] = []
 
 beforeEach(() => clearMessages())
 afterEach(() => {
+  vi.unstubAllGlobals()
+  localStorage.removeItem(promptStyleKey('polish'))
   wrappers.splice(0).forEach((w) => w.unmount())
   clearMessages()
   document.body.innerHTML = ''
@@ -168,7 +171,7 @@ describe('PolishGenerationDialog', () => {
     expect(resetBtn.disabled).toBe(true)
   })
 
-  it('only closes via header or cancel buttons, shows popover when prompt modified or result generated, and returns to step 1 from step 3', async () => {
+  it('only closes via header or cancel buttons, shows popover when saving fails or a result is generated, and returns to step 1 from step 3', async () => {
     const wrapper = setup()
     await flushPromises()
 
@@ -184,8 +187,15 @@ describe('PolishGenerationDialog', () => {
     await flushPromises()
     expect(wrapper.emitted('close')).toHaveLength(1)
 
-    // Modified prompt requires popover confirmation
-    await wrapper.setProps({ prompt: `${DEFAULT_POLISH_PROMPT}\n更精炼` })
+    // A storage failure leaves the prompt unsaved and still requires confirmation.
+    vi.stubGlobal('localStorage', {
+      setItem: () => {
+        throw new Error('Storage unavailable')
+      },
+    })
+    const field = dialog.querySelector<HTMLTextAreaElement>('#polish-session-prompt')!
+    field.value = '更精炼'
+    field.dispatchEvent(new Event('input'))
     await flushPromises()
     dialog.querySelector<HTMLButtonElement>('[aria-label="关闭 AI 润色"]')!.click()
     await flushPromises()

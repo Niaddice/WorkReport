@@ -20,13 +20,14 @@ const props = withDefaults(
   defineProps<{
     visible: boolean
     busy: boolean
+    confirming?: boolean
     buttonRect?: () => WindowMotionRect | null
     /** 兼容关闭路由；窗口动效统一收向实际关闭按钮。 */
     closeTarget?: 'settings' | 'close'
   }>(),
   { closeTarget: 'settings' },
 )
-const emit = defineEmits<{ close: [target: 'settings' | 'close'] }>()
+const emit = defineEmits<{ close: [target: 'settings' | 'close']; cancelConfirm: [] }>()
 const stackId = createDialogStackId('settings-dialog')
 const layer = ref<HTMLElement>()
 const panel = ref<HTMLElement>()
@@ -75,7 +76,9 @@ function afterLeave() {
 }
 
 function requestClose(target: 'settings' | 'close' = 'settings') {
-  if (props.visible && !props.busy) emit('close', target)
+  if (!props.visible || props.busy) return
+  if (props.confirming) emit('cancelConfirm')
+  else emit('close', target)
 }
 function onKeydown(event: KeyboardEvent) {
   if (event.key !== 'Escape' || !props.visible || event.defaultPrevented || isBlockedByOtherDialog(stackId)) return
@@ -144,6 +147,7 @@ defineExpose({ activate: () => activateDialogStackEntry(stackId) })
             ref="closeButton"
             type="button"
             class="settings-dialog-close"
+            :aria-expanded="confirming"
             data-window-close="default"
             aria-label="关闭设置"
             title="关闭设置（Esc）"
@@ -152,6 +156,7 @@ defineExpose({ activate: () => activateDialogStackEntry(stackId) })
           >
             <PhX :size="18" aria-hidden="true" />
           </button>
+          <slot name="leave" />
         </header>
         <div class="settings-dialog-body"><slot /></div>
       </section>

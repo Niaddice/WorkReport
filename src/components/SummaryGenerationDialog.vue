@@ -8,7 +8,7 @@ import CloseConfirmPopover from './CloseConfirmPopover.vue'
 import { createDialogMotion } from '../lib/dialogMotion'
 import type { SelectOption } from '../lib/select'
 import { api } from '../lib/workspace'
-import { SUMMARY_PRESETS, matchSummaryPreset } from '../lib/summaryPresets'
+import PromptStyleEditor from './PromptStyleEditor.vue'
 import { watchToast } from '../lib/messages'
 
 const props = defineProps<{
@@ -48,10 +48,10 @@ const footerCloseAnchor = ref<HTMLElement>()
 const copied = ref(false)
 // 收起过程中保留最后一帧，避免清空预览时闪现空结果提示。
 const preview = computed<string>((previous) => (props.visible ? props.result : (previous ?? '')))
+const saveFailed = ref(false)
 const initialPrompt = ref(props.prompt)
 const sessionGenerated = ref(!props.configuring && !props.generating && Boolean(props.result.trim()))
-const promptModified = computed(() => props.prompt !== initialPrompt.value)
-const needsCloseConfirm = computed(() => props.generating || sessionGenerated.value || promptModified.value)
+const needsCloseConfirm = computed(() => props.generating || sessionGenerated.value || saveFailed.value)
 const closeConfirmCopy = computed(() => {
   if (props.generating) {
     return {
@@ -59,14 +59,6 @@ const closeConfirmCopy = computed(() => {
       description: 'AI 正在生成总结，关闭弹窗将中止本次生成。',
       cancelLabel: '继续生成',
       confirmLabel: '停止并关闭',
-    }
-  }
-  if (sessionGenerated.value && promptModified.value) {
-    return {
-      title: '放弃未确认的总结？',
-      description: '关闭后将放弃未确认的总结和本次提示词调整。',
-      cancelLabel: '继续留在弹窗',
-      confirmLabel: '放弃并关闭',
     }
   }
   if (sessionGenerated.value) {
@@ -79,7 +71,7 @@ const closeConfirmCopy = computed(() => {
   }
   return {
     title: '放弃提示词调整并关闭？',
-    description: '当前已调整本次总结提示词，关闭后修改将不会保留。',
+    description: '风格修改未能保存到本机。请先复制需要保留的提示词。',
     cancelLabel: '继续编辑',
     confirmLabel: '确认关闭',
   }
@@ -90,15 +82,13 @@ const hasProviderSelect = computed(() => providerOptions.value.length > 0)
 const activeProviderLabel = computed(
   () => providerOptions.value.find((option) => option.value === props.providerId)?.label || props.provider,
 )
-const currentPreset = computed(() => matchSummaryPreset(props.prompt))
-const currentPresetId = computed(() => currentPreset.value?.id ?? 'custom')
 const promptError = computed(() =>
   !props.prompt.trim() ? '请填写本次总结提示词。' : props.prompt.length > 2000 ? '提示词不能超过 2000 字。' : '',
 )
 watchToast(
   () => {
     if (!props.visible) return ''
-    if (props.configuring) return props.blockedReason || promptError.value || props.error
+    if (props.configuring) return props.blockedReason || (props.prompt.trim() && promptError.value) || props.error
     if (!props.generating && !props.result) return props.error || '没有生成总结，请返回修改提示词后重试。'
     return ''
   },
@@ -121,6 +111,7 @@ watch(
   () => props.visible,
   (visible) => {
     if (visible) {
+      saveFailed.value = false
       initialPrompt.value = props.prompt
       sessionGenerated.value = !props.configuring && !props.generating && Boolean(props.result.trim())
       closePopoverAnchor.value = null
@@ -308,51 +299,17 @@ async function copy() {
             <span>参与总结</span><strong>{{ reportCount }} 天有日报 · 已选择 {{ dates.length }} 天</strong>
           </div>
         </div>
-        <div class="summary-generation-editor">
-          <div class="summary-generation-editor-heading">
-            <label for="summary-session-prompt">本次总结提示词</label><span>仅本次有效</span>
-          </div>
-          <div class="summary-presets-bar" role="group" aria-label="场景预设快选">
-            <span class="summary-presets-label">场景快选：</span>
-            <div class="summary-presets-list">
-              <button
-                v-for="preset in SUMMARY_PRESETS"
-                :key="preset.id"
-                type="button"
-                class="summary-preset-pill"
-                :class="{ active: currentPresetId === preset.id }"
-                :title="preset.description"
-                @click="emit('update:prompt', preset.prompt)"
-              >
-                {{ preset.label }}
-              </button>
-              <span
-                v-if="currentPresetId === 'custom'"
-                class="summary-preset-pill active custom-pill"
-                title="已基于预设调整或使用自定义提示词"
-              >
-                自定义
-              </span>
-            </div>
-          </div>
-          <textarea
-            id="summary-session-prompt"
-            :value="prompt"
-            maxlength="2000"
-            spellcheck="false"
-            aria-describedby="summary-session-prompt-hint"
-            :aria-invalid="!prompt.trim() || undefined"
-            @input="emit('update:prompt', ($event.target as HTMLTextAreaElement).value)"
-          />
-          <div class="summary-generation-editor-hint">
-            <p id="summary-session-prompt-hint">
-              修改仅用于本次生成，不会同步到模块设置；关闭后恢复总结设置中的提示词。
-            </p>
-            <span>{{ prompt.length }} / 2000</span>
-          </div>
-        </div>
       </template>
-      <template v-else>
+      <PromptStyleEditor
+        v-if="visible"
+        :configuring="configuring"
+        kind="summary"
+        :prompt="prompt"
+        :default-prompt="initialPrompt"
+        @update:prompt="emit('update:prompt', $event)"
+        @save-error="saveFailed = $event"
+      />
+      <template v-if="!configuring">
         <details class="summary-session-prompt">
           <summary>本次提示词</summary>
           <pre>{{ prompt }}</pre>

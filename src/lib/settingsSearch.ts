@@ -126,16 +126,6 @@ export const SETTING_SEARCH_ENTRIES: readonly SettingSearchEntry[] = [
     target: { type: 'global', section: 'ai' },
   },
 
-  // 模块设置 - 日报编辑
-  {
-    id: 'module-editor-prompt',
-    title: '日报润色',
-    category: '模块设置 · 日报编辑',
-    desc: 'AI 润色提示词及模型配置',
-    keywords: ['编辑器', '日报润色', '润色', '提示词', 'AI润色', 'polish', 'prompt'],
-    target: { type: 'module', module: 'editor', sectionId: 'editor-prompt' },
-  },
-
   // 模块设置 - Git
   {
     id: 'module-git-repositories',
@@ -158,36 +148,18 @@ export const SETTING_SEARCH_ENTRIES: readonly SettingSearchEntry[] = [
   {
     id: 'module-excel-export',
     title: 'Excel 输出',
-    category: '模块设置 · Excel 导出',
-    desc: 'Excel 生成配置、表格模板与提示词',
-    keywords: ['excel', '表格', '导出', '模板', '提示词', 'xlsx', 'excel输出'],
-    target: { type: 'module', module: 'excel', sectionId: 'excel-export' },
+    category: '模块设置 · 总结',
+    desc: '选择默认 Excel 表格模板',
+    keywords: ['excel', '表格', '导出', '模板', 'xlsx', 'excel输出'],
+    target: { type: 'module', module: 'summary', sectionId: 'excel-export' },
   },
   {
     id: 'module-excel-files',
     title: '输出目录',
-    category: '模块设置 · Excel 导出',
+    category: '模块设置 · 总结',
     desc: 'Excel 导出保存目录与命名规则',
     keywords: ['excel', '导出目录', '输出目录', '保存位置', '命名规则', '路径', '文件名'],
-    target: { type: 'module', module: 'excel', sectionId: 'excel-files' },
-  },
-
-  // 模块设置 - Summary
-  {
-    id: 'module-summary-ai',
-    title: '默认 AI',
-    category: '模块设置 · 工作总结',
-    desc: '工作总结使用的全局模型与服务状态',
-    keywords: ['工作总结', '总结', 'ai', '默认ai', '模型', '服务状态'],
-    target: { type: 'module', module: 'summary', sectionId: 'summary-ai' },
-  },
-  {
-    id: 'module-summary-prompt',
-    title: '总结提示词',
-    category: '模块设置 · 工作总结',
-    desc: '多方案工作总结提示词与系统设定',
-    keywords: ['工作总结', '总结', '提示词', '系统设定', '方案', 'prompt'],
-    target: { type: 'module', module: 'summary', sectionId: 'summary-prompt' },
+    target: { type: 'module', module: 'summary', sectionId: 'excel-files' },
   },
 
   // 模块设置 - Calendar

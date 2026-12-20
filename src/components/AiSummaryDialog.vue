@@ -4,26 +4,21 @@ import dayjs from 'dayjs'
 import { isTauri } from '@tauri-apps/api/core'
 import {
   PhCircleNotch,
-  PhFolderOpen,
   PhDownloadSimple,
   PhFileText,
   PhCopy,
   PhCheck,
-  PhListChecks,
-  PhSparkle,
   PhFileText as PhMergeDoc,
-  PhMicrosoftExcelLogo,
   PhX,
 } from '@phosphor-icons/vue'
 import { api } from '../lib/workspace'
 import type { SummaryExportFormat } from '../lib/useSummaryOutput'
 import { createDialogMotion } from '../lib/dialogMotion'
 import type { SummaryMode } from '../lib/ai'
-import type { ExcelExportResult, ExcelPreview } from '../lib/useExcel'
 import { MODULE_CONTEXT } from '../modules/context'
 import { useRegisterPanelTools, type PanelToolItem } from '../modules/panelTools'
 import { watchToast } from '../lib/messages'
-import ExcelPreviewDialog from './ExcelPreviewDialog.vue'
+import AiIcon from './AiIcon.vue'
 
 const props = defineProps<{
   /** 在模块内直接渲染，不使用原生 modal dialog。 */
@@ -45,14 +40,6 @@ const props = defineProps<{
   outputLoading: boolean
   outputExporting: boolean
   outputError: string
-  excelEnabled: boolean
-  excelPreparing: boolean
-  excelExporting: boolean
-  excelBlockedReason: string
-  excelResult: ExcelExportResult | null
-  excelPreview: ExcelPreview | null
-  excelError: string
-  canDirectOrganize?: boolean
   canSwitchMerged?: boolean
   editable?: boolean
   /** 合并到总结标题栏和浮动下拉中的附加操作。 */
@@ -61,24 +48,13 @@ const props = defineProps<{
 const emit = defineEmits<{
   close: []
   ai: []
-  directOrganize: []
   switchMerged: []
   configureAi: []
   export: [format: SummaryExportFormat]
   'update:result': [value: string]
-  excel: []
-  excelUnavailable: []
-  cancelExcel: []
-  confirmExcel: []
-  discardExcel: []
-  regenerateExcel: []
-  openExcelDirectory: []
 }>()
 const dialog = ref<HTMLDialogElement>()
 const dialogMotion = createDialogMotion(() => dialog.value)
-const excelConfirmation = ref<HTMLDialogElement>()
-const excelConfirmationMotion = createDialogMotion(() => excelConfirmation.value)
-const excelConfirming = ref(false)
 const copied = ref(false)
 type MenuKind = 'export'
 const activeMenu = ref<MenuKind | null>(null)
@@ -86,12 +62,11 @@ const exportMenuOpen = computed(() => activeMenu.value === 'export')
 const exportControl = ref<HTMLElement>()
 const exportButton = ref<HTMLButtonElement>()
 const exportMenu = ref<HTMLElement>()
-const excelBusy = computed(() => props.excelPreparing || props.excelExporting)
 const summaryActionDisabled = computed(
-  () => !props.prepared || props.preparing || props.generating || props.outputExporting || excelBusy.value,
+  () => !props.prepared || props.preparing || props.generating || props.outputExporting,
 )
 const exportDisabled = computed(
-  () => props.generating || props.outputLoading || props.outputExporting || excelBusy.value || !props.result.trim(),
+  () => props.generating || props.outputLoading || props.outputExporting || !props.result.trim(),
 )
 const canEditResult = computed(() => Boolean(props.editable) && !props.generating && !props.preparing && props.prepared)
 const showEditor = computed(() => canEditResult.value)
@@ -119,9 +94,8 @@ const elapsedLabel = computed(() => {
 })
 watch(
   () => props.visible,
-  (visible) => {
+  () => {
     activeMenu.value = null
-    if (!visible) cancelExcelConfirmation()
   },
 )
 watch(
@@ -133,9 +107,6 @@ watch(
   },
   { flush: 'post', immediate: true },
 )
-watch([() => props.excelEnabled, excelBusy, () => props.outputExporting], ([enabled, exporting, outputExporting]) => {
-  if (!enabled || exporting || outputExporting) cancelExcelConfirmation()
-})
 watch(
   () => props.result,
   () => {
@@ -205,30 +176,9 @@ function onOutsidePointer(event: PointerEvent) {
 }
 onMounted(() => document.addEventListener('pointerdown', onOutsidePointer))
 onBeforeUnmount(() => {
-  excelConfirmationMotion.dispose()
   dialogMotion.dispose()
   document.removeEventListener('pointerdown', onOutsidePointer)
 })
-function requestExcel() {
-  if (!props.visible || props.outputExporting || excelBusy.value) return
-  if (props.excelBlockedReason) {
-    emit('excelUnavailable')
-    return
-  }
-  closeMenu()
-  excelConfirming.value = true
-  excelConfirmationMotion.open()
-}
-function cancelExcelConfirmation() {
-  excelConfirming.value = false
-  void excelConfirmationMotion.close()
-}
-async function confirmExcel() {
-  if (!excelConfirming.value || !props.visible || props.outputExporting || excelBusy.value) return
-  excelConfirming.value = false
-  if (!(await excelConfirmationMotion.close()) || !props.visible || props.outputExporting || excelBusy.value) return
-  emit('excel')
-}
 const moduleContext = inject(MODULE_CONTEXT, null)
 const moduleToolsMode = computed(() =>
   props.inline ? (moduleContext?.moduleToolsMode?.value ?? 'header') : 'floating',
@@ -258,15 +208,6 @@ watchToast(
     dismissOnClear: true,
   },
 )
-watchToast(
-  () => (props.visible ? props.excelError : ''),
-  (text) => ({ tone: 'error', text }),
-  {
-    immediate: true,
-    dismissOnClear: true,
-  },
-)
-
 function runAdditionalTool(item: PanelToolItem) {
   if (item.disabled) return
   const anchor = exportButton.value
@@ -290,21 +231,12 @@ if (props.inline) {
       {
         id: 'summary-ai',
         label: 'AI 总结',
-        icon: PhSparkle,
+        icon: AiIcon,
         disabled: summaryActionDisabled.value,
         hasPopup: 'dialog',
         onClick: () => requestAiSummary(),
       },
     ]
-    if (props.canDirectOrganize) {
-      items.push({
-        id: 'summary-direct',
-        label: '直接总结（自动归纳）',
-        icon: PhListChecks,
-        disabled: summaryActionDisabled.value,
-        onClick: () => emit('directOrganize'),
-      })
-    }
     if (props.canSwitchMerged) {
       items.push({
         id: 'summary-merged',
@@ -351,7 +283,7 @@ if (props.inline) {
       :class="{ 'is-inline': inline }"
       aria-label="总结"
       aria-describedby="summary-dialog-description"
-      @cancel.prevent="!outputExporting && !excelExporting && emit('close')"
+      @cancel.prevent="!outputExporting && emit('close')"
     >
       <header class="summary-header">
         <p id="summary-dialog-description" class="ai-dialog-description">
@@ -429,25 +361,16 @@ if (props.inline) {
             >
           </div>
           <button
-            v-if="canDirectOrganize"
             type="button"
-            class="summary-direct-button"
-            :disabled="summaryActionDisabled"
-            title="不调用 AI，根据内容自动归纳整理"
-            @click="emit('directOrganize')"
-          >
-            <PhListChecks :size="14" aria-hidden="true" /><span>直接总结</span>
-          </button>
-          <button
-            type="button"
-            class="summary-run-button"
+            class="summary-result-icon summary-run-button"
+            aria-label="AI 总结"
             :disabled="summaryActionDisabled"
             title="打开 AI 总结窗口"
             aria-haspopup="dialog"
             aria-controls="summary-generation-dialog"
             @click="requestAiSummary"
           >
-            <PhSparkle :size="14" aria-hidden="true" /><span>总结</span>
+            <AiIcon :size="14" />
           </button>
           <button
             v-if="!inline"
@@ -455,7 +378,7 @@ if (props.inline) {
             class="summary-result-icon"
             data-window-close="default"
             aria-label="关闭总结"
-            :disabled="outputExporting || excelExporting"
+            :disabled="outputExporting"
             @click="emit('close')"
           >
             <PhX :size="14" />
@@ -498,7 +421,7 @@ if (props.inline) {
             class="summary-editor-input"
             :value="result"
             aria-label="总结内容编辑"
-            placeholder="暂无总结内容，可直接输入总结，或点击右上角「总结」由 AI 生成"
+            placeholder="暂无总结内容，可直接输入总结，或点击右上角的 AI 图标生成"
             @input="onResultInput"
           />
           <pre v-else-if="result" key="result" class="summary-plain">{{ result }}</pre>
@@ -506,81 +429,10 @@ if (props.inline) {
             <template v-if="preparing">正在读取所选日报原文…</template>
           </div>
           <div v-else key="empty" class="summary-empty">
-            <span>暂无总结内容<br />点击右上角「总结」按钮由 AI 生成</span>
+            <span>暂无总结内容<br />点击右上角的 AI 图标生成</span>
           </div>
         </Transition>
       </div>
-      <section v-if="excelEnabled" id="summary-excel-status" class="summary-excel-feedback" aria-live="polite">
-        <p v-if="excelPreparing">
-          <PhCircleNotch class="spin" :size="14" aria-hidden="true" /><span>正在调用默认 AI，生成 Excel 填充预览…</span
-          ><button type="button" class="text-action" @click="emit('cancelExcel')">停止生成</button>
-        </p>
-        <p v-else-if="excelExporting">
-          <PhCircleNotch class="spin" :size="14" aria-hidden="true" /><span>正在保存已确认的 Excel…</span>
-        </p>
-        <p v-else-if="excelResult" class="settings-success">
-          <span :title="excelResult.path">Excel 已输出：{{ excelResult.filename }}</span
-          ><button type="button" class="text-action" @click="emit('openExcelDirectory')">
-            <PhFolderOpen :size="14" aria-hidden="true" />打开输出目录
-          </button>
-        </p>
-        <p v-else>{{ excelBlockedReason || '无需先生成总结；先调用 AI 生成填充预览，核对并确认后再输出 Excel。' }}</p>
-      </section>
-      <footer v-if="excelEnabled" class="ai-dialog-actions summary-dialog-actions">
-        <div class="ai-dialog-confirm-actions">
-          <button
-            type="button"
-            class="summary-export-toggle summary-excel-button"
-            :disabled="outputExporting || excelBusy"
-            :title="excelBlockedReason || '调用默认 AI 生成预览，确认内容后输出 Excel'"
-            aria-describedby="summary-excel-status"
-            @click="requestExcel"
-          >
-            <PhMicrosoftExcelLogo :size="15" aria-hidden="true" /><span>Excel 输出</span>
-          </button>
-        </div>
-      </footer>
     </dialog>
   </Teleport>
-  <Teleport to="body">
-    <dialog
-      v-if="excelEnabled"
-      ref="excelConfirmation"
-      tabindex="-1"
-      role="alertdialog"
-      aria-modal="true"
-      class="confirmation-dialog excel-confirmation-dialog"
-      aria-labelledby="excel-confirmation-title"
-      aria-describedby="excel-confirmation-description"
-      @cancel.prevent="cancelExcelConfirmation"
-    >
-      <div class="dialog-icon"><PhMicrosoftExcelLogo :size="28" weight="light" /></div>
-      <h2 id="excel-confirmation-title">调用 AI 生成 Excel 预览？</h2>
-      <p id="excel-confirmation-description">
-        将调用默认 AI「{{ provider || '未设置' }}」，读取所选 {{ dates.length }} 天的日报与 Excel 模板，按照 Excel
-        输出提示词生成填充预览。核对预览并确认后，才会保存 Excel 文件。
-      </p>
-      <p class="excel-confirmation-range">{{ rangeLabel }}</p>
-      <div class="dialog-actions">
-        <md-text-button
-          class="dialog-button dialog-button-secondary"
-          data-window-close="default"
-          @click="cancelExcelConfirmation"
-          >取消</md-text-button
-        ><md-filled-button class="dialog-button dialog-button-primary" data-window-close @click="confirmExcel"
-          >生成预览</md-filled-button
-        >
-      </div>
-    </dialog>
-  </Teleport>
-  <ExcelPreviewDialog
-    v-if="excelEnabled"
-    :visible="visible && !!excelPreview"
-    :preview="excelPreview"
-    :exporting="excelExporting"
-    :error="excelError"
-    @close="emit('discardExcel')"
-    @confirm="emit('confirmExcel')"
-    @regenerate="emit('regenerateExcel')"
-  />
 </template>

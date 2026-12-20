@@ -36,7 +36,18 @@ describe('settingsSearch', () => {
     expect(excelResults.length).toBeGreaterThan(0)
     expect(excelResults.some((r) => r.entry.id === 'module-excel-export')).toBe(true)
 
+    expect(searchSettings('总结提示词')).toEqual([])
+    expect(searchSettings('提示词').some((r) => r.entry.id === 'module-excel-export')).toBe(false)
+    expect(excelResults.find((r) => r.entry.id === 'module-excel-export')?.entry.target).toEqual({
+      type: 'module',
+      module: 'summary',
+      sectionId: 'excel-export',
+    })
     expect(searchSettings('默认格式')).toEqual([])
+    expect(searchSettings('日报润色')).toEqual([])
+    expect(SETTING_SEARCH_ENTRIES.some(({ target }) => target.type === 'module' && target.module === 'editor')).toBe(
+      false,
+    )
   })
 
   it('matches general keyword "设置"', () => {

@@ -2,15 +2,12 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, useId, watch, type Component } from 'vue'
 import {
   PhCalendarDots,
-  PhChatTeardropText,
-  PhCpu,
   PhFileXls,
   PhFolder,
   PhGearSix,
   PhGitBranch,
   PhSliders,
   PhSlidersHorizontal,
-  PhSparkle,
   PhX,
 } from '@phosphor-icons/vue'
 import { moduleById } from '../modules/registry'
@@ -36,7 +33,7 @@ import {
 } from '../lib/dialogStack'
 import type { WindowMotionRect } from '../lib/windowMotion'
 import { watchToast } from '../lib/messages'
-import SettingsLeaveDialog from './SettingsLeaveDialog.vue'
+import SettingsLeavePopover from './SettingsLeavePopover.vue'
 
 const props = defineProps<{
   visible: boolean
@@ -75,7 +72,7 @@ const EXCEL_SECTIONS: ModuleSectionItem[] = [
   {
     id: 'excel-export',
     title: 'Excel 输出',
-    desc: '生成配置、模板与提示词',
+    desc: '默认 Excel 模板',
     icon: PhFileXls,
     targetId: 'excel-output-title',
   },
@@ -90,15 +87,6 @@ const EXCEL_SECTIONS: ModuleSectionItem[] = [
 
 // 保持各模块自身的设置选项列表
 const MODULE_SECTIONS_CONFIG: Record<string, ModuleSectionItem[]> = {
-  editor: [
-    {
-      id: 'editor-prompt',
-      title: '日报润色',
-      desc: 'AI 润色提示词及模型',
-      icon: PhSparkle,
-      targetId: 'editor-prompt-title',
-    },
-  ],
   git: [
     {
       id: 'git-repositories',
@@ -116,23 +104,7 @@ const MODULE_SECTIONS_CONFIG: Record<string, ModuleSectionItem[]> = {
     },
   ],
   excel: EXCEL_SECTIONS,
-  summary: [
-    {
-      id: 'summary-ai',
-      title: '默认 AI',
-      desc: '全局模型与服务状态',
-      icon: PhCpu,
-      targetId: 'summary-default-ai-title',
-    },
-    {
-      id: 'summary-prompt',
-      title: '总结提示词',
-      desc: '多方案提示词与系统设定',
-      icon: PhChatTeardropText,
-      targetId: 'summary-prompt-title',
-    },
-    ...EXCEL_SECTIONS,
-  ],
+  summary: EXCEL_SECTIONS,
   calendar: [
     {
       id: 'calendar-sync',
@@ -160,13 +132,7 @@ const saveButton = ref<HTMLButtonElement>()
 const body = ref<HTMLElement>()
 const content = ref<{ validate?: () => boolean; focusInvalid?: () => void }>()
 type CloseTarget = 'close' | 'cancel' | 'save'
-type PendingAction = { kind: 'close'; target: CloseTarget } | { kind: 'global'; section: GlobalSettingsSection }
-const pendingAction = ref<PendingAction | null>(null)
-/** 未保存修改确认弹窗：独立的原生模态，不占用底部按钮区。 */
-const leaveDialog = ref<InstanceType<typeof SettingsLeaveDialog>>()
-const leaving = ref(false)
-const leaveError = ref('')
-const lastLeaveAction = ref<'module' | 'global'>('module')
+const pendingClose = ref<CloseTarget | null>(null)
 let returnFocus: HTMLElement | null = null
 let closeTarget: CloseTarget = 'close'
 function resolveClosingRect() {
@@ -212,9 +178,7 @@ function afterLeave() {
   if (props.visible) return
   finishLeavingDialogStackEntry(stackId)
   displayedModule.value = null
-  pendingAction.value = null
-  leaveError.value = ''
-  void leaveDialog.value?.close()
+  pendingClose.value = null
   const focused = document.activeElement
   if (
     getDialogStackCount() === 0 &&
@@ -245,8 +209,7 @@ watch(
     syncExternal((target, latest) => {
       target.appearance = latest.appearance
       target.database = latest.database
-      target.ai.providers = latest.ai.providers
-      target.ai.defaultProviderId = latest.ai.defaultProviderId
+      target.ai = latest.ai
     })
   },
   { deep: true },
@@ -282,9 +245,6 @@ const sectionDirty = computed<Record<string, boolean>>(() => {
   const differs = (a: unknown, b: unknown) => JSON.stringify(a) !== JSON.stringify(b)
 
   return {
-    // Editor
-    'editor-prompt': current.ai.generationPreference !== baseline.ai.generationPreference,
-
     // Git
     'git-repositories': differs(current.git.repositories, baseline.git.repositories),
     'git-advanced': current.git.executable !== baseline.git.executable,
@@ -297,10 +257,6 @@ const sectionDirty = computed<Record<string, boolean>>(() => {
     'excel-files':
       current.excel.outputDirectory !== baseline.excel.outputDirectory ||
       current.excel.filenameTemplate !== baseline.excel.filenameTemplate,
-
-    // Summary
-    'summary-ai': false,
-    'summary-prompt': current.ai.summaryPrompt !== baseline.ai.summaryPrompt,
 
     // Calendar
     'calendar-sync': false,
@@ -361,48 +317,29 @@ watchToast(
   },
 )
 
-function openLeaveConfirm(action: PendingAction) {
-  if (pendingAction.value) return
-  pendingAction.value = action
-  lastLeaveAction.value = action.kind === 'global' ? 'global' : 'module'
-  leaveError.value = ''
-  leaveDialog.value?.open()
-}
 function requestGlobalSettings(section: GlobalSettingsSection) {
-  if (busy.value || pendingAction.value) return
+  if (busy.value || pendingClose.value) return
   closeTarget = 'close'
   // 跳转全局设置时不关闭当前模块设置弹窗，保留未保存草稿并在左侧收缩展示。
   emit('open-global-settings', section)
 }
 function requestClose(target: CloseTarget = 'close') {
-  if (!props.visible || busy.value || pendingAction.value) return
+  if (!props.visible || busy.value || pendingClose.value) return
   closeTarget = target
   if (!savable.value || unchanged.value) {
     emit('close')
     return
   }
-  openLeaveConfirm({ kind: 'close', target })
+  pendingClose.value = target
 }
 function cancelPending() {
-  if (leaving.value || saving.value) return
-  pendingAction.value = null
-  leaveError.value = ''
-  void leaveDialog.value?.close()
+  if (busy.value) return
+  pendingClose.value = null
 }
-function runAction(action: PendingAction) {
-  if (action.kind === 'global') emit('open-global-settings', action.section)
-  else {
-    closeTarget = action.target
-    emit('close')
-  }
-}
-async function confirmDiscard() {
-  const action = pendingAction.value
-  if (!action || leaving.value || saving.value) return
-  pendingAction.value = null
-  leaveError.value = ''
-  await leaveDialog.value?.close()
-  runAction(action)
+function confirmDiscard() {
+  if (!pendingClose.value || busy.value) return
+  pendingClose.value = null
+  emit('close')
 }
 /** 校验并保存草稿；校验失败时聚焦到出错的设置项。 */
 async function commitDraft(): Promise<boolean> {
@@ -414,37 +351,13 @@ async function commitDraft(): Promise<boolean> {
   }
   return saveDraft()
 }
-async function confirmSave() {
-  const action = pendingAction.value
-  if (!action || leaving.value || saving.value) return
-  leaving.value = true
-  leaveError.value = ''
-  try {
-    const valid = content.value?.validate?.() ?? true
-    if (!valid) {
-      // 回到编辑界面，让用户修正标出的设置项。
-      pendingAction.value = null
-      await leaveDialog.value?.close()
-      activateDialogStackEntry(stackId)
-      await nextTick()
-      content.value?.focusInvalid?.()
-      return
-    }
-    if (!(await saveDraft())) {
-      leaveError.value = props.error || draftError.value || '设置未保存，请继续编辑并检查标出的内容。'
-      return
-    }
-    pendingAction.value = null
-    await leaveDialog.value?.close()
-    runAction(action)
-  } finally {
-    leaving.value = false
-  }
-}
 async function saveSettings() {
   if (!savable.value || busy.value || unchanged.value) return
-  if (await commitDraft()) {
-    closeTarget = 'save'
+  const target = pendingClose.value ?? 'save'
+  const saved = await commitDraft()
+  pendingClose.value = null
+  if (saved) {
+    closeTarget = target
     emit('close')
   }
 }
@@ -453,7 +366,7 @@ function onKeydown(event: KeyboardEvent) {
   if (isBlockedByOtherDialog(stackId)) return
   event.preventDefault()
   event.stopPropagation()
-  if (pendingAction.value) cancelPending()
+  if (pendingClose.value) cancelPending()
   else requestClose()
 }
 watch(
@@ -474,9 +387,7 @@ watch(
   async (visible) => {
     if (visible) {
       closeTarget = 'close'
-      pendingAction.value = null
-      leaveError.value = ''
-      void leaveDialog.value?.close()
+      pendingClose.value = null
       displayedModule.value = props.module
       if (!definition.value) {
         emit('close')
@@ -637,6 +548,7 @@ defineExpose({
               ref="closeButton"
               type="button"
               class="module-settings-close"
+              :aria-expanded="pendingClose === 'close'"
               data-window-close="default"
               aria-label="关闭模块设置"
               title="关闭（Esc）"
@@ -645,6 +557,14 @@ defineExpose({
             >
               <PhX :size="17" aria-hidden="true" />
             </button>
+            <SettingsLeavePopover
+              v-if="pendingClose === 'close'"
+              anchor="header"
+              :busy="busy"
+              @cancel="cancelPending"
+              @discard="confirmDiscard"
+              @save="saveSettings"
+            />
           </header>
 
           <div ref="body" class="module-settings-body" @scroll.passive="onBodyScroll">
@@ -668,6 +588,7 @@ defineExpose({
               <button
                 v-if="savable || !unchanged"
                 ref="cancelButton"
+                :aria-expanded="pendingClose === 'cancel'"
                 type="button"
                 class="text-action"
                 data-window-close
@@ -697,20 +618,17 @@ defineExpose({
                 完成
               </button>
             </div>
+            <SettingsLeavePopover
+              v-if="pendingClose === 'cancel'"
+              anchor="footer"
+              :busy="busy"
+              @cancel="cancelPending"
+              @discard="confirmDiscard"
+              @save="saveSettings"
+            />
           </footer>
         </div>
       </section>
     </div>
   </Transition>
-  <!-- 放在 inert 的设置层之外，保证确认弹窗可交互。 -->
-  <SettingsLeaveDialog
-    ref="leaveDialog"
-    :action="lastLeaveAction"
-    :busy="leaving"
-    :saving="saving"
-    :error="leaveError"
-    @cancel="cancelPending"
-    @discard="confirmDiscard"
-    @save="confirmSave"
-  />
 </template>

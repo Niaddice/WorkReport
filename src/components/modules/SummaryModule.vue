@@ -47,7 +47,6 @@ const savedSummaries = ref<SummaryRecord[]>([])
 const loadingSaved = ref(false)
 const savingSaved = ref(false)
 const selectedSavedId = ref<string | null>(null)
-const directKind = ref<'merge' | 'organized'>('merge')
 const historyOpen = ref(false)
 const historyRangeKey = ref<string | null>(null)
 const historyRangeLabel = ref('')
@@ -188,9 +187,6 @@ useRegisterPanelHeaderActions(() => {
   ]
   return items
 })
-
-/** Excel 相关事件在内嵌总结里不可用（excel-enabled 为 false），统一 no-op。 */
-function noop() {}
 
 const sessionOpen = ref(false)
 const sessionEditing = ref(true)
@@ -530,43 +526,14 @@ async function saveCurrentDirectSummary() {
     dates: summaryDates.value.length ? summaryDates.value : scopeDates.value,
     mode,
     prompt: mode === 'ai' ? sessionPrompt.value : '',
-    providerName:
-      mode === 'ai'
-        ? selectedProvider.value?.name || providerName.value
-        : directKind.value === 'organized'
-          ? '直接总结'
-          : '',
+    providerName: mode === 'ai' ? selectedProvider.value?.name || providerName.value : '',
     content: displayedResult.value,
   })
   if (saved) {
     editedDraft.value = null
     pushMessage({
       tone: 'success',
-      text:
-        mode === 'ai'
-          ? '已保存修改后的 AI 总结到数据库。'
-          : directKind.value === 'organized'
-            ? '已保存直接总结到数据库。'
-            : '已保存合并总结到数据库。',
-    })
-  }
-}
-
-function runDirectOrganizedSummary() {
-  if (!prepared.value || preparing.value || disabled.value || summaryGenerating.value) return
-  editedDraft.value = null
-  selectedSavedId.value = null
-  directKind.value = 'organized'
-  if (actions.organizedDirectSummary) actions.organizedDirectSummary()
-  else actions.directSummary()
-  const content = summaryResult.value
-  if (content.trim()) {
-    void persistSummaryRecord({
-      dates: summaryDates.value.length ? summaryDates.value : scopeDates.value,
-      mode: 'direct',
-      prompt: '',
-      providerName: '直接总结',
-      content,
+      text: mode === 'ai' ? '已保存修改后的 AI 总结到数据库。' : '已保存合并总结到数据库。',
     })
   }
 }
@@ -574,7 +541,6 @@ function runDirectOrganizedSummary() {
 function switchToMergedSummary() {
   editedDraft.value = null
   selectedSavedId.value = null
-  directKind.value = 'merge'
   actions.directSummary()
 }
 
@@ -703,7 +669,6 @@ watch(
     }
     editedDraft.value = null
     selectedSavedId.value = null
-    directKind.value = 'merge'
     void refreshSavedSummaries()
   },
   { immediate: true },
@@ -787,30 +752,14 @@ watch(
           :output-loading="outputLoading"
           :output-exporting="outputExporting"
           :output-error="outputError"
-          :excel-enabled="false"
-          :excel-preparing="false"
-          :excel-exporting="false"
-          :excel-blocked-reason="''"
-          :excel-result="null"
-          :excel-preview="null"
-          :excel-error="''"
-          can-direct-organize
-          :can-switch-merged="!!activeSaved || directKind === 'organized'"
+          :can-switch-merged="!!activeSaved"
           :editable="!disabled"
           @update:result="onEditSummaryResult"
           @close="stopSummary"
           @ai="openGeneration"
-          @direct-organize="runDirectOrganizedSummary"
           @switch-merged="switchToMergedSummary"
           @configure-ai="actions.openAiSettings"
           @export="handleExport"
-          @excel="noop"
-          @excel-unavailable="noop"
-          @cancel-excel="noop"
-          @confirm-excel="noop"
-          @discard-excel="noop"
-          @regenerate-excel="noop"
-          @open-excel-directory="noop"
         />
       </ExcelReportDialog>
     </div>

@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { promptStyleKey } from '../src/lib/promptStyles'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { computed, nextTick, ref } from 'vue'
 import { DOMWrapper, flushPromises, mount } from '@vue/test-utils'
@@ -12,7 +13,7 @@ import HistoryModule from '../src/components/modules/HistoryModule.vue'
 import SummaryModule from '../src/components/modules/SummaryModule.vue'
 import { MODULE_CONTEXT, type ModuleContext } from '../src/modules/context'
 import { useAi } from '../src/lib/ai'
-import { useExcel } from '../src/lib/useExcel'
+import { RECOMMENDED_EXCEL_CONTENT_PROMPT, RECOMMENDED_EXCEL_PROMPT, useExcel } from '../src/lib/useExcel'
 import { useSummaryOutput } from '../src/lib/useSummaryOutput'
 import { clearMessages, messages } from '../src/lib/messages'
 
@@ -26,6 +27,9 @@ beforeAll(() => {
 })
 
 beforeEach(() => {
+  localStorage.removeItem(promptStyleKey('summary'))
+  localStorage.removeItem(promptStyleKey('excel-content'))
+  localStorage.removeItem(promptStyleKey('excel-fill'))
   clearMessages()
   document.body.innerHTML = ''
   list.mockReset()
@@ -44,7 +48,6 @@ function context(overrides: Record<string, unknown> = {}) {
     summaryOutput: useSummaryOutput(),
     moduleToolsMode: ref<'floating' | 'header'>('floating'),
     summarySelectionDates: ref<string[]>([]),
-    excelBlockedReason: computed(() => ''),
     disabled: computed(() => false),
     rangeDates: ref<string[]>([]),
     rangeLoading: ref(false),
@@ -88,7 +91,6 @@ async function openExcelGeneration(wrapper: Pick<DOMWrapper<Element>, 'get'>) {
 function configuredExcelContext() {
   const value = context()
   value.excel.settings.value = {
-    enabled: true,
     templatePath: '/tmp/workreport-inline/template.xlsx',
     prompt: '填充本周工作',
     contentPrompt: '按项目提炼本周工作成果',
@@ -224,7 +226,11 @@ describe('inline modules', () => {
     expect(wrapper.find('.summary-module-panel .summary-dialog.is-inline').exists()).toBe(true)
     expect(wrapper.find('.ai-dialog-heading').exists()).toBe(false)
     expect(wrapper.find('.summary-header .ai-dialog-description').text()).toBe('2026 年 10 月 25 日 · 1 天有日报')
-    expect(wrapper.find('.summary-run-button').text()).toContain('总结')
+    expect(wrapper.find('[aria-label="直接总结"]').exists()).toBe(false)
+    const aiButton = wrapper.get('.summary-result-actions button[aria-label="AI 总结"]')
+    expect(aiButton.text()).toBe('')
+    expect(aiButton.find('svg').exists()).toBe(true)
+    expect(aiButton.attributes('title')).toContain('AI 总结')
     expect(value.actions.directSummary).toHaveBeenCalledTimes(1)
     expect(value.actions.generateSummary).not.toHaveBeenCalled()
 
@@ -252,7 +258,7 @@ describe('inline modules', () => {
     wrapper.unmount()
   })
 
-  it('uses one AI summary window for temporary prompt editing, progress and results', async () => {
+  it('uses one AI summary window for saved prompt styles, progress and results', async () => {
     const value = configuredExcelContext()
     value.ai.settings.value.summaryPrompt = '设置中的总结规则'
     vi.mocked(value.actions.requestSummary).mockImplementation(async () => {
@@ -311,7 +317,7 @@ describe('inline modules', () => {
       await flushPromises()
       expect(body.get('#summary-generation-dialog').attributes('open')).toBeUndefined()
       await wrapper.get('.summary-run-button').trigger('click')
-      expect(body.get<HTMLTextAreaElement>('#summary-session-prompt').element.value).toBe('设置中的总结规则')
+      expect(body.get<HTMLTextAreaElement>('#summary-session-prompt').element.value).toBe('仅本次按项目提炼成果')
       expect(value.actions.openAiSettings).not.toHaveBeenCalled()
     } finally {
       wrapper.unmount()
@@ -347,20 +353,11 @@ describe('inline modules', () => {
       expect(body.get('#summary-generation-dialog').attributes('open')).toBeDefined()
       expect(body.find('.summary-close-popover').exists()).toBe(false)
 
-      // 1. 仅修改提示词未生成时，点击右上角关闭会弹出 header popover
+      // 1. 提示词已自动保存，无需确认放弃。
       await body.get('#summary-session-prompt').setValue('调整后的提示词')
       await body.get('#summary-generation-dialog [aria-label="关闭 AI 总结"]').trigger('click')
       await flushPromises()
-      expect(body.find('.summary-close-popover[data-anchor="header"]').exists()).toBe(true)
-      expect(body.get('#summary-close-confirm-title').text()).toContain('提示词')
-      await body.get('.summary-close-confirm-cancel').trigger('click')
-      await flushPromises()
       expect(body.find('.summary-close-popover').exists()).toBe(false)
-      expect(body.get('#summary-generation-dialog').attributes('open')).toBeDefined()
-      await body.get('#summary-generation-dialog [aria-label="关闭 AI 总结"]').trigger('click')
-      await flushPromises()
-      await body.get('.summary-close-confirm-ok').trigger('click')
-      await flushPromises()
       expect(body.get('#summary-generation-dialog').attributes('open')).toBeUndefined()
 
       // 2. 正在生成总结时，点击取消生成会弹出 footer popover；取消确认则继续生成，确认后才中止并关闭
@@ -600,22 +597,92 @@ describe('inline modules', () => {
     wrapper.unmount()
   })
 
-  it('discards temporary edits when closing and restores saved settings on the next opening', async () => {
+  it('offers both recommended rules directly in the Excel workflow when no legacy prompts exist', async () => {
+    const value = configuredExcelContext()
+    value.excel.settings.value = { ...value.excel.settings.value, prompt: '', contentPrompt: '' }
+    const app = mount(SummaryModule, {
+      attachTo: document.body,
+      global: { provide: { [MODULE_CONTEXT as symbol]: value } },
+    })
+    const body = new DOMWrapper(document.body)
+    await openExcelGeneration(body)
+    await flushPromises()
+    const dialog = body.get('.excel-preview-dialog')
+    expect(dialog.get('.summary-preset-pill.active').text()).toBe('按项目')
+    expect(dialog.get<HTMLTextAreaElement>('#excel-session-content-prompt').element.value).toBe(
+      RECOMMENDED_EXCEL_CONTENT_PROMPT,
+    )
+    await dialog.get('.excel-start-generation').trigger('click')
+    await flushPromises()
+    expect(value.actions.generateExcelContent).toHaveBeenCalledWith(['20261025'], RECOMMENDED_EXCEL_CONTENT_PROMPT)
+    expect(dialog.get('.summary-preset-pill.active').text()).toBe('匹配表头')
+    expect(dialog.get('.excel-confirm-content').attributes('disabled')).toBe('false')
+    await dialog
+      .findAll('.summary-preset-pill')
+      .find((tag) => tag.text() === '周报模板')!
+      .trigger('click')
+    expect(dialog.get<HTMLTextAreaElement>('#excel-session-prompt').element.value).toBe(RECOMMENDED_EXCEL_PROMPT)
+    await dialog.get('.excel-confirm-content').trigger('click')
+    await flushPromises()
+    expect(value.actions.prepareExcel).toHaveBeenCalledWith(['20261025'], RECOMMENDED_EXCEL_PROMPT, '已生成的项目成果')
+    app.unmount()
+  })
+
+  it('uses and restores independent custom Excel content and fill tags across sessions', async () => {
+    const value = configuredExcelContext()
+    const app = mount(SummaryModule, {
+      attachTo: document.body,
+      global: { provide: { [MODULE_CONTEXT as symbol]: value } },
+    })
+    const wrapper = new DOMWrapper(document.body)
+    const addTag = async (step: string, label: string) => {
+      await wrapper.get(`[aria-label="添加${step}风格"]`).trigger('click')
+      const input = wrapper.get<HTMLInputElement>('.excel-preview-dialog .prompt-style-name')
+      expect(input.element.value).toBe('自定义1')
+      await input.setValue(label)
+      await input.trigger('blur')
+    }
+    await openExcelGeneration(wrapper)
+    await flushPromises()
+    await addTag('内容', '我的周报')
+    await wrapper.get('#excel-session-content-prompt').setValue('列出交付成果')
+    await wrapper.get('.excel-start-generation').trigger('click')
+    await flushPromises()
+    expect(value.actions.generateExcelContent).toHaveBeenCalledWith(['20261025'], '列出交付成果')
+    await addTag('填充', '周报表格')
+    expect(wrapper.get('.excel-confirm-content').attributes('disabled')).toBe('true')
+    expect(wrapper.get('#excel-session-prompt-hint').text()).toContain('请选择填充风格或输入提示词')
+    const rule = '填入 B5，保留样式。'.repeat(300)
+    await wrapper.get('#excel-session-prompt').setValue(rule)
+    await wrapper.get('.excel-confirm-content').trigger('click')
+    await flushPromises()
+    expect(value.actions.prepareExcel).toHaveBeenCalledWith(['20261025'], rule, '已生成的项目成果')
+    expect(value.excel.settings.value.prompt).toBe('填充本周工作')
+    await wrapper.get('.excel-preview-dialog [aria-label="关闭 Excel报告"]').trigger('click')
+    await wrapper.get('.excel-preview-dialog .summary-close-confirm-ok').trigger('click')
+    await flushPromises()
+    await openExcelGeneration(wrapper)
+    expect(wrapper.get('.excel-preview-dialog .summary-preset-pill.active').text()).toBe('我的周报')
+    expect(wrapper.get<HTMLTextAreaElement>('#excel-session-content-prompt').element.value).toBe('列出交付成果')
+    await wrapper.get('.excel-start-generation').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.excel-preview-dialog .summary-preset-pill.active').text()).toBe('周报表格')
+    expect(wrapper.get<HTMLTextAreaElement>('#excel-session-prompt').element.value).toBe(rule)
+    app.unmount()
+  })
+
+  it('restores local content styles on reopening without overwriting Excel settings', async () => {
     const value = configuredExcelContext()
     const wrapper = mountExcelSummary(value)
     await openExcelGeneration(wrapper)
-    await wrapper.get('#excel-session-content-prompt').setValue('仅用于这一次')
+    await wrapper.get('#excel-session-content-prompt').setValue('本机保存的内容风格')
     await wrapper.get('.excel-generation-actions md-text-button').trigger('click')
-    expect(wrapper.get('.excel-preview-dialog').attributes('open')).toBeDefined()
-    expect(wrapper.get('.excel-preview-dialog .summary-close-popover').text()).toContain('放弃提示词调整并关闭')
-    await wrapper.get('.excel-preview-dialog .summary-close-confirm-ok').trigger('click')
+    expect(wrapper.find('.excel-preview-dialog .summary-close-popover').exists()).toBe(false)
     expect(wrapper.get('.excel-preview-dialog').attributes('open')).toBeUndefined()
     expect(value.actions.prepareExcel).not.toHaveBeenCalled()
-    expect(value.excel.settings.value.prompt).toBe('填充本周工作')
+    expect(value.excel.settings.value.contentPrompt).toBe('按项目提炼本周工作成果')
     await openExcelGeneration(wrapper)
-    expect(wrapper.get<HTMLTextAreaElement>('#excel-session-content-prompt').element.value).toBe(
-      '按项目提炼本周工作成果',
-    )
+    expect(wrapper.get<HTMLTextAreaElement>('#excel-session-content-prompt').element.value).toBe('本机保存的内容风格')
     await wrapper.get('#excel-session-content-prompt').setValue('字'.repeat(6001))
     expect(wrapper.get('.excel-start-generation').attributes('disabled')).toBeDefined()
     expect(value.actions.prepareExcel).not.toHaveBeenCalled()
@@ -732,15 +799,16 @@ describe('inline modules', () => {
     wrapper.unmount()
   })
 
-  it('guides to Excel settings when the module is not configured', async () => {
+  it('guides to AI configuration without requiring Excel paths', async () => {
     const value = context()
     const wrapper = mountExcelSummary(value)
     await openExcelGeneration(wrapper)
     expect(value.actions.prepareExcel).not.toHaveBeenCalled()
     const blockedToast = messages.value.find((m) => m.text.includes('请先'))
     expect(blockedToast).toBeDefined()
-    blockedToast!.actions!.find((a) => a.label === '前往 Excel 设置')!.run()
-    expect(value.actions.openExcelSettings).toHaveBeenCalledTimes(1)
+    blockedToast!.actions!.find((a) => a.label === '前往 AI 设置')!.run()
+    expect(value.actions.openAiSettings).toHaveBeenCalledTimes(1)
+    expect(value.actions.openExcelSettings).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 })

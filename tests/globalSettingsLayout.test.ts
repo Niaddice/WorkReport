@@ -54,7 +54,6 @@ function createBundle(): AppSettings {
       summaryPrompt: '',
     },
     excel: {
-      enabled: false,
       templatePath: '',
       prompt: '',
       outputDirectory: '',

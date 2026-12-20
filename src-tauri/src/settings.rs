@@ -184,7 +184,6 @@ mod tests {
                 summary_prompt: "按项目归类".into(),
             },
             excel: crate::excel::Settings {
-                enabled: false,
                 template_path: "/templates/weekly.xlsx".into(),
                 output_directory: "/exports/excel".into(),
                 filename_template: "周报_{startDate}-{endDate}".into(),
@@ -242,7 +241,6 @@ mod tests {
         let restored = load(&path).unwrap().unwrap();
         assert_eq!(restored.appearance.scale, 100);
         assert!(restored.ai.providers.is_empty());
-        assert!(!restored.excel.enabled);
         assert!(restored.excel.template_path.is_empty());
         assert!(restored.excel.output_directory.is_empty());
         assert_eq!(restored.git, crate::git::Settings::default());

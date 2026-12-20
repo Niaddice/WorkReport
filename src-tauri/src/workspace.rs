@@ -1606,7 +1606,7 @@ mod tests {
         let exported = store.export_all_to_zip(&zip_path, true, false, true).unwrap();
         assert_eq!(exported.history, 2);
         let mut archive = zip::ZipArchive::new(fs::File::open(zip_path).unwrap()).unwrap();
-        let names: Vec<_> = (0..archive.len()).map(|index| archive.by_index(index).unwrap().name().to_string()).collect();
+        let names: Vec<_> = (0..archive.len()).map(|index| archive.by_index(index).unwrap().name().unwrap().into_owned()).collect();
         assert!(names.contains(&"journals/20261208.txt".into()));
         assert_eq!(names.iter().filter(|name| name.starts_with("history/")).count(), 2);
         assert!(names.iter().all(|name| name.ends_with(".txt")));
@@ -1676,7 +1676,7 @@ mod tests {
         let mut archive = zip::ZipArchive::new(file).unwrap();
         assert_eq!(archive.len(), 5);
         let names: Vec<String> = (0..archive.len())
-            .map(|i| archive.by_index(i).unwrap().name().to_string())
+            .map(|i| archive.by_index(i).unwrap().name().unwrap().into_owned())
             .collect();
         assert!(names.contains(&"journals/20261120.txt".to_string()));
         assert!(names.contains(&"journals/20261121.txt".to_string()));

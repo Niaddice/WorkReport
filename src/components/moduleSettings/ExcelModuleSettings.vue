@@ -78,12 +78,8 @@ function scrollToDirectory() {
 function validate(): boolean {
   dirError.value = ''
   excelInvalid = !(excelForm.value?.validate() ?? true)
-  const dir = draft.value.excel.outputDirectory.trim()
   const tpl = (draft.value.excel.filenameTemplate ?? '').trim()
-  if (draft.value.excel.enabled && !dir) {
-    dirError.value = '启用 Excel 输出前，请先选定输出目录。'
-    directoryInvalid = true
-  } else if (tpl.includes('/') || tpl.includes('\\') || tpl.includes('..')) {
+  if (tpl.includes('/') || tpl.includes('\\') || tpl.includes('..')) {
     dirError.value = '文件名模板不能包含路径分隔符或 ..。'
     directoryInvalid = true
   } else {
@@ -95,15 +91,7 @@ function validate(): boolean {
 
 function focusInvalid() {
   if (excelInvalid) {
-    const form = excelForm.value as unknown as { focusInvalid?: () => void } | undefined
-    if (form?.focusInvalid) {
-      form.focusInvalid()
-      return
-    }
-    const templatePath = draft.value.excel.templatePath.trim()
-    const templateInvalid = !templatePath || !/\.xlsx$/i.test(templatePath)
-    const selector = templateInvalid || !aiReady.value ? '#excel-template' : '#excel-output-prompt'
-    root.value?.querySelector<HTMLElement>(selector)?.focus()
+    excelForm.value?.focusInvalid()
     return
   }
   if (directoryInvalid) {
@@ -119,7 +107,7 @@ defineExpose({ validate, focusInvalid })
     <ModuleSettingsSection
       title="Excel 输出"
       heading-id="excel-output-title"
-      description="先生成并确认报告内容，再按填充规则写入 Excel 模板。"
+      description="可预设常用的 Excel 模板。生成报告时可临时选择其他模板。"
     >
       <ExcelSettings
         ref="excelForm"
@@ -135,14 +123,14 @@ defineExpose({ validate, focusInvalid })
       ref="directorySection"
       title="输出目录与文件名"
       heading-id="excel-directory-title"
-      description="Excel 报告不会存入数据库，使用前需指定本地保存目录，扩展名 .xlsx 自动添加。"
+      description="Excel 报告不会存入数据库，可在确认输出时选择本地保存目录，扩展名 .xlsx 自动添加。"
     >
       <div class="settings-form-grid">
         <div class="settings-form-item is-full is-top">
           <div class="settings-form-label">
             <label for="excel-output-directory">输出目录</label>
             <SettingHint
-              text="生成的 Excel 报告保存到此目录，可从总结的功能下拉菜单打开目录查看。必须为有效本地目录。"
+              text="生成的 Excel 报告保存到此目录，可从总结的功能下拉菜单打开目录查看。可留空，确认输出时再选择。"
             />
           </div>
           <div class="settings-form-control">
@@ -151,7 +139,7 @@ defineExpose({ validate, focusInvalid })
                 id="excel-output-directory"
                 :value="draft.excel.outputDirectory"
                 type="text"
-                placeholder="尚未选定输出目录"
+                placeholder="可选，确认输出时可选择目录"
                 spellcheck="false"
                 :disabled="busy || pickingDir"
                 @input="updateOutputDirectory(($event.target as HTMLInputElement).value)"

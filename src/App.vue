@@ -15,19 +15,20 @@ import SettingsDialog from './components/SettingsDialog.vue'
 import ModuleSettingsDialog from './components/ModuleSettingsDialog.vue'
 import ConfirmDialog from './components/ConfirmDialog.vue'
 import CloudSyncDiffDialog from './components/CloudSyncDiffDialog.vue'
-import SettingsLeaveDialog from './components/SettingsLeaveDialog.vue'
+import SettingsLeavePopover from './components/SettingsLeavePopover.vue'
 import MessageHost from './components/MessageHost.vue'
 import ButtonTooltip from './components/ButtonTooltip.vue'
 import { api, type AppInfo, type Document } from './lib/workspace'
 import { cheatsheetShortcut, historyShortcut, saveShortcut, searchShortcut } from './lib/shortcuts'
-import { installContextMenuGuard } from './lib/contextMenus'
+import { contextEditor, installContextMenuGuard } from './lib/contextMenus'
 import TextContextMenu from './components/TextContextMenu.vue'
 import { useJournal } from './lib/useJournal'
-import { aiSummarySource, organizeDirectSummary, plainTextSummary } from './lib/summary'
+import { aiSummarySource, plainTextSummary } from './lib/summary'
 import { aiProviderReady, useAi } from './lib/ai'
 import ModuleBoard from './components/ModuleBoard.vue'
 import type { DropSide, LayoutMetrics, ModuleId, ModuleType } from './modules/types'
 import { isModuleId, moduleType } from './modules/types'
+import { moduleById } from './modules/registry'
 import { MODULE_CONTEXT, type CalendarHandle, type EditorHandle, type ModuleActions } from './modules/context'
 import { useModuleLayout } from './modules/useModuleLayout'
 import { skinById, toggleSkinMode, type SkinId } from './lib/skins'
@@ -164,13 +165,11 @@ const settingsDialogBusy = computed(
 )
 let settingsLoadRevision = 0
 type SettingsExit = 'home' | 'close'
-const settingsLeaveDialog = ref<InstanceType<typeof SettingsLeaveDialog>>()
 const skinDialog = ref<InstanceType<typeof SkinDialog>>()
 const searchDialog = ref<InstanceType<typeof GlobalSearchDialog>>()
 const shortcutsOpened = ref(false)
 const pendingSettingsExit = ref<SettingsExit | null>(null)
 const settingsLeaveBusy = ref(false)
-const settingsLeaveError = ref('')
 const confirmDialog = ref<InstanceType<typeof ConfirmDialog>>()
 const modalKind = ref<'reload' | 'restore'>('reload')
 const layoutError = ref('')
@@ -292,13 +291,6 @@ const journalPreview = useJournalPreview(journal, {
   loading: rangeLoading,
   error: rangeError,
 })
-const excelBlockedReason = computed(() => {
-  if (!excelSettings.value.outputDirectory.trim()) return '使用前请先选定 Excel 输出目录。'
-  if (!validExcelDates(summarySelectionDates.value)) return '请选择有效的日期或日期范围。'
-  if (!defaultProvider.value) return '请先在设置中配置并选择默认 AI。'
-  if (!excelSettings.value.templatePath) return '请先完成 Excel 输出设置。'
-  return ''
-})
 let rangeRevision = 0
 const isMac = /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent)
 const now = ref(dayjs())
@@ -418,6 +410,7 @@ async function toggleSettings() {
 }
 /** 打开模块自己的设置弹窗；模块标题栏齿轮与模块内「设置」入口共用。 */
 async function openModuleSettings(module: ModuleType, source: ModuleId = module, initialSectionId?: string) {
+  if (!moduleById(module).settings) return
   if (busy.value || settingsCommitting.value || databaseBusy.value || excelBusy.value) return
   settingsError.value = ''
   if (!settingsReady.value) await loadAllSettings(false)
@@ -660,34 +653,25 @@ async function saveAppSettings(value: AppSettings): Promise<boolean> {
 }
 function requestSettingsExit(action: SettingsExit): boolean {
   if (page.value !== 'settings' || !settingsView.value || settingsView.value.unchanged) return false
-  if (!pendingSettingsExit.value) {
-    pendingSettingsExit.value = action
-    settingsLeaveError.value = ''
-    settingsLeaveDialog.value?.open()
-  }
+  pendingSettingsExit.value ??= action
   return true
 }
 function cancelSettingsExit() {
   if (settingsLeaveBusy.value || settingsCommitting.value) return
   pendingSettingsExit.value = null
   settingsCloseTarget.value = 'settings'
-  settingsLeaveError.value = ''
-  void settingsLeaveDialog.value?.close()
 }
 async function finishSettingsExit(save: boolean) {
   if (!pendingSettingsExit.value || settingsLeaveBusy.value || settingsCommitting.value) return
   settingsLeaveBusy.value = true
-  settingsLeaveError.value = ''
   const action = pendingSettingsExit.value
   try {
     if (save && !(await settingsView.value?.save())) {
-      settingsLeaveError.value = settingsError.value || '设置未保存，请继续编辑并检查标出的内容。'
+      pendingSettingsExit.value = null
       return
     }
     if (!save) settingsView.value?.reset()
     pendingSettingsExit.value = null
-    const closing = settingsLeaveDialog.value?.close() ?? Promise.resolve(true)
-    if (!(await closing)) return
     if (action === 'close') await closeWindow()
     else if (await journal.flush()) page.value = 'home'
   } finally {
@@ -774,9 +758,12 @@ async function loadRange(dates: string[], duringGitAppend = false) {
 }
 function performHistory(action: 'undo' | 'redo') {
   const active = document.activeElement
-  const editable = active instanceof HTMLElement ? active.closest('input, textarea, [contenteditable="true"]') : null
+  const editable =
+    active instanceof HTMLElement ? active.closest<HTMLElement>('input, textarea, [contenteditable="true"]') : null
   if (editable && !editable.closest('.markdown-editor')) {
-    document.execCommand(action)
+    const editor = contextEditor(editable)
+    if (editor) editor[action]()
+    else document.execCommand(action)
     return
   }
   // 总结和 Excel 模块也复用 open 的 dialog，只读内嵌区域不能阻断日报历史。
@@ -813,6 +800,7 @@ function onHistoryKeydown(event: KeyboardEvent) {
   if (saveShortcut(event, isMac)) {
     if (document.querySelector('dialog[open]:not(.is-inline)')) return
     event.preventDefault()
+    if (document.querySelector('.settings-leave-popover')) return
     if (page.value === 'settings') {
       void settingsView.value?.save()
       return
@@ -883,12 +871,11 @@ async function requestSummary(dates: string[]) {
     }
     const aiContent = aiSummarySource(documents)
     const directContent = plainTextSummary(documents)
-    const organizedContent = organizeDirectSummary(documents)
     summarySelectionDates.value = [...dates]
     summaryOutput.clearExport()
     if (summaryVisible.value) ai.closeSummary()
     ai.openSummary(
-      { ai: aiContent, direct: directContent, organized: organizedContent },
+      { ai: aiContent, direct: directContent },
       documents.map((document) => document.date),
       dates,
     )
@@ -910,15 +897,12 @@ function exportSummary(format: SummaryExportFormat = 'txt', dates?: string[], co
   void summaryOutput.exportSummary(targetDates, targetContent, format)
 }
 function excelActionBlockedReason(dates: string[], options?: { providerId?: string; templatePath?: string }): string {
-  if (!excelSettings.value.outputDirectory.trim()) return '使用前请先选定 Excel 输出目录。'
   if (!validExcelDates(dates)) return '请选择有效的日期或日期范围。'
   const requestedProvider = options?.providerId?.trim()
   const hasProvider = requestedProvider
     ? aiSettings.value.providers.some((provider) => provider.id === requestedProvider && aiProviderReady(provider))
     : Boolean(defaultProvider.value)
   if (!hasProvider) return '请先在设置中配置并选择默认 AI。'
-  const templatePath = options?.templatePath?.trim() || excelSettings.value.templatePath.trim()
-  if (!templatePath) return '请先完成 Excel 输出设置。'
   return ''
 }
 async function generateExcelContent(
@@ -930,10 +914,6 @@ async function generateExcelContent(
   const revision = ++excelGenerationRevision
   summarySelectionDates.value = [...dates].sort()
   excel.exportError.value = ''
-  if (!excelSettings.value.enabled) {
-    excel.exportError.value = '请先在 Excel 设置中启用输出。'
-    return
-  }
   const blockedReason = excelActionBlockedReason(dates, options)
   if (blockedReason) {
     excel.exportError.value = blockedReason
@@ -956,10 +936,6 @@ async function prepareExcel(
   if (busy.value || excelBusy.value) return
   summarySelectionDates.value = [...dates].sort()
   excel.exportError.value = ''
-  if (!excelSettings.value.enabled) {
-    excel.exportError.value = '请先在 Excel 设置中启用输出。'
-    return
-  }
   const blockedReason = excelActionBlockedReason(dates, options)
   if (blockedReason) {
     excel.exportError.value = blockedReason
@@ -979,7 +955,11 @@ function discardExcelPreview() {
 async function openExcelOutputDirectory() {
   if (!nativeApp) return
   try {
-    await invoke<void>('open_excel_output_directory')
+    if (!excelSettings.value.outputDirectory.trim() && excel.lastOutputDirectory.value) {
+      await invoke<void>('open_excel_output_directory', { outputDirectory: excel.lastOutputDirectory.value })
+    } else {
+      await invoke<void>('open_excel_output_directory')
+    }
   } catch (cause) {
     excel.exportError.value = `无法打开 Excel 输出目录：${String(cause)}`
   }
@@ -1064,7 +1044,6 @@ const moduleActions: ModuleActions = {
   generateSummary: startAiSummary,
   cancelSummary: cancelAiSummary,
   directSummary: ai.directSummary,
-  organizedDirectSummary: ai.organizedDirectSummary,
   closeSummary,
   exportSummary,
   generateExcelContent,
@@ -1106,7 +1085,6 @@ provide(MODULE_CONTEXT, {
   moduleToolsMode,
   git,
   summarySelectionDates,
-  excelBlockedReason,
   now,
   today,
   canRestore,
@@ -1406,8 +1384,21 @@ onBeforeUnmount(() => {
         :busy="settingsDialogBusy"
         :button-rect="settingsButtonRect"
         :close-target="settingsCloseTarget"
+        :confirming="!!pendingSettingsExit"
+        @cancel-confirm="cancelSettingsExit"
         @close="navigate('home', $event)"
       >
+        <template #leave>
+          <SettingsLeavePopover
+            v-if="pendingSettingsExit"
+            anchor="header"
+            :closing-window="pendingSettingsExit === 'close'"
+            :busy="settingsDialogBusy"
+            @cancel="cancelSettingsExit"
+            @discard="finishSettingsExit(false)"
+            @save="finishSettingsExit(true)"
+          />
+        </template>
         <div class="settings-viewport" :inert="page !== 'settings'">
           <SettingsView
             ref="settingsView"
@@ -1445,16 +1436,6 @@ onBeforeUnmount(() => {
         @close="closeModuleSettings"
         @open-global-settings="openModuleGlobalSettings"
         @sync-holidays="syncHolidays"
-      />
-      <SettingsLeaveDialog
-        ref="settingsLeaveDialog"
-        :action="pendingSettingsExit"
-        :busy="settingsLeaveBusy"
-        :saving="settingsSaving"
-        :error="settingsLeaveError"
-        @cancel="cancelSettingsExit"
-        @discard="finishSettingsExit(false)"
-        @save="finishSettingsExit(true)"
       />
       <ConfirmDialog
         ref="confirmDialog"

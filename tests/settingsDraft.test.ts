@@ -104,7 +104,6 @@ describe('manual settings draft', () => {
     state.draft.value.git.commitPrompt = '按 Conventional Commits 生成中文说明'
     state.draft.value.git.repositories.push({ id: 'repo', name: '日报', path: '/tmp/project', author: '', branch: '' })
     state.draft.value.excel = {
-      enabled: true,
       templatePath: '/templates/week.xlsx',
       prompt: '填入工作明细',
       outputDirectory: '/tmp/excel',
@@ -180,7 +179,6 @@ describe('manual settings draft', () => {
     state.draft.value.appearance.scale = 110
     state.draft.value.ai.providers.length = 0
     state.draft.value.ai.defaultProviderId = null
-    state.draft.value.excel.enabled = true
     state.draft.value.excel.contentPrompt = '临时内容生成规则'
     state.draft.value.excel.prompt = '临时模板填充规则'
     state.draft.value.excel.outputDirectory = '/tmp/excel'

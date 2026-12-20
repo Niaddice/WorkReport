@@ -6,7 +6,6 @@ import DOMPurify from 'dompurify'
 import { isTauri } from '@tauri-apps/api/core'
 import {
   PhArrowClockwise,
-  PhArrowCounterClockwise,
   PhCheck,
   PhCircleNotch,
   PhCopy,
@@ -19,7 +18,7 @@ import AppSelect from './AppSelect.vue'
 import CloseConfirmPopover from './CloseConfirmPopover.vue'
 import { createDialogMotion } from '../lib/dialogMotion'
 import { computeLineDiff } from '../lib/lineDiff'
-import { DEFAULT_POLISH_PROMPT, POLISH_PRESETS, matchPolishPreset } from '../lib/polishPresets'
+import PromptStyleEditor from './PromptStyleEditor.vue'
 import type { SelectOption } from '../lib/select'
 import { api, type FileFormat } from '../lib/workspace'
 import { watchToast } from '../lib/messages'
@@ -65,10 +64,9 @@ const headerCloseAnchor = ref<HTMLElement>()
 const footerCloseAnchor = ref<HTMLElement>()
 const copied = ref(false)
 const resultView = ref<'preview' | 'diff'>('preview')
-const initialPrompt = ref(props.prompt)
+const saveFailed = ref(false)
 const sessionGenerated = ref(!props.configuring && !props.generating && Boolean(props.result.trim()))
-const promptModified = computed(() => props.prompt !== initialPrompt.value)
-const needsCloseConfirm = computed(() => props.generating || sessionGenerated.value || promptModified.value)
+const needsCloseConfirm = computed(() => props.generating || sessionGenerated.value || saveFailed.value)
 const closeConfirmCopy = computed(() => {
   if (props.generating) {
     return {
@@ -76,14 +74,6 @@ const closeConfirmCopy = computed(() => {
       description: 'AI 正在润色当前内容，关闭弹窗将中止本次润色。',
       cancelLabel: '继续润色',
       confirmLabel: '停止并关闭',
-    }
-  }
-  if (sessionGenerated.value && promptModified.value) {
-    return {
-      title: '确认关闭 AI 润色？',
-      description: '本次润色结果尚未回填，关闭后临时提示词调整与结果将不会保留。',
-      cancelLabel: '继续留在弹窗',
-      confirmLabel: '确认关闭',
     }
   }
   if (sessionGenerated.value) {
@@ -96,7 +86,7 @@ const closeConfirmCopy = computed(() => {
   }
   return {
     title: '放弃提示词调整并关闭？',
-    description: '当前已调整本次润色提示词，关闭后修改将不会保留。',
+    description: '风格修改未能保存到本机。请先复制需要保留的提示词。',
     cancelLabel: '继续编辑',
     confirmLabel: '确认关闭',
   }
@@ -108,17 +98,13 @@ const hasProviderSelect = computed(() => providerOptions.value.length > 0)
 const activeProviderLabel = computed(
   () => providerOptions.value.find((option) => option.value === props.providerId)?.label || props.provider,
 )
-const currentPreset = computed(() => matchPolishPreset(props.prompt))
-const currentPresetId = computed(() => currentPreset.value?.id ?? 'custom')
-const effectiveDefaultPrompt = computed(() => props.defaultPrompt?.trim() || DEFAULT_POLISH_PROMPT)
-const isDefaultPrompt = computed(() => props.prompt.trim() === effectiveDefaultPrompt.value.trim())
 const promptError = computed(() =>
   !props.prompt.trim() ? '请填写本次润色提示词。' : props.prompt.length > 2000 ? '提示词不能超过 2000 字。' : '',
 )
 watchToast(
   () => {
     if (!props.visible) return ''
-    if (props.configuring) return props.blockedReason || promptError.value || props.error
+    if (props.configuring) return props.blockedReason || (props.prompt.trim() && promptError.value) || props.error
     if (!props.generating && !props.result) return props.error || '没有生成润色结果，请返回修改提示词后重试。'
     return ''
   },
@@ -128,10 +114,6 @@ watchToast(
       : { tone: 'error', text },
   { immediate: true, dismissOnClear: true },
 )
-
-function resetPrompt() {
-  emit('update:prompt', effectiveDefaultPrompt.value)
-}
 
 const targetLabel = computed(() => {
   if (props.filePath) {
@@ -165,7 +147,7 @@ watch(
   () => props.visible,
   (visible) => {
     if (visible) {
-      initialPrompt.value = props.prompt
+      saveFailed.value = false
       sessionGenerated.value = !props.configuring && !props.generating && Boolean(props.result.trim())
       closePopoverAnchor.value = null
     } else {
@@ -364,64 +346,17 @@ async function copy() {
             <span>润色范围</span><strong>{{ scopeLabel }}</strong>
           </div>
         </div>
-        <div class="summary-generation-editor">
-          <div class="summary-generation-editor-heading">
-            <label for="polish-session-prompt">本次润色提示词</label>
-            <div class="polish-editor-heading-actions">
-              <button
-                type="button"
-                class="text-action polish-prompt-reset"
-                :disabled="isDefaultPrompt"
-                title="重置为默认或预设提示词"
-                @click="resetPrompt"
-              >
-                <PhArrowCounterClockwise :size="13" aria-hidden="true" />
-                重置
-              </button>
-              <span>仅本次有效</span>
-            </div>
-          </div>
-          <div class="summary-presets-bar" role="group" aria-label="润色风格快选">
-            <span class="summary-presets-label">润色风格：</span>
-            <div class="summary-presets-list">
-              <button
-                v-for="preset in POLISH_PRESETS"
-                :key="preset.id"
-                type="button"
-                class="summary-preset-pill"
-                :class="{ active: currentPresetId === preset.id }"
-                :title="preset.description"
-                @click="emit('update:prompt', preset.prompt)"
-              >
-                {{ preset.label }}
-              </button>
-              <span
-                v-if="currentPresetId === 'custom'"
-                class="summary-preset-pill active custom-pill"
-                title="已基于预设调整或使用自定义提示词"
-              >
-                自定义
-              </span>
-            </div>
-          </div>
-          <textarea
-            id="polish-session-prompt"
-            :value="prompt"
-            maxlength="2000"
-            spellcheck="false"
-            aria-describedby="polish-session-prompt-hint"
-            :aria-invalid="!prompt.trim() || undefined"
-            @input="emit('update:prompt', ($event.target as HTMLTextAreaElement).value)"
-          />
-          <div class="summary-generation-editor-hint">
-            <p id="polish-session-prompt-hint">
-              修改仅用于本次润色，不会同步到模块设置；点击「重置」可恢复默认或预设提示词。
-            </p>
-            <span>{{ prompt.length }} / 2000</span>
-          </div>
-        </div>
       </template>
-      <template v-else-if="visible">
+      <PromptStyleEditor
+        v-if="visible"
+        :configuring="configuring"
+        kind="polish"
+        :prompt="prompt"
+        :default-prompt="defaultPrompt"
+        @update:prompt="emit('update:prompt', $event)"
+        @save-error="saveFailed = $event"
+      />
+      <template v-if="visible && !configuring">
         <details class="summary-session-prompt">
           <summary>本次提示词{{ activeProviderLabel ? ` · 使用 AI：${activeProviderLabel}` : '' }}</summary>
           <pre>{{ prompt }}</pre>
@@ -568,24 +503,6 @@ async function copy() {
 </template>
 
 <style scoped>
-.polish-editor-heading-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.polish-prompt-reset {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: var(--text-small);
-}
-
-.polish-prompt-reset:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-
 .polish-result-bar {
   flex: 0 0 auto;
   display: flex;

@@ -16,8 +16,6 @@ import SummaryModule from '../components/modules/SummaryModule.vue'
 import OverviewModule from '../components/modules/OverviewModule.vue'
 import GitModule from '../components/modules/GitModule.vue'
 import CalendarModuleSettings from '../components/moduleSettings/CalendarModuleSettings.vue'
-import EditorModuleSettings from '../components/moduleSettings/EditorModuleSettings.vue'
-import SummaryModuleSettings from '../components/moduleSettings/SummaryModuleSettings.vue'
 import ExcelModuleSettings from '../components/moduleSettings/ExcelModuleSettings.vue'
 import GitModuleSettings from '../components/moduleSettings/GitModuleSettings.vue'
 import { moduleType, type ModuleDefinition, type ModuleId } from './types'
@@ -56,16 +54,11 @@ export const MODULE_REGISTRY: readonly ModuleDefinition[] = [
     icon: PhNotePencil,
     component: EditorModule,
     titleExtra: EditorModuleSubtitle,
-    settings: {
-      title: '编辑设置',
-      description: '设置 AI 润色提示词。',
-      component: EditorModuleSettings,
-    },
     help: [
       '直接在正文区输入内容，停止输入后会自动保存进数据库；底部显示保存状态、字数和导出入口。',
       '日报统一使用 TXT 纯文本；支持复制全文或导出为本地 TXT 文件。',
       '按 ⌘S / Ctrl+S 可立即保存。',
-      '标题栏的齿轮按钮可调整 AI 润色提示词。',
+      '在「AI 润色」窗口选择风格标签，即可查看和修改提示词。修改会自动保存。',
     ],
     defaultEnabled: true,
   },
@@ -106,18 +99,17 @@ export const MODULE_REGISTRY: readonly ModuleDefinition[] = [
     component: SummaryModule,
     settings: {
       title: '总结设置',
-      description: '管理总结提示词、默认 AI，以及 Excel 报告的模板、提示词、输出目录和文件名。',
-      component: SummaryModuleSettings,
+      description: '管理 Excel 报告的模板、输出目录和文件名。',
+      component: ExcelModuleSettings,
     },
     help: [
-      '支持直接总结：不调用 AI，自动按已完成、推进中、问题协作与待办计划分类整理所选日报，并合并重复事项。',
       '底部可点击或上滑展开抽屉并与正文分栏展示，查看与当前选择日（或框选日期范围）有交集的已保存总结，点击即可在上方切换查看，也可删除不再需要的总结。',
       '也支持在单日选中时通过标题栏历史按钮查看包含该日期的总结历史，并替换为当前总结。',
-      '点「总结」或标题栏功能菜单中的「AI 总结」可打开生成窗口，核对日期、临时修改提示词后生成并自动保存至数据库。',
+      '点击 AI 图标或标题栏功能菜单中的「AI 总结」打开生成窗口，核对日期和提示词后生成。点击「确认结果」后才会加入总结池。',
       '总结统一使用 TXT 纯文本，可直接编辑，还可以复制结果、导出为本地 TXT 文件，或删除不再需要的已保存总结。',
       '功能下拉菜单中的「生成 Excel 报告」先生成报告正文，核对或编辑后再填充模板并确认输出；「打开输出目录」可查看已保存文件。',
-      '标题栏齿轮的「总结设置」包含 Excel 输出、模板、两份提示词、输出目录与文件命名规则；下拉菜单的「Excel 设置」可直接定位到 Excel 输出设置。',
-      '未配置默认 AI 时，仍可直接合并日报或使用「直接总结」；标题栏齿轮按钮可调整 AI 总结提示词。',
+      '可在「总结设置」中预设 Excel 模板、输出目录和文件名。留空时，填充前选择模板，确认输出时选择目录。',
+      '未配置默认 AI 时仍可合并日报。总结提示词可在「AI 总结」窗口按风格修改。',
     ],
     defaultEnabled: false,
   },
@@ -130,16 +122,16 @@ export const MODULE_REGISTRY: readonly ModuleDefinition[] = [
     hidden: true,
     settings: {
       title: 'Excel 设置',
-      description: '配置输出目录、文件命名模板、内容生成与 Excel 填充提示词及默认 AI。',
+      description: '设置默认模板、输出目录和文件命名规则。',
       component: ExcelModuleSettings,
     },
     help: [
-      '使用前需先选定 Excel 报告的输出目录，报告不会写入数据库。',
       '读取当前选中的单日或日历框选范围，支持跨周、跨月和跨年。',
       '从总结模块的功能下拉菜单选择「生成 Excel 报告」打开两步生成窗口：先整理日报正文，检查或编辑内容后，再确认填充 Excel 并预览输出。',
-      '内容生成提示词负责整理日报，Excel 填充提示词负责单元格位置和样式；填表只使用你确认后的正文。',
+      '内容风格用于整理日报，填充风格用于指定单元格位置和样式。填表时只使用你确认后的正文。',
+      '点击「+」添加风格，右键标签可重命名或删除。两步的标签、提示词和上次选择分别自动保存在本机。',
       '从总结模块的功能下拉菜单选择「打开输出目录」查看已导出文件。',
-      '首次使用在总结模块功能下拉菜单的「Excel 设置」中选定输出目录、启用输出并配置模板、提示词和默认 AI。',
+      '模板和输出目录可在「Excel 设置」中预设，也可在填充时选择模板、确认输出时选择目录。生成正文前请先配置 AI。',
     ],
     defaultEnabled: false,
   },

@@ -351,6 +351,7 @@ md-filled-tonal-button svg[slot='icon'] {
   transform-origin: top left;
 }
 .settings-dialog-heading {
+  position: relative;
   flex: 0 0 auto;
   display: flex;
   align-items: center;
@@ -451,6 +452,7 @@ md-filled-tonal-button svg[slot='icon'] {
   background: var(--skin-canvas);
 }
 .module-settings-heading {
+  position: relative;
   flex: 0 0 auto;
   display: flex;
   align-items: center;
@@ -551,6 +553,7 @@ md-filled-tonal-button svg[slot='icon'] {
   border-radius: 9px;
 }
 .module-settings-footer {
+  position: relative;
   flex: 0 0 auto;
   display: flex;
   align-items: center;
@@ -570,19 +573,13 @@ md-filled-tonal-button svg[slot='icon'] {
   font-size: var(--text-body);
   color: var(--skin-text-secondary);
 }
-.module-settings-actions,
-.module-settings-confirm {
+.module-settings-actions {
   display: flex;
   flex: 0 0 auto;
   align-items: center;
   gap: 10px;
 }
-.module-settings-confirm span {
-  color: var(--skin-text-muted);
-  font-size: var(--text-small);
-}
-.module-settings-actions .settings-save-button,
-.module-settings-confirm .settings-save-button {
+.module-settings-actions .settings-save-button {
   min-height: 30px;
 }
 @media (max-width: 640px) {
@@ -597,8 +594,7 @@ md-filled-tonal-button svg[slot='icon'] {
     align-items: stretch;
     gap: 8px;
   }
-  .module-settings-actions,
-  .module-settings-confirm {
+  .module-settings-actions {
     justify-content: flex-end;
     flex-wrap: wrap;
   }
@@ -2834,8 +2830,7 @@ input[type='radio'] {
   gap: 10px;
   margin-bottom: 26px;
 }
-.generation-preference > label,
-.excel-prompt-heading > label {
+.generation-preference > label {
   color: var(--skin-text-body);
   font-size: var(--text-body);
   font-weight: 500;
@@ -4049,7 +4044,6 @@ input[type='radio'] {
   }
 }
 .summary-dialog .dialog-button,
-.excel-confirmation-dialog .dialog-button,
 .excel-preview-dialog .dialog-button {
   min-width: 56px;
   height: var(--control-small-height);
@@ -4103,42 +4097,6 @@ input[type='radio'] {
 }
 .summary-export-toggle:hover:not(:disabled) {
   background: var(--skin-accent-fill-hover);
-}
-.summary-excel-button {
-  background: var(--skin-success-solid);
-  color: var(--skin-on-solid);
-}
-.summary-excel-button:hover:not(:disabled) {
-  background: var(--skin-success-solid-hover);
-}
-.summary-excel-feedback {
-  flex: 0 0 auto;
-  color: var(--skin-text-muted);
-  font-size: var(--text-subtitle);
-  line-height: 1.6;
-  margin-top: 12px;
-  max-height: 80px;
-  overflow: auto;
-}
-.summary-excel-feedback p {
-  margin: 0;
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 7px;
-  overflow-wrap: anywhere;
-}
-.summary-excel-feedback .text-action {
-  font-size: inherit;
-  padding-block: 2px;
-}
-.summary-excel-feedback svg {
-  flex-shrink: 0;
-}
-.excel-confirmation-dialog .excel-confirmation-range {
-  color: var(--skin-text-muted);
-  font-size: var(--text-body);
-  margin-top: 10px;
 }
 .excel-preview-dialog,
 .summary-generation-dialog {
@@ -4813,28 +4771,7 @@ input[type='radio'] {
   font-size: var(--text-small);
   white-space: nowrap;
 }
-.excel-enable-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 20px;
-}
-.excel-enable-copy {
-  min-width: 0;
-}
-.excel-enable-copy h3 {
-  margin: 0 0 8px;
-  color: var(--skin-text-body);
-  font-size: var(--text-subtitle);
-  font-weight: 500;
-}
-.excel-enable-copy p {
-  margin: 0;
-  color: var(--skin-text-muted);
-  font-size: var(--text-body);
-  line-height: 1.8;
-}
-.excel-enable-switch {
+.cloud-backup-switch {
   flex: 0 0 36px;
   width: 36px;
   height: 22px;
@@ -4846,7 +4783,7 @@ input[type='radio'] {
   display: flex;
   align-items: center;
 }
-.excel-enable-switch > span {
+.cloud-backup-switch > span {
   width: 16px;
   height: 16px;
   border-radius: 50%;
@@ -4856,23 +4793,23 @@ input[type='radio'] {
     transform var(--motion-duration) var(--motion-ease),
     box-shadow var(--motion-fast) ease;
 }
-.excel-enable-switch:hover:not(:disabled) {
+.cloud-backup-switch:hover:not(:disabled) {
   background: var(--skin-accent-container);
 }
-.excel-enable-switch[aria-checked='true'] {
+.cloud-backup-switch[aria-checked='true'] {
   background: var(--skin-accent);
 }
-.excel-enable-switch[aria-checked='true']:hover:not(:disabled) {
+.cloud-backup-switch[aria-checked='true']:hover:not(:disabled) {
   background: var(--skin-accent);
 }
-.excel-enable-switch[aria-checked='true'] > span {
+.cloud-backup-switch[aria-checked='true'] > span {
   transform: translateX(14px);
 }
-.excel-enable-switch:focus-visible {
+.cloud-backup-switch:focus-visible {
   outline: none;
   box-shadow: 0 0 0 4px var(--skin-accent-border);
 }
-.excel-enable-switch:disabled {
+.cloud-backup-switch:disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }
@@ -4928,9 +4865,6 @@ input[type='radio'] {
   flex: 0 0 auto;
   font-size: var(--text-body);
 }
-.excel-prompt-field {
-  margin: 0;
-}
 .file-changes-dialog {
   width: 620px;
   max-width: min(620px, calc(var(--viewport-width) - 32px));
@@ -4981,13 +4915,6 @@ input[type='radio'] {
   flex: 0 0 auto;
   margin: 3px 0 0;
   accent-color: var(--skin-accent);
-}
-.excel-prompt-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px 12px;
 }
 .excel-range-note {
   padding: 12px 14px;
@@ -5470,9 +5397,6 @@ dialog.summary-history-dialog[open] {
   }
   .excel-path-control input {
     flex-basis: 100%;
-  }
-  .excel-enable-row {
-    gap: 12px;
   }
 }
 
@@ -6463,9 +6387,7 @@ body.is-module-resizing * {
   border-radius: 12px;
   background: var(--skin-surface);
   color: var(--md-sys-color-on-surface);
-  box-shadow:
-    0 12px 32px rgba(23, 42, 70, 0.16),
-    0 3px 10px rgba(23, 42, 70, 0.06);
+  box-shadow: var(--module-help-shadow);
   transform-origin: top right;
   outline: none;
 }
@@ -8196,8 +8118,7 @@ body.is-module-maximized * {
   padding: 0.5rem;
 }
 .summary-module .ai-dialog-description,
-.summary-module .ai-progress,
-.summary-module .summary-excel-feedback {
+.summary-module .ai-progress {
   margin: 0;
 }
 .summary-module .ai-progress-head {
@@ -8251,59 +8172,14 @@ body.is-module-maximized * {
   outline: 2px solid var(--skin-accent);
   outline-offset: 2px;
 }
-.summary-direct-button {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 26px;
-  padding: 0 9px;
-  border: 1px solid var(--skin-border);
-  border-radius: 8px;
-  background: var(--skin-surface);
-  color: var(--skin-text-body);
-  font-size: var(--text-small);
-  line-height: 1.5;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.summary-direct-button:hover:not(:disabled) {
-  border-color: var(--skin-accent-border);
-  color: var(--skin-accent);
-  background: var(--skin-accent-soft);
-}
-.summary-direct-button:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-.summary-direct-button:focus-visible {
-  outline: 2px solid var(--skin-accent);
-  outline-offset: 2px;
-}
-/* 日期行右侧的“总结”按钮：直接打开 AI 总结生成窗口。 */
 .summary-run-button {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 26px;
-  padding: 0 9px;
-  border: 1px solid var(--skin-accent-border);
-  border-radius: 8px;
+  border-color: var(--skin-accent-border);
   background: var(--skin-accent-soft);
   color: var(--skin-accent);
-  font-size: var(--text-small);
-  line-height: 1.5;
-  white-space: nowrap;
 }
 .summary-run-button:hover:not(:disabled) {
   background: var(--skin-accent-container);
-}
-.summary-run-button:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-.summary-run-button:focus-visible {
-  outline: 2px solid var(--skin-accent);
-  outline-offset: 2px;
+  color: var(--skin-accent);
 }
 .summary-generation-result {
   flex: 1;

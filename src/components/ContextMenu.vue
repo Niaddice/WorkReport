@@ -7,15 +7,15 @@ const props = withDefaults(
     x: number
     y: number
     items: ContextMenuItem[]
-    kind?: 'git' | 'text' | 'module' | 'directory' | 'history'
+    kind?: 'git' | 'text' | 'module' | 'directory' | 'history' | 'prompt'
     teleportTo?: HTMLElement | string
   }>(),
   { kind: 'text', teleportTo: 'body' },
 )
 const emit = defineEmits<{ close: [restoreFocus: boolean]; choose: [id: string] }>()
 const panel = ref<HTMLElement>()
-const left = ref(props.x)
-const top = ref(props.y)
+const left = ref(0)
+const top = ref(0)
 const ready = ref(false)
 const menuLabels = {
   git: 'Git 操作',
@@ -23,18 +23,27 @@ const menuLabels = {
   module: '模块操作',
   directory: '文件与目录操作',
   history: '历史版本操作',
+  prompt: '风格操作',
 }
 
 watch(
   () => [props.x, props.y, props.items],
   async () => {
     ready.value = false
+    left.value = 0
+    top.value = 0
     await nextTick()
     const element = panel.value
     if (!element?.isConnected) return
+    // 弹窗的 transform 会改变 fixed 的定位原点，先测量零点，再将鼠标坐标转换到菜单所在坐标系。
     const bounds = element.getBoundingClientRect()
-    left.value = Math.max(8, Math.min(props.x, window.innerWidth - bounds.width - 8))
-    top.value = Math.max(8, Math.min(props.y, window.innerHeight - bounds.height - 8))
+    const dialog = element.closest('dialog[open]')?.getBoundingClientRect()
+    const minX = Math.max(0, dialog?.left ?? 0) + 8
+    const minY = Math.max(0, dialog?.top ?? 0) + 8
+    const maxX = Math.min(window.innerWidth, dialog?.right ?? window.innerWidth) - bounds.width - 8
+    const maxY = Math.min(window.innerHeight, dialog?.bottom ?? window.innerHeight) - bounds.height - 8
+    left.value = Math.max(minX, Math.min(props.x, maxX)) - bounds.left
+    top.value = Math.max(minY, Math.min(props.y, maxY)) - bounds.top
     ready.value = true
     await nextTick()
     if (panel.value !== element || !element.isConnected) return

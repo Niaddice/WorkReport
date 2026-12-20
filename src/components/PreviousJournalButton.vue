@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, useId, watch, type CSSProperties } from 'vue'
-import { PhArrowLineDown, PhCircleNotch } from '@phosphor-icons/vue'
+import { PhCircleNotch } from '@phosphor-icons/vue'
+import PreviousJournalIcon from './PreviousJournalIcon.vue'
 import type { Document } from '../lib/workspace'
 import { selectMenuPosition } from '../lib/select'
 import { watchToast } from '../lib/messages'
@@ -151,7 +152,7 @@ defineExpose({ open, opened })
     :disabled="disabled"
     @click="open()"
   >
-    <PhArrowLineDown :size="15" aria-hidden="true" />
+    <PreviousJournalIcon />
   </button>
   <Teleport to="body">
     <Transition name="select-popover">

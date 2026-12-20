@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { promptStyleKey } from '../src/lib/promptStyles'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import dayjs from 'dayjs'
@@ -72,7 +73,6 @@ function commandResult(command: string): unknown {
       return { scale: 100, moduleToolsMode: 'floating' }
     case 'load_excel_settings':
       return {
-        enabled: false,
         templatePath: '',
         prompt: '',
         outputDirectory: '',
@@ -108,6 +108,9 @@ beforeAll(() => {
 })
 
 beforeEach(() => {
+  localStorage.removeItem(promptStyleKey('summary'))
+  localStorage.removeItem(promptStyleKey('excel-content'))
+  localStorage.removeItem(promptStyleKey('excel-fill'))
   invoke.mockReset()
   pickDirectory.mockReset()
   pickDirectory.mockResolvedValue(null)
@@ -520,7 +523,7 @@ function savedIds() {
 }
 
 describe('modular home integration', () => {
-  it('keeps summary prompt edits temporary and cancels a confirmation while AI settings are still loading', async () => {
+  it('saves summary style edits locally and cancels a confirmation while AI settings are still loading', async () => {
     const date = dayjs().format('YYYYMMDD')
     const aiSettings = {
       providers: [
@@ -573,7 +576,7 @@ describe('modular home integration', () => {
       expect(invoke.mock.calls.some(([command]) => command === 'summarize_entries')).toBe(false)
       delayLoad = false
       await wrapper.get('.summary-run-button').trigger('click')
-      expect(wrapper.get<HTMLTextAreaElement>('#summary-session-prompt').element.value).toBe(aiSettings.summaryPrompt)
+      expect(wrapper.get<HTMLTextAreaElement>('#summary-session-prompt').element.value).toBe('仅本次按项目总结')
       await wrapper.get('#summary-session-prompt').setValue('本次突出交付成果')
       await wrapper.get('.summary-start-generation').trigger('click')
       await flushPromises()
@@ -717,7 +720,7 @@ describe('modular home integration', () => {
       await panel(wrapper, 'summary').get('.module-settings-button').trigger('click')
       await flushPromises()
       expect(wrapper.get('.module-settings-sidebar-title').text()).toBe('总结设置')
-      expect(wrapper.find('#summary-prompt').exists()).toBe(true)
+      expect(wrapper.find('#summary-prompt').exists()).toBe(false)
       expect(wrapper.find('#excel-output-directory').exists()).toBe(true)
       await wrapper.get('.module-settings-close').trigger('click')
       await flushPromises()
@@ -740,94 +743,124 @@ describe('modular home integration', () => {
     }
   })
 
-  it('confirms generated Excel content before filling and keeps the two temporary prompts out of saved settings', async () => {
-    const configured = {
-      enabled: true,
-      templatePath: '/templates/report.xlsx',
-      outputDirectory: '/tmp/excel-out',
-      filenameTemplate: '{start_date}_to_{end_date}',
-      contentPrompt: '设置中的内容规则',
-      prompt: '设置中的填充规则',
-    }
-    invoke.mockImplementation(async (command: string) => {
-      if (command === 'load_appearance_settings') return { scale: 100, moduleToolsMode: 'header' }
-      if (command === 'load_excel_settings') return configured
-      if (command === 'load_ai_settings')
-        return {
-          providers: [
-            {
-              id: 'ai',
-              name: '默认 AI',
-              kind: 'http',
-              model: 'example',
-              executable: '',
-              baseUrl: 'https://example.test',
-              apiKey: '',
-            },
-          ],
-          defaultProviderId: 'ai',
-          generationPreference: '',
-          summaryPrompt: '',
-        }
-      if (command === 'generate_excel_content') return '项目成果：已完成日报中的任务。'
-      if (command === 'prepare_excel')
-        return {
-          id: 'temporary-preview',
-          templateName: 'report.xlsx',
-          outputDirectory: '/tmp/excel-out',
-          start: dayjs().format('YYYYMMDD'),
-          end: dayjs().format('YYYYMMDD'),
-          cells: [],
-          styles: [],
-          sheets: [],
-        }
-      return commandResult(command)
-    })
-    const wrapper = await openDemoWorkspace()
-    try {
-      await addModule(wrapper, '总结')
-      await openSummaryTool(wrapper, '生成 Excel 报告')
-      expect(invoke.mock.calls.some(([command]) => command === 'prepare_excel')).toBe(false)
-      await wrapper.get('#excel-session-content-prompt').setValue('本次只提炼项目成果')
-      await wrapper.get('.excel-start-generation').trigger('click')
-      await flushPromises()
-      expect(invoke).toHaveBeenCalledWith('generate_excel_content', {
-        dates: [dayjs().format('YYYYMMDD')],
-        requestId: expect.any(String),
-        prompt: '本次只提炼项目成果',
+  it.each([false, true])(
+    'confirms Excel content without changing preferences (preconfigured paths: %s)',
+    async (preset) => {
+      const configured = {
+        templatePath: preset ? '/templates/report.xlsx' : '',
+        outputDirectory: preset ? '/tmp/excel-out' : '',
+        filenameTemplate: '{start_date}_to_{end_date}',
+        contentPrompt: '设置中的内容规则',
+        prompt: '设置中的填充规则',
+      }
+      invoke.mockImplementation(async (command: string) => {
+        if (command === 'load_appearance_settings') return { scale: 100, moduleToolsMode: 'header' }
+        if (command === 'load_excel_settings') return configured
+        if (command === 'load_ai_settings')
+          return {
+            providers: [
+              {
+                id: 'ai',
+                name: '默认 AI',
+                kind: 'http',
+                model: 'example',
+                executable: '',
+                baseUrl: 'https://example.test',
+                apiKey: '',
+              },
+            ],
+            defaultProviderId: 'ai',
+            generationPreference: '',
+            summaryPrompt: '',
+          }
+        if (command === 'generate_excel_content') return '项目成果：已完成日报中的任务。'
+        if (command === 'confirm_excel') return { path: '/tmp/new/report.xlsx', filename: 'report.xlsx', cells: 1 }
+        if (command === 'prepare_excel')
+          return {
+            id: 'temporary-preview',
+            templateName: 'report.xlsx',
+            outputDirectory: preset ? '/tmp/excel-out' : '',
+            start: dayjs().format('YYYYMMDD'),
+            end: dayjs().format('YYYYMMDD'),
+            cells: [],
+            styles: [],
+            sheets: [],
+          }
+        return commandResult(command)
       })
-      expect(invoke.mock.calls.some(([command]) => command === 'prepare_excel')).toBe(false)
-      expect(wrapper.get<HTMLTextAreaElement>('#excel-confirmed-content').element.value).toBe(
-        '项目成果：已完成日报中的任务。',
-      )
-      await wrapper.get('#excel-confirmed-content').setValue('用户已确认：完成客户检索和日报导出。')
-      await wrapper.get('#excel-session-prompt').setValue('将确认正文写入工作表 B5')
-      await wrapper.get('.excel-confirm-content').trigger('click')
-      await flushPromises()
-      expect(invoke).toHaveBeenCalledWith('prepare_excel', {
-        dates: [dayjs().format('YYYYMMDD')],
-        requestId: expect.any(String),
-        prompt: '将确认正文写入工作表 B5',
-        content: '用户已确认：完成客户检索和日报导出。',
-      })
-      expect(invoke.mock.calls.filter(([command]) => command === 'generate_excel_content')).toHaveLength(1)
-      expect(invoke.mock.calls.some(([command]) => command === 'confirm_excel')).toBe(false)
-      expect(invoke.mock.calls.some(([command]) => command === 'save_app_settings')).toBe(false)
-      await wrapper.get('.excel-preview-dialog[open] [aria-label="关闭 Excel报告"]').trigger('click')
-      await flushPromises()
-      await openSummaryTool(wrapper, '生成 Excel 报告')
-      expect(wrapper.get<HTMLTextAreaElement>('#excel-session-content-prompt').element.value).toBe(
-        configured.contentPrompt,
-      )
-    } finally {
-      wrapper.unmount()
-    }
-  })
+      const wrapper = await openDemoWorkspace()
+      try {
+        await addModule(wrapper, '总结')
+        await openSummaryTool(wrapper, '生成 Excel 报告')
+        expect(invoke.mock.calls.some(([command]) => command === 'prepare_excel')).toBe(false)
+        await wrapper.get('#excel-session-content-prompt').setValue('本次只提炼项目成果')
+        await wrapper.get('.excel-start-generation').trigger('click')
+        await flushPromises()
+        expect(invoke).toHaveBeenCalledWith('generate_excel_content', {
+          dates: [dayjs().format('YYYYMMDD')],
+          requestId: expect.any(String),
+          prompt: '本次只提炼项目成果',
+        })
+        expect(invoke.mock.calls.some(([command]) => command === 'prepare_excel')).toBe(false)
+        expect(wrapper.get<HTMLTextAreaElement>('#excel-confirmed-content').element.value).toBe(
+          '项目成果：已完成日报中的任务。',
+        )
+        await wrapper.get('#excel-confirmed-content').setValue('用户已确认：完成客户检索和日报导出。')
+        await wrapper.get('#excel-session-prompt').setValue('将确认正文写入工作表 B5')
+        if (!preset) {
+          expect(pickDirectory).not.toHaveBeenCalled()
+          pickDirectory.mockResolvedValueOnce(null).mockResolvedValueOnce('/templates/session.xlsx')
+          await wrapper.get('.excel-confirm-content').trigger('click')
+          await flushPromises()
+          expect(invoke.mock.calls.some(([command]) => command === 'prepare_excel')).toBe(false)
+          expect(wrapper.get<HTMLTextAreaElement>('#excel-confirmed-content').element.value).toContain('用户已确认')
+        }
+        await wrapper.get('.excel-confirm-content').trigger('click')
+        await flushPromises()
+        expect(invoke).toHaveBeenCalledWith('prepare_excel', {
+          dates: [dayjs().format('YYYYMMDD')],
+          requestId: expect.any(String),
+          prompt: '将确认正文写入工作表 B5',
+          content: '用户已确认：完成客户检索和日报导出。',
+          ...(!preset ? { templatePath: '/templates/session.xlsx' } : {}),
+        })
+        expect(invoke.mock.calls.filter(([command]) => command === 'generate_excel_content')).toHaveLength(1)
+        expect(invoke.mock.calls.some(([command]) => command === 'confirm_excel')).toBe(false)
+        expect(invoke.mock.calls.some(([command]) => command === 'save_app_settings')).toBe(false)
+        if (preset) {
+          await wrapper.get('.excel-preview-dialog[open] [aria-label="关闭 Excel报告"]').trigger('click')
+          await wrapper.get('.excel-preview-dialog .summary-close-confirm-ok').trigger('click')
+        } else {
+          const confirm = wrapper.get('.excel-preview-actions md-filled-button')
+          pickDirectory.mockResolvedValueOnce(null).mockResolvedValueOnce('/tmp/new')
+          await confirm.trigger('click')
+          await flushPromises()
+          expect(invoke.mock.calls.some(([command]) => command === 'confirm_excel')).toBe(false)
+          await confirm.trigger('click')
+          await flushPromises()
+          expect(invoke).toHaveBeenCalledWith('confirm_excel', {
+            previewId: 'temporary-preview',
+            outputDirectory: '/tmp/new',
+          })
+          expect(invoke.mock.calls.some(([command]) => command === 'save_app_settings')).toBe(false)
+          await openSummaryTool(wrapper, '打开输出目录')
+          expect(invoke).toHaveBeenCalledWith('open_excel_output_directory', { outputDirectory: '/tmp/new' })
+        }
+        await flushPromises()
+        await openSummaryTool(wrapper, '生成 Excel 报告')
+        expect(wrapper.get<HTMLTextAreaElement>('#excel-session-content-prompt').element.value).toBe(
+          '本次只提炼项目成果',
+        )
+      } finally {
+        localStorage.removeItem('work-report.excel-recent-templates')
+        wrapper.unmount()
+      }
+    },
+  )
 
   it('supports session AI/template quick selection, template picking and settings shortcuts in Excel generation', async () => {
     localStorage.removeItem('work-report.excel-recent-templates')
     const configured = {
-      enabled: true,
       templatePath: '/templates/weekly.xlsx',
       contentPrompt: '设置中的内容规则',
       prompt: '设置中的填充规则',
@@ -949,7 +982,6 @@ describe('modular home integration', () => {
       if (command === 'load_appearance_settings') return { scale: 100, moduleToolsMode: 'header' }
       if (command === 'load_excel_settings')
         return {
-          enabled: true,
           templatePath: '/templates/report.xlsx',
           outputDirectory: '/tmp/excel-out',
           filenameTemplate: '{start_date}_to_{end_date}',
@@ -1573,7 +1605,7 @@ describe('modular home integration', () => {
     expect(wrapper.find('.settings-viewport').attributes('inert')).toBeDefined()
     expect(wrapper.get('.settings-dialog').isVisible()).toBe(false)
     expect(invoke.mock.calls.some(([command]) => command === 'save_workspace_settings')).toBe(false)
-    expect((wrapper.find('.settings-leave-dialog').element as HTMLDialogElement).open).toBe(false)
+    expect(wrapper.find('.settings-leave-popover').exists()).toBe(false)
     wrapper.unmount()
   })
 
@@ -1587,18 +1619,26 @@ describe('modular home integration', () => {
       await wrapper.get('[aria-label="关闭设置"]').trigger('click')
       await flushPromises()
       expect(wrapper.getComponent(SettingsDialog).props('closeTarget')).toBe('close')
-      expect(wrapper.get<HTMLDialogElement>('.settings-leave-dialog').element.open).toBe(true)
+      expect(wrapper.find('.settings-dialog .settings-leave-popover').exists()).toBe(true)
+      expect(wrapper.find('dialog[open]:not(.is-inline)').exists()).toBe(false)
+      expect(wrapper.get('.settings-dialog').attributes('data-dialog-stack-state')).toBeUndefined()
       expect(wrapper.get('.settings-dialog').isVisible()).toBe(true)
 
-      await wrapper.get('.settings-leave-dialog md-text-button').trigger('click')
+      await wrapper.get('.settings-leave-popover .summary-close-confirm-cancel').trigger('click')
       await flushPromises()
-      expect(wrapper.get<HTMLDialogElement>('.settings-leave-dialog').element.open).toBe(false)
+      expect(wrapper.find('.settings-dialog .settings-leave-popover').exists()).toBe(false)
       expect(wrapper.get('.appearance-scale-value').text()).toBe('110%')
       expect(wrapper.getComponent(SettingsDialog).props('closeTarget')).toBe('settings')
+      expect(document.activeElement).toBe(wrapper.get('.settings-dialog-close').element)
+      await wrapper.get('.settings-dialog-close').trigger('click')
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
       await flushPromises()
-      expect(wrapper.get<HTMLDialogElement>('.settings-leave-dialog').element.open).toBe(true)
-      await wrapper.findAll('.settings-leave-dialog md-text-button')[1]!.trigger('click')
+      expect(wrapper.find('.settings-leave-popover').exists()).toBe(false)
+      expect(wrapper.get('.settings-dialog').isVisible()).toBe(true)
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+      await flushPromises()
+      expect(wrapper.find('.settings-dialog .settings-leave-popover').exists()).toBe(true)
+      await wrapper.get('.settings-leave-discard').trigger('click')
       await flushPromises()
       expect(wrapper.get('.settings-dialog').isVisible()).toBe(false)
       expect(wrapper.get('.home').attributes('inert')).toBeUndefined()
@@ -1622,8 +1662,8 @@ describe('modular home integration', () => {
         await wrapper.get('#settings-panel-appearance [aria-label="放大字体"]').trigger('click')
         await wrapper.get('[aria-label="关闭设置"]').trigger('click')
         await flushPromises()
-        if (save) await wrapper.get('.settings-leave-dialog md-filled-button').trigger('click')
-        else await wrapper.findAll('.settings-leave-dialog md-text-button')[1]!.trigger('click')
+        if (save) await wrapper.get('.settings-leave-popover .summary-close-confirm-ok').trigger('click')
+        else await wrapper.get('.settings-leave-discard').trigger('click')
         await flushPromises()
         expect(wrapper.get('.settings-dialog').isVisible()).toBe(false)
         expect(wrapper.getComponent(SettingsDialog).props('closeTarget')).toBe('close')
@@ -1689,7 +1729,7 @@ describe('modular home integration', () => {
     })
     expect(wrapper.find('.settings-viewport').attributes('inert')).toBeUndefined()
     expect((settings.element as HTMLButtonElement).disabled).toBe(true)
-    expect((wrapper.find('.settings-leave-dialog').element as HTMLDialogElement).open).toBe(false)
+    expect(wrapper.find('.settings-leave-popover').exists()).toBe(false)
     await settings.trigger('click')
     expect(invoke.mock.calls.filter(([command]) => command === 'save_app_settings')).toHaveLength(1)
 
@@ -1937,7 +1977,7 @@ describe('rail side preference', () => {
       const toolsIdx = actions.findIndex((btn) => btn.classes('module-tools-button'))
       const gearIdx = actions.findIndex((btn) => btn.classes('module-settings-button'))
       expect(toolsIdx).toBeGreaterThanOrEqual(0)
-      expect(gearIdx).toBe(toolsIdx + 1)
+      expect(gearIdx).toBe(-1)
 
       await actions[toolsIdx]!.trigger('click')
       await flushPromises()

@@ -125,7 +125,6 @@ function bundle(): AppSettings {
     database: cloneDatabaseSettings(DEFAULT_DATABASE_SETTINGS),
     ai: { providers: [], defaultProviderId: null, generationPreference: '', summaryPrompt: '' },
     excel: {
-      enabled: false,
       templatePath: '',
       prompt: '',
       outputDirectory: '',

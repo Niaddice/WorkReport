@@ -3,10 +3,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { computed, ref, type Component } from 'vue'
 import CalendarModuleSettings from '../src/components/moduleSettings/CalendarModuleSettings.vue'
-import EditorModuleSettings from '../src/components/moduleSettings/EditorModuleSettings.vue'
 import ExcelModuleSettings from '../src/components/moduleSettings/ExcelModuleSettings.vue'
 import GitModuleSettings from '../src/components/moduleSettings/GitModuleSettings.vue'
-import SummaryModuleSettings from '../src/components/moduleSettings/SummaryModuleSettings.vue'
 import { MODULE_SETTINGS_CONTEXT, type ModuleSettingsContext } from '../src/modules/settingsContext'
 import { cloneAppSettings, type AppSettings } from '../src/lib/settingsDraft'
 import { cloneDatabaseSettings, DEFAULT_DATABASE_SETTINGS } from '../src/lib/database'
@@ -43,7 +41,6 @@ function createContext(overrides: Partial<AppSettings> = {}): ModuleSettingsCont
       summaryPrompt: '',
     },
     excel: {
-      enabled: true,
       templatePath: '/tmp/template.xlsx',
       prompt: '填充提示词',
       outputDirectory: '/tmp/out',
@@ -93,40 +90,25 @@ describe('Module settings label:form-item 12/24 and 24/24 grid layout', () => {
     expect(items.every((item) => item.find('.settings-form-label').exists())).toBe(true)
   })
 
-  it('keeps Summary fields and includes complete Excel sections in the same settings layout', async () => {
-    const wrapper = mountModule(SummaryModuleSettings, createContext())
+  it('shows only the Excel output and directory sections', async () => {
+    const wrapper = mountModule(ExcelModuleSettings, createContext())
     await flushPromises()
-    const aiItems = wrapper.findAll('[aria-labelledby="summary-default-ai-title"] .settings-form-item')
-    const promptItems = wrapper.findAll('[aria-labelledby="summary-prompt-title"] .settings-form-item')
-    expect(aiItems).toHaveLength(1)
-    expect(aiItems[0]!.classes('is-full')).toBe(false)
-    expect(promptItems).toHaveLength(1)
-    expect(promptItems[0]!.classes('is-full')).toBe(true)
+    expect(wrapper.findAll('.module-settings-section')).toHaveLength(2)
     expect(wrapper.find('[aria-labelledby="excel-output-title"]').exists()).toBe(true)
     expect(wrapper.find('[aria-labelledby="excel-directory-title"]').exists()).toBe(true)
-    expect(wrapper.find('#excel-content-prompt').exists()).toBe(true)
-    expect(wrapper.find('#excel-output-prompt').exists()).toBe(true)
+    expect(wrapper.find('#excel-content-prompt').exists()).toBe(false)
+    expect(wrapper.find('#excel-output-prompt').exists()).toBe(false)
     expect(wrapper.find('#excel-output-directory').exists()).toBe(true)
     expect(wrapper.find('#excel-filename-template').exists()).toBe(true)
     const items = wrapper.findAll('.settings-form-item')
     expect(items.every((item) => item.find('.settings-form-label').exists())).toBe(true)
   })
 
-  it('renders Editor AI settings with a compact AI field and full-width prompt', async () => {
-    const wrapper = mountModule(EditorModuleSettings, createContext())
-    await flushPromises()
-    const items = wrapper.findAll('.settings-form-item')
-    expect(items).toHaveLength(2)
-    expect(items.every((item) => item.find('.settings-form-label').exists())).toBe(true)
-    expect(items.some((item) => !item.classes('is-full'))).toBe(true)
-    expect(items.some((item) => item.classes('is-full'))).toBe(true)
-  })
-
-  it('renders Excel settings and directory settings in 12/24 + 24/24 grids', async () => {
+  it('renders Excel fields without a switch and keeps directory settings in the same layout', async () => {
     const wrapper = mountModule(ExcelModuleSettings, createContext())
     await flushPromises()
     const allItems = wrapper.findAll('.settings-form-item')
-    expect(allItems.length).toBeGreaterThanOrEqual(7)
+    expect(allItems).toHaveLength(4)
     expect(allItems.every((item) => item.find('.settings-form-label').exists())).toBe(true)
     expect(allItems.some((item) => !item.classes('is-full'))).toBe(true)
     expect(allItems.some((item) => item.classes('is-full'))).toBe(true)

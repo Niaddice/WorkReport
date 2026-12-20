@@ -48,7 +48,6 @@ fn default_filename_template() -> String {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
-    pub enabled: bool,
     pub template_path: String,
     pub output_directory: String,
     #[serde(default = "default_filename_template")]
@@ -61,7 +60,6 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            enabled: false,
             template_path: String::new(),
             output_directory: String::new(),
             filename_template: default_filename_template(),
@@ -162,7 +160,7 @@ pub struct PendingPreview {
     preview: ExcelPreview,
     bytes: Vec<u8>,
     provenance: Provenance,
-    output_path: PathBuf,
+    output_path: Option<PathBuf>,
     created: Instant,
     cancel: CancellationToken,
 }
@@ -198,6 +196,7 @@ impl Runtime {
     pub fn confirm(
         &self,
         id: &str,
+        output_directory: Option<&str>,
         validate: impl FnOnce(&Provenance) -> Result<(), String>,
     ) -> Result<ExportResult, String> {
         let mut previews = self.0.try_lock().map_err(|_| "Excel 正在输出，请稍后重试")?;
@@ -206,13 +205,20 @@ impl Runtime {
         let pending = previews.remove(index).ok_or(STALE_PREVIEW)?;
         validate(&pending.provenance)?;
         let result = (|| {
-            let directory = prepare_output_directory(&pending.provenance.output_directory)?;
-            if directory != pending.output_path {
-                return Err("Excel 输出目录已变化，请重新生成预览".into());
-            }
+            // 已有目录与预览绑定，未预设目录时才接受本次选择。
+            let directory = match &pending.output_path {
+                Some(original) => {
+                    let current = prepare_output_directory(&pending.provenance.output_directory)?;
+                    if &current != original {
+                        return Err("Excel 输出目录已变化，请重新生成预览".into());
+                    }
+                    current
+                }
+                None => prepare_output_directory(output_directory.unwrap_or_default())?,
+            };
             publish_bytes_to_dir(
                 &pending.bytes,
-                &pending.output_path,
+                &directory,
                 &pending.provenance.filename_template,
                 &pending.preview.start,
                 &pending.preview.end,
@@ -309,16 +315,8 @@ pub fn validate_settings(settings: &Settings) -> Result<(), String> {
     if !settings.filename_template.trim().is_empty() {
         render_excel_filename(&settings.filename_template, "20261001", "20261031", "20261031_203000")?;
     }
-    if !settings.enabled {
-        return Ok(());
-    }
-    prepare_output_directory(&settings.output_directory)?;
-    if settings.template_path.trim().is_empty() {
-        return Err("请选择 Excel 模板".into());
-    }
-    require_xlsx(Path::new(settings.template_path.trim()))?;
-    if settings.prompt.trim().is_empty() {
-        return Err("请填写 Excel 填充提示词".into());
+    if !settings.template_path.trim().is_empty() {
+        require_xlsx(Path::new(settings.template_path.trim()))?;
     }
     Ok(())
 }
@@ -382,7 +380,7 @@ fn preflight(bytes: &[u8]) -> Result<(), String> {
         if unpacked > MAX_UNPACKED_BYTES {
             return Err("Excel 模板解压后过大，请使用较小的模板".into());
         }
-        let name = entry.name().to_string();
+        let name = entry.name().map_err(|_| "Excel 模板内部文件名无效")?;
         if !(name.starts_with("xl/worksheets/") && name.ends_with(".xml")) {
             continue;
         }
@@ -880,14 +878,18 @@ pub fn prepare(
     if start != validated_start || end != validated_end || template.fingerprint() != provenance.template_fingerprint {
         return Err("Excel 预览来源不一致，请重新生成预览".into());
     }
-    let output_path = prepare_output_directory(&provenance.output_directory)?;
+    let output_path = if provenance.output_directory.trim().is_empty() {
+        None
+    } else {
+        Some(prepare_output_directory(&provenance.output_directory)?)
+    };
     let (bytes, cells, styles, sheets) = render_workbook(template, response, Some(&cancel))?;
-    let template_name = Path::new(provenance.settings.template_path.trim())
+    let template_name = Path::new(provenance.template_path.as_deref().unwrap_or(&provenance.settings.template_path).trim())
         .file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
     let preview = ExcelPreview {
         id: uuid::Uuid::new_v4().to_string(),
         template_name,
-        output_directory: output_path.to_string_lossy().into_owned(),
+        output_directory: output_path.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
         start,
         end,
         cells,
@@ -1138,12 +1140,10 @@ mod tests {
     }
 
     #[test]
-    fn settings_allow_disabled_drafts_but_require_enabled_fields_and_xlsx() {
+    fn settings_allow_empty_paths_and_check_provided_template_extension() {
         let dir = tempfile::tempdir().unwrap();
         let mut settings = Settings::default();
         assert!(validate_settings(&settings).is_ok());
-        settings.enabled = true;
-        assert!(validate_settings(&settings).is_err());
         settings.output_directory = dir.path().to_string_lossy().into_owned();
         settings.template_path = "template.xlsx".into();
         settings.prompt = "按照日报填入 B2".into();
@@ -1161,6 +1161,7 @@ mod tests {
             r#"{"enabled":false,"templatePath":"template.xlsx","prompt":"原有填表规则"}"#,
         ).unwrap();
         assert_eq!(legacy.prompt, "原有填表规则");
+        assert!(serde_json::to_value(&legacy).unwrap().get("enabled").is_none());
         assert_eq!(legacy.content_prompt, DEFAULT_CONTENT_PROMPT);
         let mut settings = Settings { content_prompt: "字".repeat(6000), ..legacy };
         assert!(validate_settings(&settings).is_ok());
@@ -1594,7 +1595,6 @@ mod tests {
             filename_template: filename_template.into(),
             dates: vec!["20261019".into(), "20261025".into()],
             settings: Settings {
-                enabled: true,
                 template_path: template_path.to_string_lossy().into_owned(),
                 output_directory,
                 filename_template: filename_template.into(),
@@ -1619,6 +1619,21 @@ mod tests {
         let output = template_path.parent().unwrap().join("excel");
         let _ = fs::create_dir_all(&output);
         pending_preview_at(template_path, &output, DEFAULT_FILENAME_TEMPLATE, cancel)
+    }
+
+    #[test]
+    fn preview_without_default_directory_allows_choosing_one_at_confirmation() {
+        let root = tempfile::tempdir().unwrap();
+        let template = template_file(root.path());
+        let pending = pending_preview_at(&template, Path::new(""), DEFAULT_FILENAME_TEMPLATE, CancellationToken::new());
+        let runtime = Runtime::default();
+        let preview = runtime.insert(pending).unwrap();
+        assert!(preview.output_directory.is_empty());
+        assert!(runtime.confirm(&preview.id, None, |_| Ok(())).is_err());
+        assert!(runtime.confirm(&preview.id, Some("relative"), |_| Ok(())).is_err());
+        let output = tempfile::tempdir().unwrap();
+        let saved = runtime.confirm(&preview.id, output.path().to_str(), |_| Ok(())).unwrap();
+        assert!(output.path().join(saved.filename).is_file());
     }
 
     #[test]
@@ -1654,7 +1669,7 @@ mod tests {
         assert_eq!(serialized["styles"][0]["wrapText"], true);
         assert!(serialized.get("bytes").is_none());
         assert!(serialized.get("provenance").is_none());
-        let exported = runtime.confirm(&preview.id, |_| Ok(())).unwrap();
+        let exported = runtime.confirm(&preview.id, None, |_| Ok(())).unwrap();
         assert!(exported.filename.starts_with("总结_20261019-20261025_"));
         assert!(exported.filename.ends_with(".xlsx"));
         assert_eq!(Path::new(&exported.path).parent().unwrap(), fs::canonicalize(&output).unwrap());
@@ -1669,7 +1684,7 @@ mod tests {
         assert_eq!(sheet.cell("B2").unwrap().value(), "预览确认的内容");
         assert!(!sheet.cell("C3").unwrap().is_formula());
         assert!(sheet.cell("B2").unwrap().style().alignment().unwrap().wrap_text());
-        assert!(runtime.confirm(&preview.id, |_| Ok(())).unwrap_err().contains("重新生成"));
+        assert!(runtime.confirm(&preview.id, None, |_| Ok(())).unwrap_err().contains("重新生成"));
         assert_eq!(fs::read_dir(&output).unwrap().count(), 1);
     }
 
@@ -1683,7 +1698,7 @@ mod tests {
         let preview = runtime.insert(pending_preview_at(&path, &output_dir, "成果_{startDate}_{endDate}_{date}", CancellationToken::new())).unwrap();
         assert_eq!(Path::new(&preview.output_directory), fs::canonicalize(&output_dir).unwrap());
         assert_eq!(fs::read_dir(&preview.output_directory).unwrap().count(), 0);
-        let output = runtime.confirm(&preview.id, |_| Ok(())).unwrap();
+        let output = runtime.confirm(&preview.id, None, |_| Ok(())).unwrap();
         assert!(output.filename.starts_with("成果_20261019_20261025_"));
         assert!(output.filename.ends_with(".xlsx"));
         assert_eq!(Path::new(&output.path).parent().unwrap(), fs::canonicalize(&output_dir).unwrap());
@@ -1698,8 +1713,8 @@ mod tests {
         let runtime = Runtime::default();
         let preview = runtime.insert(pending_preview(&path, CancellationToken::new())).unwrap();
         fs::remove_dir(&output_dir).unwrap();
-        assert!(runtime.confirm(&preview.id, |_| Ok(())).unwrap_err().contains("输出目录不存在"));
-        assert!(runtime.confirm(&preview.id, |_| Ok(())).is_err());
+        assert!(runtime.confirm(&preview.id, None, |_| Ok(())).unwrap_err().contains("输出目录不存在"));
+        assert!(runtime.confirm(&preview.id, None, |_| Ok(())).is_err());
     }
 
     #[test]
@@ -1712,11 +1727,11 @@ mod tests {
         let preview = runtime.insert(pending_preview(&path, CancellationToken::new())).unwrap();
         runtime.discard(&preview.id);
         runtime.discard(&preview.id);
-        assert!(runtime.confirm(&preview.id, |_| Ok(())).is_err());
+        assert!(runtime.confirm(&preview.id, None, |_| Ok(())).is_err());
         let mut pending = pending_preview(&path, CancellationToken::new());
         pending.created = Instant::now() - PREVIEW_LIFETIME;
         let expired = runtime.insert(pending).unwrap();
-        assert!(runtime.confirm(&expired.id, |_| Ok(())).is_err());
+        assert!(runtime.confirm(&expired.id, None, |_| Ok(())).is_err());
         let cancel = CancellationToken::new();
         let pending = pending_preview(&path, cancel.clone());
         cancel.cancel();
@@ -1724,11 +1739,11 @@ mod tests {
         let cancel = CancellationToken::new();
         let preview = runtime.insert(pending_preview(&path, cancel.clone())).unwrap();
         cancel.cancel();
-        assert!(runtime.confirm(&preview.id, |_| Ok(())).is_err());
+        assert!(runtime.confirm(&preview.id, None, |_| Ok(())).is_err());
         let preview = runtime.insert(pending_preview(&path, CancellationToken::new())).unwrap();
-        let error = runtime.confirm(&preview.id, |_| Err("内容已修改，请重新生成 Excel 预览".into())).unwrap_err();
+        let error = runtime.confirm(&preview.id, None, |_| Err("内容已修改，请重新生成 Excel 预览".into())).unwrap_err();
         assert!(error.contains("内容已修改"));
-        assert!(runtime.confirm(&preview.id, |_| Ok(())).is_err());
+        assert!(runtime.confirm(&preview.id, None, |_| Ok(())).is_err());
         assert_eq!(fs::read_dir(&output).unwrap().count(), 0);
     }
 
@@ -1742,7 +1757,7 @@ mod tests {
             runtime.insert(pending_preview(&path, CancellationToken::new())).unwrap();
         }
         assert_eq!(runtime.0.lock().unwrap().len(), MAX_PENDING_PREVIEWS);
-        assert!(runtime.confirm(&first.id, |_| Ok(())).is_err());
+        assert!(runtime.confirm(&first.id, None, |_| Ok(())).is_err());
         assert_eq!(fs::read_dir(root.path()).unwrap().count(), 2);
     }
 
@@ -1758,17 +1773,17 @@ mod tests {
         let id = preview.id.clone();
         let (entered_tx, entered_rx) = std::sync::mpsc::channel();
         let (release_tx, release_rx) = std::sync::mpsc::channel();
-        let first = std::thread::spawn(move || other.confirm(&id, |_| {
+        let first = std::thread::spawn(move || other.confirm(&id, None, |_| {
             entered_tx.send(()).unwrap();
             release_rx.recv().unwrap();
             Ok(())
         }));
         entered_rx.recv().unwrap();
-        assert!(runtime.confirm(&preview.id, |_| Ok(())).unwrap_err().contains("正在输出"));
+        assert!(runtime.confirm(&preview.id, None, |_| Ok(())).unwrap_err().contains("正在输出"));
         assert_eq!(fs::read_dir(&output).unwrap().count(), 0);
         release_tx.send(()).unwrap();
         first.join().unwrap().unwrap();
-        assert!(runtime.confirm(&preview.id, |_| Ok(())).is_err());
+        assert!(runtime.confirm(&preview.id, None, |_| Ok(())).is_err());
         assert_eq!(fs::read_dir(&output).unwrap().count(), 1);
     }
 
@@ -1783,11 +1798,11 @@ mod tests {
         let preview = runtime.insert(pending_preview(&path, CancellationToken::new())).unwrap();
         fs::rename(&output, &backup).unwrap();
         fs::write(&output, "not a directory").unwrap();
-        assert!(runtime.confirm(&preview.id, |_| Ok(())).is_err());
+        assert!(runtime.confirm(&preview.id, None, |_| Ok(())).is_err());
         assert_eq!(runtime.0.lock().unwrap().len(), 1);
         fs::remove_file(&output).unwrap();
         fs::rename(&backup, &output).unwrap();
-        runtime.confirm(&preview.id, |_| Ok(())).unwrap();
+        runtime.confirm(&preview.id, None, |_| Ok(())).unwrap();
         assert_eq!(fs::read_dir(&output).unwrap().count(), 1);
     }
 

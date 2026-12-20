@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { open } from '@tauri-apps/plugin-dialog'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import {
   DEFAULT_EXCEL_SETTINGS,
@@ -11,10 +12,10 @@ import {
   type ExcelSettings,
 } from '../src/lib/useExcel'
 
+vi.mock('@tauri-apps/plugin-dialog', () => ({ open: vi.fn() }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(), isTauri: vi.fn() }))
 
 const configured: ExcelSettings = {
-  enabled: true,
   templatePath: '/templates/week.xlsx',
   prompt: '将本周工作填入周报 B5，保留公式。',
   contentPrompt: '按项目整理日报成果，保留事实与工时。',
@@ -83,11 +84,13 @@ describe('Excel selection dates', () => {
 })
 
 describe('Excel settings state', () => {
-  it('loads settings and does not write disabled defaults', async () => {
+  it('ignores legacy disabled flags without losing saved paths or writing settings', async () => {
     const excel = useExcel()
     expect(excel.settings.value).toEqual(DEFAULT_EXCEL_SETTINGS)
+    expect(excel.settings.value).not.toHaveProperty('enabled')
     expect(invoke).not.toHaveBeenCalled()
-    vi.mocked(invoke).mockResolvedValueOnce(configured)
+    const disabled = { ...configured, enabled: false }
+    vi.mocked(invoke).mockResolvedValueOnce(disabled)
     expect(await excel.load()).toBe(true)
     expect(excel.settings.value).toEqual(configured)
     expect(invoke).toHaveBeenCalledExactlyOnceWith('load_excel_settings')
@@ -128,12 +131,31 @@ describe('Excel content, fill and confirmation lifecycle', () => {
     expect(await excel.prepareSelection(selected, undefined, generatedContent)).toBe(true)
   }
 
-  it('requires selecting outputDirectory before generating content', async () => {
-    vi.mocked(invoke).mockResolvedValueOnce({ ...configured, outputDirectory: '' })
+  it('generates content before choosing a template, then asks for a directory only at confirmation', async () => {
     const excel = useExcel()
-    expect(await excel.generateContent(dates)).toBe(false)
-    expect(excel.exportError.value).toContain('输出目录')
-    expect(commands()).not.toContain('generate_excel_content')
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command === 'load_excel_settings') return DEFAULT_EXCEL_SETTINGS
+      if (command === 'generate_excel_content') return generatedContent
+      if (command === 'prepare_excel') return { ...prepared, outputDirectory: '' }
+      if (command === 'confirm_excel') return exported
+    })
+    await generate(excel)
+    expect(await excel.prepareSelection(dates, configured.prompt, generatedContent)).toBe(false)
+    expect(commands()).not.toContain('prepare_excel')
+    expect(
+      await excel.prepareSelection(dates, configured.prompt, generatedContent, {
+        templatePath: configured.templatePath,
+      }),
+    ).toBe(true)
+    expect(open).not.toHaveBeenCalled()
+    vi.mocked(open).mockResolvedValueOnce(null).mockResolvedValueOnce('/reports')
+    expect(await excel.confirmPreview()).toBe(false)
+    expect(excel.preview.value?.id).toBe(prepared.id)
+    expect(commands()).not.toContain('confirm_excel')
+    expect(await excel.confirmPreview()).toBe(true)
+    expect(invoke).toHaveBeenLastCalledWith('confirm_excel', { previewId: prepared.id, outputDirectory: '/reports' })
+    expect(excel.settings.value).toEqual(DEFAULT_EXCEL_SETTINGS)
+    expect(excel.lastOutputDirectory.value).toBe('/reports')
   })
 
   it('generates readable content for the sorted unique selection and waits for confirmation before filling', async () => {

@@ -664,7 +664,7 @@ onBeforeUnmount(() => {
           </p>
           <div v-else-if="!groupedRecords.length" class="summary-drawer-empty">
             <p class="summary-drawer-empty-title">暂无与 {{ scopeLabel }} 相关的总结</p>
-            <p class="summary-drawer-empty-hint">使用「AI 总结」或「直接总结」保存后，相关总结会展示在这里。</p>
+            <p class="summary-drawer-empty-hint">使用「AI 总结」或手动保存后，相关总结会展示在这里。</p>
           </div>
           <ul v-else ref="drawerList" class="summary-drawer-list">
             <li

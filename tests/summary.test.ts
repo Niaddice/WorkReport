@@ -6,7 +6,6 @@ import {
   formatSummaryRange,
   formatSummaryTimestamp,
   groupSummariesByRange,
-  organizeDirectSummary,
   plainTextSummary,
   summaryContentSnippet,
   summaryExportContent,
@@ -52,50 +51,6 @@ describe('summary content', () => {
     expect(summaryExportContent(direct)).toBe(direct)
     const aiText = '本周总结\n\n1. 完成核心功能开发\n2. 保留 #123 与 **原样**\n'
     expect(summaryExportContent(aiText)).toBe(aiText)
-  })
-
-  it('organizes multi-day journals locally without AI, deduplicating items and grouping by category', () => {
-    const organized = organizeDirectSummary([
-      {
-        date: '20261120',
-        content:
-          '## 今日完成\n- 【云端备份】新增 Dropbox 与 GitHub 备份\n- 修复登录超时问题\n## 明日计划\n- 联调导出接口\n- 排查接口偶发报错问题',
-      },
-      {
-        date: '20261121',
-        content:
-          '- 【云端备份】新增 **Dropbox** 与 GitHub 备份\n- [x] 完成导出接口联调\n- 推进历史弹窗样式细节\n- [ ] 补充端到端回归用例',
-      },
-    ])
-
-    expect(organized).not.toContain('工作总结概览')
-    expect(organized).toContain('统计范围：2026年11月20日 – 2026年11月21日（共 2 天日报')
-    expect(organized).toContain('涉及主题：云端备份')
-    expect(organized).toContain('一、已完成与重点工作')
-    expect(organized).toContain('[云端备份] 新增 Dropbox 与 GitHub 备份（11/20、11/21）')
-    expect(organized).toContain('修复登录超时问题（11/20）')
-    expect(organized).toContain('完成导出接口联调（11/21）')
-    expect(organized).toContain('持续推进中')
-    expect(organized).toContain('推进历史弹窗样式细节（11/21）')
-    expect(organized).toContain('待办与后续计划')
-    expect(organized).toContain('联调导出接口（11/20）')
-    expect(organized).toContain('补充端到端回归用例（11/21）')
-    expect(organized).toContain('排查接口偶发报错问题（11/20）')
-  })
-
-  it('omits date suffixes on single-day organized direct summaries and handles empty content', () => {
-    expect(organizeDirectSummary([{ date: '20261122', content: '   \n  ' }])).toBe('')
-    const single = organizeDirectSummary([
-      {
-        date: '20261122',
-        content: '1. 重构总结历史弹窗\n2. 计划：明日补充回归测试',
-      },
-    ])
-    expect(single).toContain('统计范围：2026年11月22日（共 1 天日报，归纳 2 项工作条目）')
-    expect(single).toContain('1. 重构总结历史弹窗')
-    expect(single).not.toContain('（11/22）')
-    expect(single).toContain('待办与后续计划')
-    expect(single).toContain('1. 计划：明日补充回归测试')
   })
 
   it('matches intersecting summaries for single dates and date ranges', () => {

@@ -461,7 +461,13 @@ fn save_app_settings_at(
     ai::repair_stale_cli_paths(&mut stored.ai);
     ai::validate(&stored.ai)?;
     git::validate(&stored.git)?;
-    validate_excel_settings(&stored.excel, &stored.ai)?;
+    excel::validate_settings(&stored.excel)?;
+    if !stored.excel.output_directory.trim().is_empty() {
+        excel::prepare_output_directory(&stored.excel.output_directory)?;
+    }
+    if !stored.excel.template_path.trim().is_empty() {
+        validate_excel_template(&stored.excel.template_path)?;
+    }
     let path = store.settings_path();
     let current = store.stored_settings()?;
     if stored.ui.is_none() {
@@ -1345,54 +1351,29 @@ fn resolve_ai_provider(
         .ok_or_else(|| "所选 AI 不存在或已被移除，请重新选择".to_string())
 }
 
-fn validate_excel_settings_with_overrides(
-    settings: &excel::Settings,
-    ai_settings: &ai::Settings,
-    requested_provider_id: Option<&str>,
-) -> Result<Option<ai::Provider>, String> {
-    let provider = if settings.enabled {
-        Some(
-            resolve_ai_provider(ai_settings, requested_provider_id).map_err(|error| {
-                if requested_provider_id
-                    .map(str::trim)
-                    .filter(|id| !id.is_empty())
-                    .is_some()
-                {
-                    error
-                } else {
-                    format!("启用 Excel 输出需要先配置默认 AI：{error}")
-                }
-            })?,
-        )
-    } else {
-        None
-    };
-    excel::validate_settings(settings)?;
-    if settings.enabled {
-        let template = std::path::Path::new(settings.template_path.trim());
-        if !template.is_absolute() || !template.is_file() {
-            return Err("Excel 模板不存在，请重新选择模板文件".into());
-        }
+fn validate_excel_template(path: &str) -> Result<(), String> {
+    let template = std::path::Path::new(path.trim());
+    if !template.is_absolute() || !template.is_file() {
+        return Err("请选择有效的 Excel 模板文件".into());
     }
-    Ok(provider)
-}
-
-fn validate_excel_settings(
-    settings: &excel::Settings,
-    ai_settings: &ai::Settings,
-) -> Result<(), String> {
-    validate_excel_settings_with_overrides(settings, ai_settings, None).map(|_| ())
+    Ok(())
 }
 
 #[tauri::command]
 async fn open_excel_output_directory(
     app: tauri::AppHandle,
+    output_directory: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
     ensure_store_initialized(&app, &state)?;
     let directory = with_store(&state, |store| {
         let stored = store.stored_settings()?;
-        excel::prepare_output_directory(&stored.excel.output_directory)
+        let directory = if stored.excel.output_directory.trim().is_empty() {
+            output_directory.as_deref().unwrap_or_default()
+        } else {
+            &stored.excel.output_directory
+        };
+        excel::prepare_output_directory(directory)
     })?;
     app.opener()
         .open_path(directory.to_string_lossy().into_owned(), None::<&str>)
@@ -1416,17 +1397,10 @@ fn excel_snapshot_with_overrides(
     template_path: Option<&str>,
 ) -> Result<ExcelSnapshot, String> {
     let (start, end) = excel::validate_dates(dates)?;
-    if stored.excel.output_directory.trim().is_empty() {
-        return Err("生成 Excel 报告前，请先选定输出目录".into());
-    }
-    if !stored.excel.enabled {
-        return Err("请先在 Excel 设置中启用 Excel 输出".into());
-    }
     if let Some(template_path) = template_path.map(str::trim).filter(|path| !path.is_empty()) {
         stored.excel.template_path = template_path.to_string();
     }
-    let provider = validate_excel_settings_with_overrides(&stored.excel, &stored.ai, provider_id)?
-        .ok_or_else(|| "请先在 Excel 设置中启用 Excel 输出".to_string())?;
+    let provider = resolve_ai_provider(&stored.ai, provider_id)?;
     let entries = store.list()?;
     let mut selected = dates.to_vec();
     selected.sort();
@@ -1499,6 +1473,11 @@ fn excel_request_snapshot_with_overrides(
     }
     let snapshot =
         excel_snapshot_with_overrides(store, stored, dates, provider_id, template_path)?;
+    excel::validate_settings(&snapshot.settings)?;
+    validate_excel_template(&snapshot.settings.template_path)?;
+    if snapshot.settings.prompt.trim().is_empty() {
+        return Err("请填写 Excel 填充提示词".into());
+    }
     Ok((snapshot, saved_settings))
 }
 
@@ -1512,6 +1491,9 @@ fn excel_content_snapshot_with_overrides(
 ) -> Result<ExcelSnapshot, String> {
     if let Some(prompt) = prompt {
         stored.excel.content_prompt = prompt;
+    }
+    if stored.excel.content_prompt.chars().count() > 6000 {
+        return Err("Excel 内容生成提示词最多 6000 字".into());
     }
     excel_snapshot_with_overrides(store, stored, dates, provider_id, template_path)
 }
@@ -1718,11 +1700,12 @@ async fn confirm_excel(
     runtime: State<'_, excel::Runtime>,
     store_state: State<'_, AppState>,
     preview_id: String,
+    output_directory: Option<String>,
 ) -> Result<excel::ExportResult, String> {
     ensure_store_initialized(&app, &store_state)?;
     let runtime = runtime.inner().clone();
     run_store(store_state.0.clone(), move |store| {
-        runtime.confirm(&preview_id, |provenance| {
+        runtime.confirm(&preview_id, output_directory.as_deref(), |provenance| {
             let stored = store
                 .stored_settings()
                 .map_err(|error| format!("{error}。请重新生成 Excel 预览"))?;
@@ -2630,7 +2613,6 @@ mod tests {
         };
         settings::StoredSettings {
             excel: excel::Settings {
-                enabled: true,
                 template_path: template.to_string_lossy().into_owned(),
                 output_directory: output_dir.to_string_lossy().into_owned(),
                 filename_template: excel::DEFAULT_FILENAME_TEMPLATE.into(),
@@ -2647,17 +2629,51 @@ mod tests {
     }
 
     #[test]
-    fn app_settings_save_and_excel_require_output_directory() {
+    fn default_excel_does_not_block_saving_other_settings() {
+        let (_cfg, _inst, mut store) = test_store();
+        let mut proposed = settings::StoredSettings::default();
+        proposed.appearance.scale = 120;
+        let saved = save_app_settings_at(&mut store, proposed).unwrap();
+        assert_eq!(saved.appearance.scale, 120);
+        assert_eq!(saved.excel, excel::Settings::default());
+    }
+
+    #[test]
+    fn app_settings_allow_optional_excel_paths() {
         let (_cfg, inst, mut store) = test_store();
         let mut proposed = configured_settings(inst.path());
         proposed.appearance.scale = 120;
         let saved = save_app_settings_at(&mut store, proposed).unwrap();
         assert_eq!(saved.appearance.scale, 120);
-        assert!(saved.excel.enabled);
 
         let mut missing_dir = configured_settings(inst.path());
         missing_dir.excel.output_directory.clear();
-        assert!(save_app_settings_at(&mut store, missing_dir).is_err());
+        assert!(save_app_settings_at(&mut store, missing_dir.clone()).is_ok());
+        missing_dir.excel.template_path.clear();
+        missing_dir.excel.prompt.clear();
+        assert!(save_app_settings_at(&mut store, missing_dir).is_ok());
+    }
+
+    #[test]
+    fn excel_content_needs_no_paths_and_fill_uses_a_session_template() {
+        let (_cfg, inst, store) = test_store();
+        let mut stored = configured_settings(inst.path());
+        let template = stored.excel.template_path.clone();
+        stored.excel = excel::Settings::default();
+        store.create_with_content("20261020", Format::Md, "日报正文").unwrap();
+        let dates = vec!["20261020".into()];
+        let content = excel_content_snapshot_with_overrides(
+            &store, stored.clone(), &dates, None, None, None,
+        ).unwrap();
+        assert!(content.content.contains("日报正文"));
+        assert!(excel_request_snapshot_with_overrides(
+            &store, stored.clone(), &dates, Some("填入 B2".into()), None, None,
+        ).is_err());
+        let (snapshot, saved) = excel_request_snapshot_with_overrides(
+            &store, stored, &dates, Some("填入 B2".into()), None, Some(&template),
+        ).unwrap();
+        assert_eq!(snapshot.settings.template_path, template);
+        assert_eq!(saved, excel::Settings::default());
     }
 
     #[test]
@@ -2695,7 +2711,7 @@ mod tests {
 
         // Confirm writes to the selected output directory without touching DB
         let exported = runtime
-            .confirm(&preview.id, |prov| validate_excel_confirmation(&store, stored.clone(), prov))
+            .confirm(&preview.id, None, |prov| validate_excel_confirmation(&store, stored.clone(), prov))
             .unwrap();
         assert!(std::path::Path::new(&exported.path).is_file());
     }

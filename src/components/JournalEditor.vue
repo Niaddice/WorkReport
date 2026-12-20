@@ -2,16 +2,7 @@
 import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { isTauri } from '@tauri-apps/api/core'
 import { save } from '@tauri-apps/plugin-dialog'
-import {
-  PhFileText,
-  PhCopy,
-  PhCheck,
-  PhCircleNotch,
-  PhDownloadSimple,
-  PhArrowLineDown,
-  PhSparkle,
-  PhMagicWand,
-} from '@phosphor-icons/vue'
+import { PhFileText, PhCopy, PhCheck, PhCircleNotch, PhDownloadSimple, PhGitBranch } from '@phosphor-icons/vue'
 import dayjs from 'dayjs'
 import { historyShortcut, isMacPlatform, saveShortcut } from '../lib/shortcuts'
 import { api, type Document } from '../lib/workspace'
@@ -20,7 +11,9 @@ import { aiApi, aiProviderReady } from '../lib/ai'
 import { MODULE_CONTEXT } from '../modules/context'
 import { useRegisterPanelTools, type PanelToolItem } from '../modules/panelTools'
 import { registerContextEditor } from '../lib/contextMenus'
+import AiIcon from './AiIcon.vue'
 import PreviousJournalButton from './PreviousJournalButton.vue'
+import PreviousJournalIcon from './PreviousJournalIcon.vue'
 import GitDraftPopover from './GitDraftPopover.vue'
 import PolishGenerationDialog from './PolishGenerationDialog.vue'
 import { DEFAULT_POLISH_PROMPT } from '../lib/polishPresets'
@@ -623,7 +616,7 @@ useRegisterPanelTools(() => {
     items.push({
       id: 'previous-journal',
       label: '带入上次日报',
-      icon: PhArrowLineDown,
+      icon: PreviousJournalIcon,
       disabled: props.disabled,
       hasPopup: 'dialog',
       onClick: (anchor) => void previousJournalButton.value?.open(anchor),
@@ -633,7 +626,7 @@ useRegisterPanelTools(() => {
     items.push({
       id: 'ai-polish',
       label: hasSelectedText.value ? 'AI 润色选区' : 'AI 润色全文',
-      icon: PhMagicWand,
+      icon: AiIcon,
       loading: polishing.value,
       disabled: props.disabled,
       hasPopup: 'dialog',
@@ -644,7 +637,7 @@ useRegisterPanelTools(() => {
     items.push({
       id: 'git-draft',
       label: props.generatingGitDraft ? '正在从 Git 生成…' : '从今日 Git 提交生成日报',
-      icon: PhSparkle,
+      icon: PhGitBranch,
       loading: !!props.generatingGitDraft,
       disabled: props.disabled,
       hasPopup: 'dialog',
@@ -721,7 +714,7 @@ useRegisterPanelTools(() => {
                 @click="openPolishDialog()"
               >
                 <PhCircleNotch v-if="polishing" class="spin" :size="15" aria-hidden="true" />
-                <PhMagicWand v-else :size="15" aria-hidden="true" />
+                <AiIcon v-else />
               </button>
               <button
                 v-if="document && !filePath"
@@ -737,7 +730,7 @@ useRegisterPanelTools(() => {
                 @click="onGitDraftButtonClick()"
               >
                 <PhCircleNotch v-if="generatingGitDraft" class="spin" :size="15" aria-hidden="true" />
-                <PhSparkle v-else :size="15" aria-hidden="true" />
+                <PhGitBranch v-else :size="15" aria-hidden="true" />
               </button>
               <button
                 v-if="hasContent"

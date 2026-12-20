@@ -296,7 +296,7 @@ defineExpose({ validate })
               id="database-cloud-toggle"
               type="button"
               role="switch"
-              class="excel-enable-switch"
+              class="cloud-backup-switch"
               :aria-checked="draft.cloudBackupEnabled"
               aria-labelledby="database-cloud-label"
               :disabled="formBusy"

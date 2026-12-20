@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
-import { describe, expect, it } from 'vitest'
+import { promptStyleKey } from '../src/lib/promptStyles'
+import { beforeEach, describe, expect, it } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { SUMMARY_PRESETS, getSummaryPreset, matchSummaryPreset } from '../src/lib/summaryPresets'
 import SummaryGenerationDialog from '../src/components/SummaryGenerationDialog.vue'
@@ -30,6 +31,7 @@ describe('summary presets library', () => {
 })
 
 describe('SummaryGenerationDialog presets integration', () => {
+  beforeEach(() => localStorage.removeItem(promptStyleKey('summary')))
   const defaultProps = {
     visible: true,
     configuring: true,

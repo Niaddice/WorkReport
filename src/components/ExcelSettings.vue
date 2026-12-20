@@ -2,15 +2,10 @@
 import { computed, ref, watch } from 'vue'
 import { isTauri } from '@tauri-apps/api/core'
 import { open } from '@tauri-apps/plugin-dialog'
-import { PhFileXls, PhSparkle } from '@phosphor-icons/vue'
+import { PhFileXls } from '@phosphor-icons/vue'
 import SettingHint from './SettingHint.vue'
 import { pushMessage, watchToast } from '../lib/messages'
-import {
-  cloneExcelSettings,
-  RECOMMENDED_EXCEL_CONTENT_PROMPT,
-  RECOMMENDED_EXCEL_PROMPT,
-  type ExcelSettings,
-} from '../lib/useExcel'
+import { cloneExcelSettings, type ExcelSettings } from '../lib/useExcel'
 
 const props = defineProps<{
   modelValue: ExcelSettings
@@ -23,7 +18,6 @@ const emit = defineEmits<{
   configureDirectories: []
 }>()
 const draft = computed(() => props.modelValue)
-const contentPrompt = computed(() => draft.value.contentPrompt ?? RECOMMENDED_EXCEL_CONTENT_PROMPT)
 const root = ref<HTMLElement>()
 const picking = ref(false)
 const localError = ref('')
@@ -45,20 +39,6 @@ function update(value: Partial<ExcelSettings>) {
   if (props.busy) return
   localError.value = ''
   emit('update:modelValue', cloneExcelSettings({ ...draft.value, ...value }))
-}
-
-function toggle() {
-  if (formBusy.value || (!draft.value.enabled && !props.aiReady)) return
-  update({ enabled: !draft.value.enabled })
-}
-
-function applyRecommendedPrompt() {
-  if (formBusy.value) return
-  update({ prompt: RECOMMENDED_EXCEL_PROMPT })
-}
-function applyRecommendedContentPrompt() {
-  if (formBusy.value) return
-  update({ contentPrompt: RECOMMENDED_EXCEL_CONTENT_PROMPT })
 }
 
 async function chooseTemplate() {
@@ -91,43 +71,19 @@ function validate(): boolean {
     pushMessage({ tone: 'error', text: localError.value })
     return false
   }
-  if (draft.value.enabled) {
-    if (!props.aiReady) {
-      localError.value = '请先配置并选择默认 AI。'
-      pushMessage({ tone: 'error', text: localError.value })
-      return false
-    }
-    if (!draft.value.templatePath.trim() || !/\.xlsx$/i.test(draft.value.templatePath.trim())) {
-      localError.value = '请选择一个 .xlsx 格式的 Excel 模板。'
-      pushMessage({ tone: 'error', text: localError.value })
-      return false
-    }
-    if (contentPrompt.value.length > 6000) {
-      localError.value = '内容生成提示词不能超过 6000 字。'
-      pushMessage({ tone: 'error', text: localError.value })
-      return false
-    }
-    if (!draft.value.prompt.trim()) {
-      localError.value = '请填写 Excel 填充提示词，说明如何填入模板。'
-      pushMessage({ tone: 'error', text: localError.value })
-      return false
-    }
-    if (draft.value.prompt.length > 6000) {
-      localError.value = 'Excel 填充提示词不能超过 6000 字。'
-      pushMessage({ tone: 'error', text: localError.value })
-      return false
-    }
+  const template = draft.value.templatePath.trim()
+  if (template && !/\.xlsx$/i.test(template)) {
+    localError.value = '请选择一个 .xlsx 格式的 Excel 模板。'
+  }
+  if (localError.value) {
+    pushMessage({ tone: 'error', text: localError.value })
+    return false
   }
   return true
 }
 
 function focusInvalid() {
-  const selector = localError.value.includes('内容生成提示词')
-    ? '#excel-content-prompt'
-    : localError.value.includes('填充提示词')
-      ? '#excel-output-prompt'
-      : '#excel-template'
-  root.value?.querySelector<HTMLElement>(selector)?.focus()
+  root.value?.querySelector<HTMLElement>('#excel-template')?.focus()
 }
 defineExpose({ validate, focusInvalid })
 </script>
@@ -135,34 +91,13 @@ defineExpose({ validate, focusInvalid })
 <template>
   <div ref="root" class="excel-settings">
     <div class="settings-form-grid">
-      <div class="settings-form-item">
+      <div class="settings-form-item is-full">
         <div class="settings-form-label">
-          <span id="excel-enable-label">启用 Excel 输出</span>
-          <SettingHint text="先用内容生成提示词整理日报，核对并确认正文后，再按 Excel 填充提示词填入模板并预览。" />
-        </div>
-        <div class="settings-form-control-inline">
-          <button
-            type="button"
-            class="excel-enable-switch"
-            role="switch"
-            :aria-checked="draft.enabled"
-            aria-labelledby="excel-enable-label"
-            :disabled="formBusy || (!draft.enabled && !aiReady)"
-            @click="toggle"
-          >
-            <span aria-hidden="true"></span>
-          </button>
-          <span class="field-hint">{{ draft.enabled ? '已启用' : '未启用' }}</span>
-        </div>
-      </div>
-
-      <div class="settings-form-item">
-        <div class="settings-form-label">
-          <span>前置条件</span>
+          <span>生成报告</span>
         </div>
         <div class="settings-form-control">
           <p v-if="!aiReady" class="settings-muted">
-            启用前请配置并选择默认 AI。<button type="button" class="text-action" @click="emit('configureAi')">
+            生成报告前请配置并选择默认 AI。<button type="button" class="text-action" @click="emit('configureAi')">
               前往模型配置
             </button>
           </p>
@@ -170,7 +105,7 @@ defineExpose({ validate, focusInvalid })
             {{
               draft.outputDirectory.trim()
                 ? `输出目录：${draft.outputDirectory.trim()}`
-                : '使用前请先在下方选定输出目录。'
+                : '未设置默认目录，确认输出时选择。'
             }}<button type="button" class="text-action" :disabled="formBusy" @click="emit('configureDirectories')">
               {{ draft.outputDirectory.trim() ? '调整目录与文件名' : '选择输出目录' }}
             </button>
@@ -179,98 +114,40 @@ defineExpose({ validate, focusInvalid })
       </div>
     </div>
 
-    <Transition name="settings-reveal">
-      <div v-if="draft.enabled" class="settings-reveal-shell">
-        <div class="settings-reveal-inner">
-          <div class="excel-settings-fields settings-form-grid">
-            <div class="settings-form-item is-full is-top">
-              <div class="settings-form-label">
-                <label for="excel-template">Excel 模板</label>
-                <SettingHint
-                  text="生成新文件，默认沿用模板样式，按提示词调整指定区域。需要填写的公式单元格会直接替换为 AI 结果，原模板保持不变。"
-                />
-              </div>
-              <div class="settings-form-control">
-                <div class="excel-path-control">
-                  <input
-                    id="excel-template"
-                    :value="draft.templatePath"
-                    type="text"
-                    placeholder="选择 .xlsx 模板文件"
-                    readonly
-                    :disabled="formBusy"
-                    spellcheck="false"
-                  /><button type="button" class="text-action" :disabled="formBusy" @click="chooseTemplate">
-                    <PhFileXls :size="17" aria-hidden="true" />选择模板
-                  </button>
-                </div>
-              </div>
-            </div>
-            <div class="settings-form-item is-full is-top">
-              <div class="settings-form-label">
-                <label for="excel-content-prompt">内容提示词</label>
-                <SettingHint text="第一步：说明如何归纳日报、组织报告内容。此时不填写 Excel；留空使用默认内容规则。" />
-              </div>
-              <div class="settings-form-control generation-preference excel-prompt-field excel-content-prompt-field">
-                <div class="excel-prompt-heading">
-                  <button
-                    type="button"
-                    class="text-action"
-                    aria-label="使用推荐内容生成提示词"
-                    :disabled="formBusy || contentPrompt === RECOMMENDED_EXCEL_CONTENT_PROMPT"
-                    @click="applyRecommendedContentPrompt"
-                  >
-                    <PhSparkle :size="16" aria-hidden="true" />使用推荐设置
-                  </button>
-                  <span class="preference-count">{{ contentPrompt.length }} / 6000</span>
-                </div>
-                <textarea
-                  id="excel-content-prompt"
-                  :value="contentPrompt"
-                  :disabled="formBusy"
-                  maxlength="6000"
-                  rows="4"
-                  placeholder="例如：按项目归类，整理已完成事项、成果和工时；只使用日报中已有的事实。"
-                  spellcheck="false"
-                  @input="update({ contentPrompt: ($event.target as HTMLTextAreaElement).value })"
-                ></textarea>
-              </div>
-            </div>
-            <div class="settings-form-item is-full is-top">
-              <div class="settings-form-label">
-                <label for="excel-output-prompt">填充提示词</label>
-                <SettingHint
-                  text="第二步：指定已确认内容应填入的工作表、单元格、固定字段和样式。只填写已确认的报告内容，不重新归纳日报。"
-                />
-              </div>
-              <div class="settings-form-control generation-preference excel-prompt-field excel-fill-prompt-field">
-                <div class="excel-prompt-heading">
-                  <button
-                    type="button"
-                    class="text-action"
-                    aria-label="使用推荐 Excel 填充提示词"
-                    :disabled="formBusy || draft.prompt === RECOMMENDED_EXCEL_PROMPT"
-                    @click="applyRecommendedPrompt"
-                  >
-                    <PhSparkle :size="16" aria-hidden="true" />使用推荐设置
-                  </button>
-                  <span class="preference-count">{{ draft.prompt.length }} / 6000</span>
-                </div>
-                <textarea
-                  id="excel-output-prompt"
-                  :value="draft.prompt"
-                  :disabled="formBusy"
-                  maxlength="6000"
-                  rows="5"
-                  placeholder="例如：将确认的项目明细从 A14 开始填写，日期写入 F2，保留模板其余内容和格式。"
-                  spellcheck="false"
-                  @input="update({ prompt: ($event.target as HTMLTextAreaElement).value })"
-                ></textarea>
-              </div>
-            </div>
+    <div class="excel-settings-fields settings-form-grid">
+      <div class="settings-form-item is-full is-top">
+        <div class="settings-form-label">
+          <label for="excel-template">Excel 模板</label>
+          <SettingHint
+            text="生成新文件时默认沿用模板样式。需要填写的公式单元格会直接替换为 AI 结果，原模板保持不变。"
+          />
+        </div>
+        <div class="settings-form-control">
+          <div class="excel-path-control">
+            <input
+              id="excel-template"
+              :value="draft.templatePath"
+              type="text"
+              placeholder="可选，填充时可选择 .xlsx 模板"
+              readonly
+              :disabled="formBusy"
+              spellcheck="false"
+            /><button type="button" class="text-action" :disabled="formBusy" @click="chooseTemplate">
+              <PhFileXls :size="17" aria-hidden="true" />选择模板
+            </button>
+            <button
+              v-if="draft.templatePath"
+              type="button"
+              class="text-action"
+              :disabled="formBusy"
+              aria-label="清除默认 Excel 模板"
+              @click="update({ templatePath: '' })"
+            >
+              清除
+            </button>
           </div>
         </div>
       </div>
-    </Transition>
+    </div>
   </div>
 </template>

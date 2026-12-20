@@ -1,11 +1,18 @@
 // @vitest-environment happy-dom
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { promptStyleKey } from '../src/lib/promptStyles'
 import { mount, type VueWrapper } from '@vue/test-utils'
 import ExcelPreviewDialog from '../src/components/ExcelPreviewDialog.vue'
 import type { ExcelPreview } from '../src/lib/useExcel'
 
 const wrappers: VueWrapper[] = []
-afterEach(() => wrappers.splice(0).forEach((wrapper) => wrapper.unmount()))
+afterEach(() => {
+  wrappers.splice(0).forEach((wrapper) => wrapper.unmount())
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+  localStorage.removeItem(promptStyleKey('excel-content'))
+  localStorage.removeItem(promptStyleKey('excel-fill'))
+})
 
 function dialog(overrides: Record<string, unknown> = {}) {
   const wrapper = mount(ExcelPreviewDialog, {
@@ -141,7 +148,7 @@ describe('Excel two-step generation dialog', () => {
     expect(wrapper.emitted('configure-ai')).toHaveLength(2)
   })
 
-  it('requires popover confirmation when prompt edited, generating, or reviewing content, and returns to edit on preview back', async () => {
+  it('requires popover confirmation when autosave fails, generating, or reviewing content, and returns to edit on preview back', async () => {
     const wrapper = dialog({ inline: false })
     const el = document.querySelector<HTMLDialogElement>('#excel-generation-dialog')!
     expect(el).not.toBeNull()
@@ -154,8 +161,17 @@ describe('Excel two-step generation dialog', () => {
     el.querySelector<HTMLButtonElement>('.excel-generation-actions .dialog-button-secondary')!.click()
     expect(wrapper.emitted('close')).toHaveLength(1)
 
-    // Edited contentPrompt requires popover confirmation on header close
-    await wrapper.setProps({ contentPrompt: '调整后的内容提示词' })
+    // 保存失败时应保留关闭确认，避免丢失尚未写入本机的提示词。
+    vi.stubGlobal('localStorage', {
+      getItem: () => null,
+      setItem() {
+        throw new Error('quota')
+      },
+    })
+    const field = el.querySelector<HTMLTextAreaElement>('#excel-session-content-prompt')!
+    field.value = '调整后的内容提示词'
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+    await wrapper.vm.$nextTick()
     el.querySelector<HTMLButtonElement>('[aria-label="关闭 Excel报告"]')!.click()
     await wrapper.vm.$nextTick()
     expect(wrapper.emitted('close')).toHaveLength(1)

@@ -1354,9 +1354,7 @@ async function testConnection(provider: AiProvider) {
               </TransitionGroup>
               <div class="ai-settings-footer">
                 <span
-                  >默认 AI 就绪：{{
-                    aiReady ? '是' : '否'
-                  }}。日报润色提示词在「编辑」模块设置中调整，框选总结提示词在「总结」模块设置中调整。</span
+                  >默认 AI 就绪：{{ aiReady ? '是' : '否' }}。润色和总结提示词可在各自的 AI 生成窗口中按风格调整。</span
                 >
               </div>
             </section>

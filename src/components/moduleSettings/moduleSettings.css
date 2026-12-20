@@ -287,10 +287,6 @@
 .module-settings-body .module-settings-section + .module-settings-section {
   border-top: 1px solid var(--skin-border);
 }
-.module-settings-body .summary-excel-settings > .module-settings-section:first-child {
-  padding-top: 30px;
-  border-top: 1px solid var(--skin-border);
-}
 .module-settings-section > .settings-section-heading {
   display: flex;
   align-items: center;
@@ -372,8 +368,7 @@
     .excel-path-field label,
     .excel-path-field > label,
     .generation-preference > label,
-    .git-field > span:first-child,
-    .excel-prompt-heading > label
+    .git-field > span:first-child
   ) {
   color: var(--skin-text-body);
   font-size: var(--text-body);
@@ -437,27 +432,6 @@
   border: 1px solid var(--skin-border);
   background: var(--skin-surface);
 }
-.module-settings-ai-status {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 4px 8px;
-  min-width: 0;
-  padding: 6px 10px;
-  border: 1px solid var(--skin-border);
-  border-radius: 6px;
-  background: var(--skin-surface);
-  color: var(--skin-text-muted);
-  font-size: var(--text-small);
-}
-.module-settings-ai-status > span {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.module-settings-ai-status.is-ready > span {
-  color: var(--skin-text-body);
-}
 .module-settings-body .holiday-sync-controls {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -490,28 +464,11 @@
   padding-block: 8px;
   font-size: var(--text-small);
 }
-.module-settings-body .excel-enable-row {
-  gap: 10px;
-  padding: 8px 10px;
-  border: 1px solid var(--skin-border);
-  border-radius: 7px;
-  background: var(--skin-surface);
-}
-.module-settings-body .excel-enable-copy h3 {
-  font-size: var(--text-body);
-}
-.module-settings-body .excel-enable-copy p {
-  font-size: var(--text-small);
-  line-height: 1.55;
-}
-.module-settings-body .excel-settings > .field-hint {
-  margin-top: 8px;
-}
 .module-settings-body .excel-settings-fields {
   gap: 10px;
   padding-top: 12px;
 }
-.module-settings-body :is(.excel-prompt-heading, .git-repositories-heading) {
+.module-settings-body .git-repositories-heading {
   flex-wrap: wrap;
   gap: 4px 8px;
 }
@@ -554,15 +511,6 @@
 }
 .module-settings-status.has-changes p {
   color: var(--skin-accent);
-}
-.module-settings-footer .module-settings-confirm {
-  flex: 1 1 100%;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-}
-.module-settings-confirm span {
-  flex: 1 1 180px;
-  line-height: 1.6;
 }
 .module-settings-actions > button {
   min-width: 60px;

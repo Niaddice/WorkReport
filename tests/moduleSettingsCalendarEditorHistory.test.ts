@@ -1,14 +1,13 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { computed, nextTick, ref, type App, type Component } from 'vue'
+import { computed, ref, type App, type Component } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import CalendarModuleSettings from '../src/components/moduleSettings/CalendarModuleSettings.vue'
-import EditorModuleSettings from '../src/components/moduleSettings/EditorModuleSettings.vue'
 import { cloneDatabaseSettings, DEFAULT_DATABASE_SETTINGS } from '../src/lib/database'
 import { emptyHolidayState, type HolidayState } from '../src/lib/holidays'
 import { cloneAppSettings, type AppSettings } from '../src/lib/settingsDraft'
 import { cloneGitSettings } from '../src/lib/useGit'
-import { clearMessages, messages } from '../src/lib/messages'
+import { clearMessages } from '../src/lib/messages'
 import { MODULE_SETTINGS_CONTEXT, type ModuleSettingsContext } from '../src/modules/settingsContext'
 
 const wrappers: { unmount(): void }[] = []
@@ -33,7 +32,6 @@ function bundle(): AppSettings {
     appearance: { scale: 100, rail: 'right' },
     ai: { providers: [], defaultProviderId: null, generationPreference: '', summaryPrompt: '' },
     excel: {
-      enabled: false,
       templatePath: '',
       prompt: '',
       outputDirectory: '',
@@ -112,70 +110,5 @@ describe('日历模块设置', () => {
     expect(syncHolidays).toHaveBeenCalledTimes(1)
     expect(syncHolidays).toHaveBeenCalledWith(2026)
     expect(wrapper.vm.validate()).toBe(true)
-  })
-})
-
-describe('编辑模块设置', () => {
-  it('编辑润色提示词写回草稿，不再提供格式选择', async () => {
-    const { context, draft } = createContext()
-    const wrapper = mountWithContext(EditorModuleSettings, context)
-    await flushPromises()
-    expect(wrapper.find('input[name="default-entry-format"]').exists()).toBe(false)
-    await wrapper.get('#polish-prompt').setValue('简洁客观，突出下一步计划。')
-    expect(draft.value.ai.generationPreference).toBe('简洁客观，突出下一步计划。')
-  })
-
-  it('提示词超过 2000 字时校验失败并展示错误', async () => {
-    const { context, draft } = createContext()
-    const wrapper = mountWithContext(EditorModuleSettings, context)
-    await flushPromises()
-    draft.value.ai.generationPreference = '字'.repeat(2001)
-    await nextTick()
-    expect(messages.value.some((m) => m.tone === 'error' && m.text.includes('日报润色提示词不能超过 2000 字。'))).toBe(
-      true,
-    )
-    expect(wrapper.vm.validate()).toBe(false)
-  })
-
-  it('未配置默认 AI 时提供前往模型配置的入口', async () => {
-    const { context, openGlobalSettings } = createContext()
-    const wrapper = mountWithContext(EditorModuleSettings, context)
-    await flushPromises()
-    expect(wrapper.text()).toContain('尚未配置默认 AI')
-    const configureButton = wrapper.findAll('button').find((button) => button.text() === '前往模型配置')
-    expect(configureButton).toBeDefined()
-    await configureButton!.trigger('click')
-    expect(openGlobalSettings).toHaveBeenCalledWith('ai')
-  })
-
-  it('已选择默认 AI 时展示其名称', async () => {
-    const { context, draft } = createContext()
-    draft.value.ai.providers = [
-      {
-        id: 'main',
-        name: 'DeepSeek',
-        kind: 'http',
-        executable: '',
-        model: 'deepseek-chat',
-        baseUrl: 'https://example.test/v1',
-        apiKey: '',
-      },
-    ]
-    draft.value.ai.defaultProviderId = 'main'
-    const wrapper = mountWithContext(EditorModuleSettings, context)
-    await flushPromises()
-    expect(wrapper.text()).toContain('使用默认 AI：DeepSeek')
-  })
-
-  it('只提供日报润色设置，不再提供格式选择或每日预设骨架', async () => {
-    const { context } = createContext()
-    const wrapper = mountWithContext(EditorModuleSettings, context)
-    await flushPromises()
-
-    expect(wrapper.findAll('.settings-section-heading h3').map((heading) => heading.text())).toEqual(['日报润色'])
-    expect(wrapper.find('#editor-skeleton-title').exists()).toBe(false)
-    expect(wrapper.find('input[name="editor-default-template"]').exists()).toBe(false)
-    expect(wrapper.find('.skeleton-switch-input').exists()).toBe(false)
-    expect(wrapper.find('#custom-template-input').exists()).toBe(false)
   })
 })

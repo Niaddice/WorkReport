@@ -11,6 +11,7 @@ import {
   PhX,
 } from '@phosphor-icons/vue'
 import AppSelect from './AppSelect.vue'
+import PromptStyleEditor from './PromptStyleEditor.vue'
 import CloseConfirmPopover from './CloseConfirmPopover.vue'
 import { createDialogMotion } from '../lib/dialogMotion'
 import type { SelectOption } from '../lib/select'
@@ -79,10 +80,10 @@ const isGenerating = computed(() => Boolean(props.preparing || props.generatingC
 const sessionGenerated = ref(
   Boolean((props.reviewingContent && props.content?.trim()) || props.preview || displayed.value),
 )
-const promptModified = computed(
-  () => (props.prompt ?? '') !== initialPrompt.value || (props.contentPrompt ?? '') !== initialContentPrompt.value,
-)
-const needsCloseConfirm = computed(() => isGenerating.value || sessionGenerated.value || promptModified.value)
+const contentSaveFailed = ref(false)
+const fillSaveFailed = ref(false)
+const saveFailed = computed(() => contentSaveFailed.value || fillSaveFailed.value)
+const needsCloseConfirm = computed(() => isGenerating.value || sessionGenerated.value || saveFailed.value)
 const closeConfirmCopy = computed(() => {
   if (isGenerating.value) {
     return props.generatingContent
@@ -99,11 +100,11 @@ const closeConfirmCopy = computed(() => {
           confirmLabel: '停止并关闭',
         }
   }
-  if (sessionGenerated.value && promptModified.value) {
+  if (sessionGenerated.value && saveFailed.value) {
     return {
       title: '确认关闭 Excel报告？',
-      description: '本次内容或预览尚未输出，关闭后临时提示词调整与生成结果将不会保留。',
-      cancelLabel: '继续留在弹窗',
+      description: '报告尚未输出，部分风格也未能保存到本机。请先复制需要保留的提示词。',
+      cancelLabel: '继续编辑',
       confirmLabel: '确认关闭',
     }
   }
@@ -117,7 +118,7 @@ const closeConfirmCopy = computed(() => {
   }
   return {
     title: '放弃提示词调整并关闭？',
-    description: '当前已调整本次提示词，关闭后修改将不会保留。',
+    description: '风格修改未能保存到本机。请先复制需要保留的提示词。',
     cancelLabel: '继续编辑',
     confirmLabel: '确认关闭',
   }
@@ -145,13 +146,8 @@ const step = computed(() =>
 )
 const steps = computed(() => (twoStep.value ? ['生成内容', '填充 Excel'] : ['确认生成', 'AI 处理', '预览导出']))
 const activePrompt = computed(() => (twoStep.value && props.configuring ? props.contentPrompt : props.prompt))
-const promptError = computed(() =>
-  (activePrompt.value?.length ?? 0) > 6000
-    ? '提示词不能超过 6000 字。'
-    : (!twoStep.value || !props.configuring) && !activePrompt.value?.trim()
-      ? '请填写 Excel 填充提示词。'
-      : '',
-)
+const promptError = computed(() => ((activePrompt.value?.length ?? 0) > 6000 ? '提示词不能超过 6000 字。' : ''))
+const missingFillPrompt = computed(() => (!twoStep.value || !props.configuring) && !activePrompt.value?.trim())
 const contentError = computed(() =>
   !props.content?.trim()
     ? '请保留需要填入 Excel 的报告内容。'
@@ -204,6 +200,8 @@ watch(
   () => props.visible,
   (visible) => {
     if (visible) {
+      fillSaveFailed.value = false
+      contentSaveFailed.value = false
       initialPrompt.value = props.prompt ?? ''
       initialContentPrompt.value = props.contentPrompt ?? ''
       sessionGenerated.value = Boolean(
@@ -471,48 +469,22 @@ function styleText(style: ExcelPreviewStyle): string {
               :disabled="preparing || exporting"
               @update:model-value="emit('update:templatePath', $event)"
             />
-            <strong v-else :title="activeTemplateLabel">{{ activeTemplateLabel || '尚未选择' }}</strong>
+            <strong v-else :title="activeTemplateLabel">{{ activeTemplateLabel || '可在填充时选择' }}</strong>
           </div>
         </div>
-        <div class="excel-generation-editor">
-          <div class="excel-generation-editor-heading">
-            <label :for="twoStep ? 'excel-session-content-prompt' : 'excel-session-prompt'">{{
-              twoStep ? '内容生成提示词' : '本次生成提示词'
-            }}</label
-            ><span>仅本次有效</span>
-          </div>
-          <textarea
-            :id="twoStep ? 'excel-session-content-prompt' : 'excel-session-prompt'"
-            :value="activePrompt"
-            maxlength="6000"
-            spellcheck="false"
-            aria-describedby="excel-session-prompt-hint"
-            :aria-invalid="!!promptError || undefined"
-            :placeholder="
-              twoStep
-                ? '说明如何归纳日报、组织报告正文；留空使用默认规则…'
-                : '输入本次报告的整理方式、填写位置和格式要求…'
-            "
-            @input="
-              twoStep
-                ? emit('update:contentPrompt', ($event.target as HTMLTextAreaElement).value)
-                : emit('update:prompt', ($event.target as HTMLTextAreaElement).value)
-            "
-          />
-          <div class="excel-generation-editor-hint">
-            <p id="excel-session-prompt-hint">
-              {{
-                twoStep
-                  ? '只决定报告写什么，不包含单元格和格式规则；留空使用默认内容规则。修改仅本次有效。'
-                  : '修改仅用于本次生成，不会同步到模块设置；关闭后恢复 Excel 设置中的提示词。'
-              }}
-            </p>
-            <span>{{ activePrompt?.length ?? 0 }} / 6000</span>
-          </div>
-        </div>
+        <PromptStyleEditor
+          v-if="visible"
+          class="excel-generation-editor"
+          :kind="twoStep ? 'excel-content' : 'excel-fill'"
+          configuring
+          :prompt="activePrompt ?? ''"
+          :default-prompt="twoStep ? initialContentPrompt : initialPrompt"
+          @update:prompt="twoStep ? emit('update:contentPrompt', $event) : emit('update:prompt', $event)"
+          @save-error="twoStep ? (contentSaveFailed = $event) : (fillSaveFailed = $event)"
+        />
         <footer class="excel-generation-actions">
           <div class="excel-preview-directory" :title="outputDirectory">
-            <PhFolderOpen :size="15" aria-hidden="true" /><span>{{ outputDirectory }}</span>
+            <PhFolderOpen :size="15" aria-hidden="true" /><span>{{ outputDirectory || '确认输出时选择目录' }}</span>
           </div>
           <div class="ai-dialog-confirm-actions">
             <div ref="footerCloseAnchor" class="summary-close-anchor">
@@ -541,7 +513,7 @@ function styleText(style: ExcelPreviewStyle): string {
             </div>
             <md-filled-button
               class="dialog-button dialog-button-primary excel-start-generation"
-              :disabled="!!blockedReason || !!promptError || preparing || exporting"
+              :disabled="!!blockedReason || !!promptError || missingFillPrompt || preparing || exporting"
               @click="emit('generate')"
               >{{ twoStep ? '生成报告内容' : '确认并生成' }}</md-filled-button
             >
@@ -569,25 +541,16 @@ function styleText(style: ExcelPreviewStyle): string {
               <span>{{ content?.length ?? 0 }} 字</span>
             </div>
           </section>
-          <section class="excel-generation-editor">
-            <div class="excel-generation-editor-heading">
-              <label for="excel-session-prompt">Excel 填充提示词</label><span>仅本次有效</span>
-            </div>
-            <textarea
-              id="excel-session-prompt"
-              :value="prompt"
-              maxlength="6000"
-              spellcheck="false"
-              aria-describedby="excel-fill-prompt-hint"
-              :aria-invalid="!!promptError || undefined"
-              placeholder="说明填写的工作表、单元格、固定字段及样式…"
-              @input="emit('update:prompt', ($event.target as HTMLTextAreaElement).value)"
-            />
-            <div class="excel-generation-editor-hint">
-              <p id="excel-fill-prompt-hint">只决定已确认内容怎么填入模板，不重新生成报告正文。</p>
-              <span>{{ prompt?.length ?? 0 }} / 6000</span>
-            </div>
-          </section>
+          <PromptStyleEditor
+            v-if="visible"
+            class="excel-generation-editor"
+            kind="excel-fill"
+            configuring
+            :prompt="prompt ?? ''"
+            :default-prompt="initialPrompt"
+            @update:prompt="emit('update:prompt', $event)"
+            @save-error="fillSaveFailed = $event"
+          />
           <div class="excel-fill-template">
             <div class="excel-fill-template-item">
               <PhMicrosoftExcelLogo :size="16" aria-hidden="true" /><span>填充模板</span>
@@ -602,7 +565,7 @@ function styleText(style: ExcelPreviewStyle): string {
                 :disabled="preparing || exporting"
                 @update:model-value="emit('update:templatePath', $event)"
               />
-              <strong v-else :title="activeTemplateLabel">{{ activeTemplateLabel || '尚未选择模板' }}</strong>
+              <strong v-else :title="activeTemplateLabel">{{ activeTemplateLabel || '填充时选择模板' }}</strong>
               <button
                 type="button"
                 class="text-action ai-overview-action excel-overview-action"
@@ -680,9 +643,11 @@ function styleText(style: ExcelPreviewStyle): string {
             </div>
             <md-filled-button
               class="dialog-button dialog-button-primary excel-confirm-content"
-              :disabled="!!blockedReason || !!contentError || !!promptError || preparing || exporting"
+              :disabled="
+                !!blockedReason || !!contentError || !!promptError || missingFillPrompt || preparing || exporting
+              "
               @click="emit('fill')"
-              >确认内容并填充 Excel</md-filled-button
+              >{{ activeTemplateLabel ? '确认内容并填充 Excel' : '选择模板并填充 Excel' }}</md-filled-button
             >
           </div>
         </footer>
@@ -717,7 +682,7 @@ function styleText(style: ExcelPreviewStyle): string {
         </div>
         <footer class="excel-generation-actions">
           <div v-if="outputDirectory" class="excel-preview-directory" :title="outputDirectory">
-            <PhFolderOpen :size="15" aria-hidden="true" /><span>{{ outputDirectory }}</span>
+            <PhFolderOpen :size="15" aria-hidden="true" /><span>{{ outputDirectory || '确认输出时选择目录' }}</span>
           </div>
           <div class="ai-dialog-confirm-actions">
             <div ref="footerCloseAnchor" class="summary-close-anchor">
@@ -829,7 +794,9 @@ function styleText(style: ExcelPreviewStyle): string {
         </div>
         <footer class="ai-dialog-actions excel-preview-actions">
           <div class="excel-preview-directory" :title="displayed.outputDirectory">
-            <PhFolderOpen :size="15" aria-hidden="true" /><span>{{ displayed.outputDirectory }}</span>
+            <PhFolderOpen :size="15" aria-hidden="true" /><span>{{
+              displayed.outputDirectory || '确认输出时选择目录'
+            }}</span>
           </div>
           <div class="ai-dialog-confirm-actions">
             <button type="button" class="text-action" :disabled="exporting" @click="emit('regenerate')">

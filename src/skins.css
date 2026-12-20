@@ -2,6 +2,7 @@
    默认根主题即 Islands Light，Islands Dark 作为标准暗色对照，其他皮肤同步映射至相同语义变量。 */
 :root {
   color-scheme: light;
+  --module-help-shadow: 0 12px 32px #172a462e, 0 2px 8px #172a461a;
   --skin-canvas: #ebecf0;
   --skin-surface: #ffffff;
   --skin-subtle: #f2f3f5;
@@ -494,6 +495,9 @@
   :is(dialog:not(.is-inline), .app-select-menu, .app-context-menu, .module-help-popover) {
   background: var(--glass-overlay);
   border: 0;
+}
+:root:is([data-skin='frosted-glass'], [data-skin='frosted-glass-dark'])
+  :is(dialog:not(.is-inline), .app-select-menu, .app-context-menu) {
   box-shadow: 0 18px 56px #0000002e;
 }
 /* 原生 dialog 由 ::backdrop 提供背景模糊，保留内部 fixed 菜单的视口定位。 */
@@ -812,4 +816,5 @@
 :root[data-skin='apple-dark'],
 :root[data-skin='frosted-glass-dark'] {
   --dialog-backdrop-color: rgba(0, 0, 0, 0.58);
+  --module-help-shadow: 0 12px 32px #00000066, 0 2px 8px #00000040;
 }

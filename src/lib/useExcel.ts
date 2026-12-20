@@ -1,17 +1,17 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { ref } from 'vue'
+import { open } from '@tauri-apps/plugin-dialog'
 import type { ExcelSheetPreviewData } from './excelPreview'
 
 export const DEFAULT_EXCEL_FILENAME_TEMPLATE = '总结_{startDate}-{endDate}_{date}_{time}'
 
 export interface ExcelSettings {
-  enabled: boolean
   templatePath: string
   outputDirectory: string
   filenameTemplate?: string
-  /** 日报整理规则；旧配置缺失时使用默认内容生成规则。 */
+  /** 兼容旧版内容提示词，供生成窗口初始化内容风格。 */
   contentPrompt?: string
-  /** 已确认正文如何填入工作簿；保留旧字段以兼容已有设置。 */
+  /** 兼容旧版填充提示词，供生成窗口初始化填充风格。 */
   prompt: string
 }
 export interface ExcelExportResult {
@@ -51,7 +51,6 @@ export const RECOMMENDED_EXCEL_PROMPT = `1、F2填写框选区域的最后日期
 5、B11为任务数量
 6、第14行开始的单元格格式使用黑色边框，多个子任务内容换行显示`
 export const DEFAULT_EXCEL_SETTINGS: ExcelSettings = {
-  enabled: false,
   templatePath: '',
   outputDirectory: '',
   filenameTemplate: DEFAULT_EXCEL_FILENAME_TEMPLATE,
@@ -109,7 +108,6 @@ export function rememberExcelTemplate(path: string, current: string[] = []): str
 
 export function cloneExcelSettings(value: ExcelSettings): ExcelSettings {
   return {
-    enabled: value.enabled,
     templatePath: value.templatePath ?? '',
     outputDirectory: value.outputDirectory ?? '',
     filenameTemplate: value.filenameTemplate ?? DEFAULT_EXCEL_FILENAME_TEMPLATE,
@@ -140,10 +138,9 @@ function readPreviewSettings(): ExcelSettings {
   if (!saved) return cloneExcelSettings(DEFAULT_EXCEL_SETTINGS)
   try {
     const value: unknown = JSON.parse(saved)
-    if (value && typeof value === 'object' && 'enabled' in value && typeof value.enabled === 'boolean')
-      return cloneExcelSettings(value as ExcelSettings)
+    if (value && typeof value === 'object' && !Array.isArray(value)) return cloneExcelSettings(value as ExcelSettings)
   } catch {
-    /* A preview with invalid local preferences starts disabled. */
+    /* A preview with invalid local preferences uses the defaults. */
   }
   return cloneExcelSettings(DEFAULT_EXCEL_SETTINGS)
 }
@@ -160,6 +157,7 @@ export function useExcel() {
   const preview = ref<ExcelPreview | null>(null)
   const previewPrompt = ref('')
   const result = ref<ExcelExportResult | null>(null)
+  const lastOutputDirectory = ref('')
   const exportError = ref('')
   let loadTask: Promise<boolean> | undefined
   let scope = 0
@@ -249,6 +247,7 @@ export function useExcel() {
     scope++
     clearExport()
     loadTask = undefined
+    lastOutputDirectory.value = ''
     settings.value = cloneExcelSettings(DEFAULT_EXCEL_SETTINGS)
     error.value = ''
     return load()
@@ -291,14 +290,6 @@ export function useExcel() {
         return false
       }
       if (!current()) return false
-      if (!settings.value.outputDirectory.trim()) {
-        exportError.value = '生成 Excel 报告前，请先选定输出目录。'
-        return false
-      }
-      if (!settings.value.enabled) {
-        exportError.value = '请先在 Excel 设置中启用输出。'
-        return false
-      }
       contentPrompt.value = prompt ?? settings.value.contentPrompt ?? RECOMMENDED_EXCEL_CONTENT_PROMPT
       const value = await invoke<string>('generate_excel_content', {
         dates: selection,
@@ -371,12 +362,8 @@ export function useExcel() {
         return false
       }
       if (!current()) return false
-      if (!settings.value.outputDirectory.trim()) {
-        exportError.value = '生成 Excel 报告前，请先选定输出目录。'
-        return false
-      }
-      if (!settings.value.enabled) {
-        exportError.value = '请先在 Excel 设置中启用输出。'
+      if (!templatePath && !settings.value.templatePath.trim()) {
+        exportError.value = '填充前请选择 Excel 模板。'
         return false
       }
       previewPrompt.value = prompt ?? settings.value.prompt
@@ -425,8 +412,23 @@ export function useExcel() {
     result.value = null
     exportError.value = ''
     try {
-      const value = await invoke<ExcelExportResult>('confirm_excel', { previewId: approved.id })
+      let outputDirectory: string | undefined
+      if (!approved.outputDirectory.trim()) {
+        const selected = await open({
+          title: '选择本次 Excel 报告的输出目录',
+          directory: true,
+          multiple: false,
+          defaultPath: lastOutputDirectory.value || undefined,
+        })
+        if (!current() || typeof selected !== 'string' || !selected.trim()) return false
+        outputDirectory = selected
+      }
+      const value = await invoke<ExcelExportResult>('confirm_excel', {
+        previewId: approved.id,
+        ...(outputDirectory ? { outputDirectory } : {}),
+      })
       if (!current()) return false
+      lastOutputDirectory.value = outputDirectory ?? approved.outputDirectory
       result.value = value
       preview.value = null
       previewPrompt.value = ''
@@ -464,6 +466,7 @@ export function useExcel() {
     generateContent,
     prepareSelection,
     confirmPreview,
+    lastOutputDirectory,
     discardPreview,
     discardWorkbookPreview,
     cancel,

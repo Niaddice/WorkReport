@@ -81,6 +81,7 @@ const sessionProviderOverride = computed(() => {
   if (!id || id === defaultProvider.value?.id) return undefined
   return id
 })
+const pickingTemplate = ref(false)
 const recentTemplates = ref<string[]>(loadRecentExcelTemplates())
 const generationTemplatePath = ref(settings.value.templatePath.trim())
 watch(
@@ -171,10 +172,7 @@ watch(result, (value) => {
 
 const dialogBlockedReason = computed(() => {
   const activeDates = generationDates.value.length ? generationDates.value : dates.value
-  if (!settings.value.outputDirectory.trim()) return '使用前请先选定 Excel 输出目录。'
   if (!validExcelDates(activeDates)) return '请选择有效的日期或日期范围。'
-  if (!settings.value.enabled) return '请先在 Excel 设置中启用输出。'
-  if (!effectiveTemplatePath.value) return '请先选择 Excel 模板。'
   if (!selectedProvider.value) return '请先在设置中配置并选择可用 AI。'
   return ''
 })
@@ -215,7 +213,7 @@ function configureAi() {
   actions.openAiSettings()
 }
 async function pickTemplate() {
-  if (generationBusy.value || exporting.value) return
+  if (generationBusy.value || exporting.value || pickingTemplate.value) return
   actionError.value = ''
   exportError.value = ''
   if (!isTauri()) {
@@ -223,21 +221,26 @@ async function pickTemplate() {
     pushMessage({ tone: 'error', text: actionError.value })
     return
   }
-  const selected = await open({
-    title: '选择 Excel 输出模板',
-    multiple: false,
-    directory: false,
-    filters: [{ name: 'Excel 工作簿', extensions: ['xlsx'] }],
-  })
-  if (typeof selected !== 'string') return
-  const path = selected.trim()
-  if (!/\.xlsx$/i.test(path)) {
-    actionError.value = '请选择 .xlsx 格式的 Excel 模板文件。'
-    pushMessage({ tone: 'error', text: actionError.value })
-    return
+  const revision = generationRevision
+  pickingTemplate.value = true
+  try {
+    const selected = await open({
+      title: '选择 Excel 输出模板',
+      multiple: false,
+      directory: false,
+      filters: [{ name: 'Excel 工作簿', extensions: ['xlsx'] }],
+    })
+    if (revision !== generationRevision || typeof selected !== 'string') return
+    if (!/\.xlsx$/i.test(selected.trim())) {
+      actionError.value = '请选择 .xlsx 格式的 Excel 模板文件。'
+      return
+    }
+    updateSessionTemplatePath(selected)
+  } catch (cause) {
+    if (revision === generationRevision) actionError.value = `选择模板失败：${String(cause)}`
+  } finally {
+    pickingTemplate.value = false
   }
-  generationTemplatePath.value = path
-  recentTemplates.value = rememberExcelTemplate(path, recentTemplates.value)
 }
 function updateSessionTemplatePath(value: string) {
   const path = value.trim()
@@ -297,6 +300,10 @@ async function prepare() {
     generationPrompt.value.length > 6000
   )
     return
+  if (!effectiveTemplatePath.value) {
+    await pickTemplate()
+    if (!effectiveTemplatePath.value || !reviewingContent.value) return
+  }
   const revision = ++generationRevision
   actionError.value = ''
   generationOpen.value = true
@@ -364,7 +371,7 @@ const tools = computed(() => [
     label: '打开输出目录',
     icon: PhFolderOpen,
     loading: directoryOpening.value,
-    disabled: directoryOpening.value,
+    disabled: directoryOpening.value || (!generationDirectory.value && !excel.lastOutputDirectory?.value),
     onClick: () => void openDirectory(),
   },
   {

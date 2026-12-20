@@ -125,7 +125,6 @@ export function useAi() {
   let summaryRequestId = ''
   let summaryContent = ''
   let summaryDirectContent = ''
-  let summaryOrganizedContent = ''
   let settingsScope = 0
   let pendingLoad: Promise<boolean> | undefined
   let summaryProgressTimer: ReturnType<typeof setInterval> | undefined
@@ -279,27 +278,10 @@ export function useAi() {
     summaryError.value = ''
     summaryResult.value = summaryDirectContent
   }
-  function organizedDirectSummary() {
-    if (!summaryVisible.value || summaryGenerating.value) return
-    const content = summaryOrganizedContent.trim() ? summaryOrganizedContent : summaryDirectContent
-    if (!content.trim()) {
-      summaryMode.value = 'direct'
-      summaryError.value = '所选日期没有可归纳整理的日报内容'
-      return
-    }
-    summaryMode.value = 'direct'
-    summaryError.value = ''
-    summaryResult.value = content
-  }
-  function openSummary(
-    contents: { ai: string; direct: string; organized?: string },
-    dates: string[],
-    scopeDates: string[] = dates,
-  ) {
+  function openSummary(contents: { ai: string; direct: string }, dates: string[], scopeDates: string[] = dates) {
     cancelSummary()
     summaryContent = contents.ai
     summaryDirectContent = contents.direct
-    summaryOrganizedContent = contents.organized ?? contents.direct
     summaryDates.value = [...dates].sort()
     summaryScopeDates.value = [...new Set(scopeDates)].sort()
     summaryResult.value = ''
@@ -341,7 +323,6 @@ export function useAi() {
     generateSummary,
     acceptSummaryPreview,
     directSummary,
-    organizedDirectSummary,
     openSummary,
     closeSummary,
     cancelSummary,

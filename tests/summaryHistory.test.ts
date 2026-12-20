@@ -66,7 +66,6 @@ function createContext(overrides: Partial<ModuleContext> = {}): ModuleContext {
     } as unknown as ModuleContext['summaryOutput'],
     git: {} as ModuleContext['git'],
     summarySelectionDates: ref(['20261122']),
-    excelBlockedReason: computed(() => ''),
     now: ref(dayjs('2026-11-22')),
     today: computed(() => '20261122'),
     canRestore: computed(() => false),
@@ -244,7 +243,7 @@ describe('Summary module title bar history & storage warning', () => {
     )
   })
 
-  it('highlights leftmost save icon in blue when unsaved, saves on click, and triggers direct organized summary', async () => {
+  it('highlights leftmost save icon in blue when unsaved, saves on click, and omits the removed direct summary action', async () => {
     const savedRecords: SummaryRecord[] = []
     invoke.mockImplementation(async (command: string, args?: { record?: SummaryRecord }) => {
       if (command === 'list_summaries') return [...savedRecords]
@@ -259,11 +258,6 @@ describe('Summary module title bar history & storage warning', () => {
     })
 
     const ctx = createContext()
-    ctx.actions.organizedDirectSummary = vi.fn(() => {
-      ctx.ai.summaryMode.value = 'direct'
-      ctx.ai.summaryResult.value = '一、已完成与重点工作\n1. 自动归纳结果'
-    })
-
     const wrapper = mount(
       {
         components: { ModulePanel, SummaryModule },
@@ -296,21 +290,12 @@ describe('Summary module title bar history & storage warning', () => {
     expect(saveIcon.classes()).not.toContain('is-highlight')
     expect(saveIcon.attributes('disabled')).toBeDefined()
 
-    // 通过功能菜单触发“直接总结（自动归纳）”且不调用 AI
     await wrapper.get('.module-tools-button').trigger('click')
     await flushPromises()
-    const directItem = Array.from(document.body.querySelectorAll<HTMLButtonElement>('.module-tools-option')).find((b) =>
-      b.textContent?.includes('直接总结'),
-    )!
-    directItem.click()
-    await flushPromises()
-
-    expect(ctx.actions.organizedDirectSummary).toHaveBeenCalledTimes(1)
+    const menu = document.body.querySelector('.module-tools-menu')
+    expect(menu?.textContent).toContain('AI 总结')
+    expect(menu?.textContent).not.toContain('直接总结')
     expect(ctx.actions.generateSummary).not.toHaveBeenCalled()
-    expect(wrapper.get<HTMLTextAreaElement>('.summary-module .summary-editor-input').element.value).toContain(
-      '自动归纳结果',
-    )
-    expect(savedRecords.some((r) => r.providerName === '直接总结' && r.content.includes('自动归纳结果'))).toBe(true)
   })
 
   it('provides a bottom split slide-up drawer listing intersecting summaries for single dates and ranges, keeps open when switching, and supports deletion', async () => {
@@ -1018,7 +1003,7 @@ describe('Summary module title bar history & storage warning', () => {
     )
   })
 
-  it('supports deleting a single history version in SummaryHistoryDialog, deleting an entire range group in drawer, and deduplicating saves per range', async () => {
+  it('keeps legacy summaries and supports deleting a single history version or an entire range group', async () => {
     const savedRecords: SummaryRecord[] = [
       {
         id: 'week-v2',
@@ -1077,11 +1062,6 @@ describe('Summary module title bar history & storage warning', () => {
     })
 
     const ctx = createContext()
-    ctx.actions.organizedDirectSummary = vi.fn(() => {
-      ctx.ai.summaryMode.value = 'direct'
-      ctx.ai.summaryResult.value = '单日自动归纳内容'
-    })
-
     const wrapper = mount(
       {
         components: { ModulePanel, SummaryModule },
@@ -1100,14 +1080,7 @@ describe('Summary module title bar history & storage warning', () => {
     wrappers.push(wrapper)
     await flushPromises()
 
-    // 1. 即使 savedSummaries[0] 是更新的周总结，再次生成相同内容的单日总结也不会重复入库
-    await wrapper.get('.module-tools-button').trigger('click')
-    await flushPromises()
-    const directItem = Array.from(document.body.querySelectorAll<HTMLButtonElement>('.module-tools-option')).find((b) =>
-      b.textContent?.includes('直接总结'),
-    )!
-    directItem.click()
-    await flushPromises()
+    // 加载旧版直接总结时应保留历史，且不重复入库。
     expect(invoke.mock.calls.filter(([cmd]) => cmd === 'save_summary')).toHaveLength(0)
     expect(savedRecords).toHaveLength(3)
 

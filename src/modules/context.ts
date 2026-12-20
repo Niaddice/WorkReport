@@ -36,7 +36,6 @@ export interface ModuleActions {
   generateSummary(prompt?: string, providerId?: string): Promise<void>
   cancelSummary(): void
   directSummary(): void
-  organizedDirectSummary?: () => void
   closeSummary(): void
   exportSummary(format?: SummaryExportFormat, dates?: string[], content?: string): Promise<void> | void
   /** 第一步：按所选日报生成可供用户确认和修改的报告正文。 */
@@ -83,7 +82,6 @@ export interface ModuleContext {
   summaryOutput: SummaryOutputStore
   git: ReturnType<typeof useGit>
   summarySelectionDates: Ref<string[]>
-  excelBlockedReason: ComputedRef<string>
   now: Ref<Dayjs>
   today: ComputedRef<string>
   canRestore: ComputedRef<boolean>

@@ -40,6 +40,7 @@ const emit = defineEmits<{
         >
           {{ cancelLabel }}
         </button>
+        <slot name="extra-action" />
         <button
           type="button"
           class="summary-close-popover-btn is-primary summary-close-confirm-ok"

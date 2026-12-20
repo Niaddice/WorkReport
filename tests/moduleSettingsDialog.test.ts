@@ -54,7 +54,6 @@ function commandResult(command: string): unknown {
       return { scale: 100 }
     case 'load_excel_settings':
       return {
-        enabled: false,
         templatePath: '',
         prompt: '',
         outputDirectory: '',
@@ -140,8 +139,8 @@ async function openSettingsPage(wrapper: VueWrapper) {
   await flushPromises()
 }
 
-function leaveDialog(wrapper: VueWrapper) {
-  return wrapper.get<HTMLDialogElement>('.module-settings-leave-dialog').element
+function leavePopover(wrapper: VueWrapper) {
+  return wrapper.find('.module-settings-dialog .settings-leave-popover')
 }
 
 function saveCalls() {
@@ -153,7 +152,7 @@ function savedSettings(index = 0) {
 }
 
 function motionScene(wrapper: VueWrapper) {
-  const gear = panel(wrapper, 'editor').get<HTMLButtonElement>('.module-settings-button').element
+  const gear = panel(wrapper, 'summary').get<HTMLButtonElement>('.module-settings-button').element
   const dialog = wrapper.get<HTMLElement>('.module-settings-dialog').element
   const backdrop = wrapper.get<HTMLElement>('.module-settings-backdrop').element
   const close = wrapper.get<HTMLButtonElement>('.module-settings-close').element
@@ -209,8 +208,9 @@ describe('module settings motion and dismissal', () => {
     async (target) => {
       const wrapper = await openDemoWorkspace(true)
       try {
+        await addModule(wrapper, '总结')
         const scene = motionScene(wrapper)
-        await openModuleSettings(wrapper, 'editor')
+        await openModuleSettings(wrapper, 'summary')
         expect(scene.animations[0]).toMatchObject({
           element: scene.dialog,
           duration: MAXIMIZE_DURATION,
@@ -230,7 +230,7 @@ describe('module settings motion and dismissal', () => {
         if (target === 'escape') {
           window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
         } else if (target === 'save') {
-          await wrapper.get('#polish-prompt').setValue('测试保存')
+          await wrapper.get('#excel-output-directory').setValue('/tmp/saved')
           await wrapper.get('.module-settings-save').trigger('click')
         } else {
           await wrapper
@@ -250,11 +250,11 @@ describe('module settings motion and dismissal', () => {
           frames: [{ opacity: 1 }, { opacity: 0 }],
         })
         expect(wrapper.get('.module-settings-dialog').isVisible()).toBe(true)
-        expect(wrapper.get('.module-settings-heading h2').text()).toBe('编辑设置')
-        expect(wrapper.find('#polish-prompt').exists()).toBe(true)
+        expect(wrapper.get('.module-settings-heading h2').text()).toBe('总结设置')
+        expect(wrapper.find('#excel-output-directory').exists()).toBe(true)
         await scene.finish()
         expect(wrapper.get('.module-settings-dialog').isVisible()).toBe(false)
-        expect(wrapper.find('#polish-prompt').exists()).toBe(false)
+        expect(wrapper.find('#excel-output-directory').exists()).toBe(false)
       } finally {
         wrapper.unmount()
       }
@@ -264,30 +264,33 @@ describe('module settings motion and dismissal', () => {
   it.each(['top', 'footer'] as const)('retains the %s destination through discard confirmation', async (target) => {
     const wrapper = await openDemoWorkspace(true)
     try {
+      await addModule(wrapper, '总结')
       const scene = motionScene(wrapper)
-      await openModuleSettings(wrapper, 'editor')
+      await openModuleSettings(wrapper, 'summary')
       await scene.finish()
       scene.bindFooterRects()
-      await wrapper.get('#polish-prompt').setValue('临时修改')
+      await wrapper.get('#excel-output-directory').setValue('/tmp/temporary')
       await wrapper.get('.module-settings-backdrop').trigger('click')
-      expect(leaveDialog(wrapper).open).toBe(false)
+      expect(leavePopover(wrapper).exists()).toBe(false)
       await wrapper
         .get(target === 'top' ? '.module-settings-close' : '.module-settings-actions .text-action')
         .trigger('click')
       await flushPromises()
-      expect(leaveDialog(wrapper).open).toBe(true)
-      expect(leaveDialog(wrapper).textContent).toContain('保存后再关闭设置')
+      expect(leavePopover(wrapper).exists()).toBe(true)
+      expect(wrapper.find('dialog[open]:not(.is-inline)').exists()).toBe(false)
+      expect(leavePopover(wrapper).text()).toContain('关闭设置前是否保存本次修改')
       expect(wrapper.find('.module-settings-confirm').exists()).toBe(false)
-      await wrapper.findAll('.module-settings-leave-dialog md-text-button')[1]!.trigger('click')
+      expect(leavePopover(wrapper).attributes('data-anchor')).toBe(target === 'top' ? 'header' : 'footer')
+      await leavePopover(wrapper).get('.settings-leave-discard').trigger('click')
       await flushPromises()
       expect(scene.animations[2]!.frames[1]!.transform).toBe(
         target === 'top' ? scene.closeTransform : scene.cancelTransform,
       )
-      expect(wrapper.get<HTMLTextAreaElement>('#polish-prompt').element.value).toBe('临时修改')
+      expect(wrapper.get<HTMLInputElement>('#excel-output-directory').element.value).toBe('/tmp/temporary')
       await scene.finish()
-      await openModuleSettings(wrapper, 'editor')
+      await openModuleSettings(wrapper, 'summary')
       await scene.finish()
-      expect(wrapper.get<HTMLTextAreaElement>('#polish-prompt').element.value).toBe('')
+      expect(wrapper.get<HTMLInputElement>('#excel-output-directory').element.value).toBe('')
       expect(saveCalls()).toHaveLength(0)
     } finally {
       wrapper.unmount()
@@ -320,7 +323,8 @@ describe('module settings entry in module title bars', () => {
     const wrapper = await openDemoWorkspace()
     try {
       expect(panel(wrapper, 'calendar').find('.module-settings-button').exists()).toBe(true)
-      expect(panel(wrapper, 'editor').find('.module-settings-button').exists()).toBe(true)
+      expect(panel(wrapper, 'editor').find('.module-settings-button').exists()).toBe(false)
+      expect(panel(wrapper, 'editor').find('.module-help-button').exists()).toBe(true)
       expect(panel(wrapper, 'calendar').get('.module-settings-button').attributes('aria-label')).toBe(
         '打开「日历」设置',
       )
@@ -328,6 +332,9 @@ describe('module settings entry in module title bars', () => {
       await addModule(wrapper, '数据概览')
       expect(panel(wrapper, 'overview').find('.module-settings-button').exists()).toBe(false)
       expect(wrapper.find('.app-rail [aria-label="工作空间目录"]').exists()).toBe(false)
+      await panel(wrapper, 'editor').get('.module-maximize-button').trigger('click')
+      expect(panel(wrapper, 'editor').classes()).toContain('is-maximized')
+      expect(panel(wrapper, 'editor').find('.module-settings-button').exists()).toBe(false)
     } finally {
       wrapper.unmount()
     }
@@ -352,26 +359,25 @@ describe('module settings entry in module title bars', () => {
     }
   })
 
-  it('saves editor settings from the title bar entry in one transaction', async () => {
+  it('dismisses a settings popover without losing the draft or stacking a dialog', async () => {
     const wrapper = await openDemoWorkspace()
     try {
-      await openModuleSettings(wrapper, 'editor')
-      const dialog = wrapper.get('.module-settings-dialog')
-      expect(dialog.text()).toContain('编辑设置')
-      expect(dialog.find('input[name="default-entry-format"]').exists()).toBe(false)
-
-      await dialog.get('#polish-prompt').setValue('突出进展')
-      const save = dialog.get('.module-settings-save')
-      expect(save.attributes('disabled')).toBeUndefined()
-      await save.trigger('click')
+      await addModule(wrapper, '总结')
+      await openModuleSettings(wrapper, 'summary')
+      await wrapper.get('#excel-output-directory').setValue('/tmp/draft')
+      const close = wrapper.get('.module-settings-close')
+      await close.trigger('click')
+      expect(leavePopover(wrapper).exists()).toBe(true)
+      expect(wrapper.get('.module-settings-dialog').attributes('data-dialog-stack-state')).toBeUndefined()
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }))
       await flushPromises()
-      await flushPromises()
-
-      expect(saveCalls()).toHaveLength(1)
-      expect(savedSettings()).toMatchObject({
-        ai: { generationPreference: '突出进展' },
-      })
-      expect(wrapper.get('.module-settings-dialog').isVisible()).toBe(false)
+      expect(leavePopover(wrapper).exists()).toBe(false)
+      expect(document.activeElement).toBe(close.element)
+      await close.trigger('click')
+      await wrapper.get('.module-settings-body').trigger('click')
+      expect(leavePopover(wrapper).exists()).toBe(false)
+      expect(wrapper.get<HTMLInputElement>('#excel-output-directory').element.value).toBe('/tmp/draft')
+      expect(saveCalls()).toHaveLength(0)
     } finally {
       wrapper.unmount()
     }
@@ -380,32 +386,34 @@ describe('module settings entry in module title bars', () => {
   it('asks before discarding unsaved module settings', async () => {
     const wrapper = await openDemoWorkspace()
     try {
-      await openModuleSettings(wrapper, 'editor')
-      await wrapper.get('#polish-prompt').setValue('临时修改')
+      await addModule(wrapper, '总结')
+      await openModuleSettings(wrapper, 'summary')
+      await wrapper.get('#excel-output-directory').setValue('/tmp/temporary')
       await wrapper.get('.module-settings-close').trigger('click')
       await flushPromises()
-      expect(leaveDialog(wrapper).open).toBe(true)
-      expect(leaveDialog(wrapper).textContent).toContain('保存后再关闭设置')
+      expect(leavePopover(wrapper).exists()).toBe(true)
+      expect(wrapper.find('dialog[open]:not(.is-inline)').exists()).toBe(false)
+      expect(leavePopover(wrapper).text()).toContain('关闭设置前是否保存本次修改')
       // 底部按钮区保持不变，不再切换为确认提示。
       expect(wrapper.find('.module-settings-confirm').exists()).toBe(false)
       expect(wrapper.find('.module-settings-save').exists()).toBe(true)
-      await wrapper.findAll('.module-settings-leave-dialog md-text-button')[0]!.trigger('click')
+      await leavePopover(wrapper).get('.summary-close-confirm-cancel').trigger('click')
       await flushPromises()
-      expect(leaveDialog(wrapper).open).toBe(false)
+      expect(leavePopover(wrapper).exists()).toBe(false)
       expect(wrapper.get('.module-settings-dialog').isVisible()).toBe(true)
-      expect(wrapper.get<HTMLTextAreaElement>('#polish-prompt').element.value).toBe('临时修改')
+      expect(wrapper.get<HTMLInputElement>('#excel-output-directory').element.value).toBe('/tmp/temporary')
 
       await wrapper.get('.module-settings-close').trigger('click')
       await flushPromises()
-      expect(leaveDialog(wrapper).open).toBe(true)
-      await wrapper.findAll('.module-settings-leave-dialog md-text-button')[1]!.trigger('click')
+      expect(leavePopover(wrapper).exists()).toBe(true)
+      await leavePopover(wrapper).get('.settings-leave-discard').trigger('click')
       await flushPromises()
-      expect(leaveDialog(wrapper).open).toBe(false)
+      expect(leavePopover(wrapper).exists()).toBe(false)
       expect(wrapper.get('.module-settings-dialog').isVisible()).toBe(false)
       expect(saveCalls()).toHaveLength(0)
 
-      await openModuleSettings(wrapper, 'editor')
-      expect(wrapper.get<HTMLTextAreaElement>('#polish-prompt').element.value).toBe('')
+      await openModuleSettings(wrapper, 'summary')
+      expect(wrapper.get<HTMLInputElement>('#excel-output-directory').element.value).toBe('')
     } finally {
       wrapper.unmount()
     }
@@ -414,18 +422,19 @@ describe('module settings entry in module title bars', () => {
   it('saves from the confirmation dialog and then closes', async () => {
     const wrapper = await openDemoWorkspace()
     try {
-      await openModuleSettings(wrapper, 'editor')
-      await wrapper.get('#polish-prompt').setValue('确认后保存')
+      await addModule(wrapper, '总结')
+      await openModuleSettings(wrapper, 'summary')
+      await wrapper.get('#excel-output-directory').setValue('/tmp/confirmed')
       await wrapper.get('.module-settings-close').trigger('click')
       await flushPromises()
-      expect(leaveDialog(wrapper).open).toBe(true)
+      expect(leavePopover(wrapper).exists()).toBe(true)
       expect(saveCalls()).toHaveLength(0)
-      await wrapper.get('.module-settings-leave-dialog md-filled-button').trigger('click')
+      await leavePopover(wrapper).get('.summary-close-confirm-ok').trigger('click')
       await flushPromises()
       await flushPromises()
       expect(saveCalls()).toHaveLength(1)
-      expect(savedSettings().ai.generationPreference).toBe('确认后保存')
-      expect(leaveDialog(wrapper).open).toBe(false)
+      expect(savedSettings().excel.outputDirectory).toBe('/tmp/confirmed')
+      expect(leavePopover(wrapper).exists()).toBe(false)
       expect(wrapper.get('.module-settings-dialog').isVisible()).toBe(false)
     } finally {
       wrapper.unmount()
@@ -435,20 +444,21 @@ describe('module settings entry in module title bars', () => {
   it('keeps a third dialog outside both collapsed settings panels and restores their drafts in order', async () => {
     const wrapper = await openDemoWorkspace(true, false)
     try {
-      await openModuleSettings(wrapper, 'editor')
-      await wrapper.get('#polish-prompt').setValue('未保存的润色提示词')
+      await addModule(wrapper, '总结')
+      await openModuleSettings(wrapper, 'summary')
+      await wrapper.get('#excel-output-directory').setValue('/tmp/unsaved')
       await wrapper.get('.module-settings-global-link').trigger('click')
       await flushPromises()
       await wrapper.get('#export-data-button').trigger('click')
       await flushPromises()
 
-      const editor = wrapper.get('.module-settings-dialog')
+      const summary = wrapper.get('.module-settings-dialog')
       const settings = wrapper.get('.settings-dialog')
       const dialog = new DOMWrapper(document.body).get<HTMLDialogElement>('.export-options-dialog')
       expect(dialog.element.parentElement).toBe(document.body)
       expect(dialog.element.open).toBe(true)
       expect(dialog.attributes('data-dialog-stack-state')).toBe('active')
-      expect(editor.attributes('data-dialog-stack-side')).toBe('left')
+      expect(summary.attributes('data-dialog-stack-side')).toBe('left')
       expect(settings.attributes('data-dialog-stack-side')).toBe('left')
       expect(dialog.element.style.getPropertyValue('--dialog-stack-active-index')).toBe('2')
 
@@ -466,28 +476,28 @@ describe('module settings entry in module title bars', () => {
 
       await settings.get('.settings-dialog-close').trigger('click')
       await flushPromises()
-      expect(editor.attributes('data-dialog-stack-state')).toBeUndefined()
-      expect(wrapper.get<HTMLTextAreaElement>('#polish-prompt').element.value).toBe('未保存的润色提示词')
+      expect(summary.attributes('data-dialog-stack-state')).toBeUndefined()
+      expect(wrapper.get<HTMLInputElement>('#excel-output-directory').element.value).toBe('/tmp/unsaved')
       expect(saveCalls()).toHaveLength(0)
     } finally {
       wrapper.unmount()
     }
   })
 
-  it('saves summary prompt and jumps to the global AI settings', async () => {
+  it('saves the Excel directory and jumps to the global AI settings', async () => {
     const wrapper = await openDemoWorkspace()
     try {
       await addModule(wrapper, '总结')
       await openModuleSettings(wrapper, 'summary')
       expect(wrapper.get('.module-settings-dialog').text()).toContain('总结设置')
 
-      await wrapper.get('#summary-prompt').setValue('按项目归类')
+      await wrapper.get('#excel-output-directory').setValue('/tmp/reports')
       await wrapper.get('.module-settings-save').trigger('click')
       await flushPromises()
       await flushPromises()
       expect(saveCalls()).toHaveLength(1)
       expect(savedSettings()).toMatchObject({
-        ai: { summaryPrompt: '按项目归类' },
+        excel: { outputDirectory: '/tmp/reports' },
       })
 
       await openModuleSettings(wrapper, 'summary')
@@ -565,9 +575,8 @@ describe('module settings entry in module title bars', () => {
     }
   })
 
-  it('edits and saves the existing summary and complete Excel configuration from the summary gear', async () => {
+  it('saves only Excel configuration from the summary gear and preserves legacy prompts', async () => {
     const excel = {
-      enabled: true,
       templatePath: '/templates/old.xlsx',
       contentPrompt: '原有内容生成规则',
       prompt: '原有 Excel 填充规则',
@@ -595,20 +604,19 @@ describe('module settings entry in module title bars', () => {
       await openModuleSettings(wrapper, 'summary')
       const dialog = wrapper.get('.module-settings-dialog')
       expect(dialog.get('.module-settings-sidebar-title').text()).toBe('总结设置')
-      expect(dialog.text()).toContain('报告 AI')
-      expect(dialog.text()).toContain('启用 Excel 输出')
-      expect(dialog.get<HTMLTextAreaElement>('#summary-prompt').element.value).toBe('原有总结规则')
+      expect(dialog.text()).not.toContain('报告 AI')
+      expect(dialog.find('[role="switch"]').exists()).toBe(false)
+      expect(dialog.find('#summary-prompt').exists()).toBe(false)
+      expect(dialog.find('#summary-default-ai-title').exists()).toBe(false)
       expect(dialog.get<HTMLInputElement>('#excel-template').element.value).toBe(excel.templatePath)
-      expect(dialog.get<HTMLTextAreaElement>('#excel-content-prompt').element.value).toBe(excel.contentPrompt)
-      expect(dialog.get<HTMLTextAreaElement>('#excel-output-prompt').element.value).toBe(excel.prompt)
+      expect(dialog.find('#excel-content-prompt').exists()).toBe(false)
+      expect(dialog.find('#excel-output-prompt').exists()).toBe(false)
+      expect(dialog.text()).not.toContain('提示词')
       expect(dialog.get<HTMLInputElement>('#excel-output-directory').element.value).toBe(excel.outputDirectory)
       expect(dialog.get<HTMLInputElement>('#excel-filename-template').element.value).toBe(excel.filenameTemplate)
 
-      await dialog.get('#summary-prompt').setValue('新的总结规则')
       await dialog.get('#excel-template').element.closest('.excel-path-control')!.querySelector('button')!.click()
       await flushPromises()
-      await dialog.get('#excel-content-prompt').setValue('新的内容生成规则')
-      await dialog.get('#excel-output-prompt').setValue('新的 Excel 填充规则')
       await dialog.get('#excel-output-directory').setValue('/tmp/excel-exports')
       await dialog.get('#excel-filename-template').setValue('项目周报_{start_date}_{end_date}')
       await dialog.get('.module-settings-save').trigger('click')
@@ -616,12 +624,11 @@ describe('module settings entry in module title bars', () => {
       await flushPromises()
       expect(saveCalls()).toHaveLength(1)
       expect(savedSettings()).toMatchObject({
-        ai: { summaryPrompt: '新的总结规则', defaultProviderId: 'ai' },
+        ai: { summaryPrompt: '原有总结规则', defaultProviderId: 'ai' },
         excel: {
-          enabled: true,
           templatePath: '/templates/new.xlsx',
-          contentPrompt: '新的内容生成规则',
-          prompt: '新的 Excel 填充规则',
+          contentPrompt: excel.contentPrompt,
+          prompt: excel.prompt,
           outputDirectory: '/tmp/excel-exports',
           filenameTemplate: '项目周报_{start_date}_{end_date}',
         },
@@ -633,14 +640,11 @@ describe('module settings entry in module title bars', () => {
 
   it.each([
     { field: 'templatePath', value: '/templates/invalid.txt', error: '.xlsx 格式' },
-    { field: 'outputDirectory', value: '', error: '先选定输出目录' },
-    { field: 'prompt', value: '', error: '请填写 Excel 填充提示词' },
     { field: 'filenameTemplate', value: '../reports', error: '不能包含路径分隔符' },
   ])('blocks saving summary settings when Excel $field is invalid', async ({ field, value, error }) => {
     invoke.mockImplementation(async (command: string, args?: { settings: AppSettings }) => {
       if (command === 'load_excel_settings')
         return {
-          enabled: true,
           templatePath: '/templates/report.xlsx',
           contentPrompt: '归纳报告正文',
           prompt: '填入工作表 B5',
@@ -665,8 +669,11 @@ describe('module settings entry in module title bars', () => {
       await addModule(wrapper, '总结')
       await openModuleSettings(wrapper, 'summary')
       const dialog = wrapper.get('.module-settings-dialog')
-      await dialog.get('#summary-prompt').setValue('修改总结提示词也必须通过 Excel 配置校验')
-      await dialog.get('.module-settings-save').trigger('click')
+      await dialog.get('#excel-output-directory').setValue('/tmp/updated-reports')
+      await dialog.get('.module-settings-close').trigger('click')
+      await leavePopover(wrapper).get('.summary-close-confirm-ok').trigger('click')
+      await flushPromises()
+      expect(leavePopover(wrapper).exists()).toBe(false)
       await flushPromises()
       expect(saveCalls()).toHaveLength(0)
       expect(dialog.isVisible()).toBe(true)
@@ -679,41 +686,36 @@ describe('module settings entry in module title bars', () => {
   it("maintains each module's own settings options in the left navigation sidebar", async () => {
     const wrapper = await openDemoWorkspace()
     try {
-      // 1. 打开编辑设置：左侧导航展示编辑模块自身的设置选项
-      await openModuleSettings(wrapper, 'editor')
+      await addModule(wrapper, '总结')
+      await openModuleSettings(wrapper, 'summary')
       const dialog = wrapper.get('.module-settings-dialog')
+      expect(dialog.get('.module-settings-sidebar-title').text()).toBe('总结设置')
+      const summaryNavItems = dialog.findAll('.module-settings-nav-item')
+      expect(summaryNavItems[0]!.classes()).toContain('is-active')
+      expect(summaryNavItems[1]!.text()).toContain('输出目录')
 
-      expect(dialog.get('.module-settings-sidebar-title').text()).toBe('编辑设置')
-      const editorNavItems = dialog.findAll('.module-settings-nav-item')
-      expect(editorNavItems.length).toBe(1)
-      expect(editorNavItems[0]!.text()).toContain('日报润色')
-      expect(dialog.find('#editor-format-title').exists()).toBe(false)
-      expect(dialog.text()).not.toContain('每日预设骨架')
-      expect(dialog.find('#editor-skeleton-title').exists()).toBe(false)
-      expect(editorNavItems[0]!.classes()).toContain('is-active')
-
-      // 点击“日报润色”导航项，仅滚动右侧内容容器，不滚动弹窗外壳
+      // 点击“输出目录”导航项，仅滚动右侧内容容器，不滚动弹窗外壳
       const bodyEl = dialog.get<HTMLElement>('.module-settings-body').element
       const bodyScrollToSpy = vi.spyOn(bodyEl, 'scrollTo')
-      await editorNavItems[0]!.trigger('click')
+      await summaryNavItems[1]!.trigger('click')
       await flushPromises()
-      expect(editorNavItems[0]!.classes()).toContain('is-active')
+      expect(summaryNavItems[1]!.classes()).toContain('is-active')
       expect(bodyScrollToSpy).toHaveBeenCalled()
       expect((dialog.element as HTMLElement).scrollTop).toBe(0)
 
-      // 修改润色提示词，对应的选项项显示未保存标记
-      await dialog.get('#polish-prompt').setValue('测试润色提示词修改')
+      // 修改输出目录，对应的选项显示未保存标记
+      await dialog.get('#excel-output-directory').setValue('/tmp/modified')
       await flushPromises()
-      expect(editorNavItems[0]!.find('.module-settings-dirty-dot').exists()).toBe(true)
+      expect(summaryNavItems[1]!.find('.module-settings-dirty-dot').exists()).toBe(true)
 
       // 保存设置
       await dialog.get('.module-settings-save').trigger('click')
       await flushPromises()
       await flushPromises()
-      expect(savedSettings().ai.generationPreference).toBe('测试润色提示词修改')
+      expect(savedSettings().excel.outputDirectory).toBe('/tmp/modified')
       expect(wrapper.get('.module-settings-dialog').isVisible()).toBe(false)
 
-      // 2. 打开 Git 设置：左侧导航展示 Git 模块自身的设置选项
+      // 打开 Git 设置：左侧导航展示 Git 模块自身的设置选项
       await addModule(wrapper, 'Git')
       await openModuleSettings(wrapper, 'git')
       expect(dialog.get('.module-settings-sidebar-title').text()).toBe('Git 设置')
@@ -724,17 +726,14 @@ describe('module settings entry in module title bars', () => {
       await dialog.get('.module-settings-close').trigger('click')
       await flushPromises()
 
-      // 3. 从总结菜单定位 Excel 配置，同时保留总结的设置选项
-      await addModule(wrapper, '总结')
+      // 从总结菜单定位 Excel 配置，同时保留总结的设置选项
       await openModuleSettings(wrapper, 'excel')
       expect(dialog.get('.module-settings-sidebar-title').text()).toBe('总结设置')
       const excelNavItems = dialog.findAll('.module-settings-nav-item')
-      expect(excelNavItems.length).toBe(4)
-      expect(excelNavItems[0]!.text()).toContain('默认 AI')
-      expect(excelNavItems[1]!.text()).toContain('总结提示词')
-      expect(excelNavItems[2]!.text()).toContain('Excel 输出')
-      expect(excelNavItems[3]!.text()).toContain('输出目录')
-      expect(excelNavItems[2]!.attributes('aria-current')).toBe('page')
+      expect(excelNavItems.length).toBe(2)
+      expect(excelNavItems[0]!.text()).toContain('Excel 输出')
+      expect(excelNavItems[1]!.text()).toContain('输出目录')
+      expect(excelNavItems[0]!.attributes('aria-current')).toBe('page')
     } finally {
       wrapper.unmount()
     }
