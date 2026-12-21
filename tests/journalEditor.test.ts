@@ -225,6 +225,49 @@ describe('editor focus after a temporary refresh', () => {
     await flushPromises()
     expect(document.activeElement === document.body).toBe(true)
   })
+
+  it('restores focus when WebKit moves activeElement to the enclosing module panel on disable', async () => {
+    const panel = document.createElement('section')
+    panel.className = 'module-panel'
+    panel.tabIndex = -1
+    document.body.append(panel)
+    const wrapper = mount(JournalEditor, {
+      attachTo: panel,
+      props: {
+        date: '20261026',
+        document: {
+          date: '20261026',
+          filename: '20261026.txt',
+          format: 'txt',
+          content: '今天完成接口联调',
+          revision: 'rev-1',
+        },
+        isNew: false,
+        content: '今天完成接口联调',
+        dirty: false,
+        saving: false,
+        disabled: false,
+        error: '',
+        savedAt: null,
+        canRestore: false,
+        canUndo: false,
+        canRedo: false,
+      },
+    })
+    wrappers.push(wrapper)
+    const input = wrapper.get<HTMLTextAreaElement>('.markdown-editor').element
+    input.focus()
+    input.setSelectionRange(1, 4)
+    await wrapper.setProps({ disabled: true })
+    panel.focus()
+    expect(document.activeElement).toBe(panel)
+    await wrapper.setProps({ disabled: false })
+    await flushPromises()
+    expect(document.activeElement).toBe(input)
+    expect(input.selectionStart).toBe(1)
+    expect(input.selectionEnd).toBe(4)
+    panel.remove()
+  })
 })
 
 describe('plain text editing only', () => {

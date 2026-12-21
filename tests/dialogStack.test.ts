@@ -276,4 +276,44 @@ describe('dialogStack horizontal accordion', () => {
     expect(secondFrames[1]![0]).toMatchObject({ left: '291px', width: '920px' })
     expect(secondFrames[1]![1]).toMatchObject({ left: '1157px', width: '54px' })
   })
+
+  it('hides the shared backdrop as soon as no active dialogs remain and auto-cleans dropped leave callbacks', () => {
+    vi.useFakeTimers()
+    try {
+      const first = createPanel('AI 总结')
+      const second = createPanel('设置')
+      const firstId = createDialogStackId('summary')
+      const secondId = createDialogStackId('settings')
+      const firstStackedMode = vi.fn()
+      pushDialogStackEntry({
+        id: firstId,
+        kind: 'native',
+        getElement: () => first,
+        getTitle: () => 'AI 总结',
+        setStackedMode: firstStackedMode,
+      })
+      pushDialogStackEntry({
+        id: secondId,
+        kind: 'layer',
+        getElement: () => second,
+        getTitle: () => '设置',
+      })
+      expect(document.querySelector('.dialog-stack-backdrop.is-visible')).not.toBeNull()
+
+      // First dialog begins leaving, second stays as a single layer; backdrop should hide immediately.
+      beginLeavingDialogStackEntry(secondId)
+      // Native dialog still waits for leave completion before re-entering showModal, so backdrop stays until fallback or finish.
+      expect(document.querySelector('.dialog-stack-backdrop.is-visible')).not.toBeNull()
+
+      // Now close the remaining native dialog too: zero entries left, backdrop MUST hide immediately even if after-leave is dropped.
+      beginLeavingDialogStackEntry(firstId)
+      expect(document.querySelector('.dialog-stack-backdrop.is-visible')).toBeNull()
+
+      // Fallback timer cleans up leaving state automatically if finishLeavingDialogStackEntry is never called.
+      vi.advanceTimersByTime(800)
+      expect(second.dataset.dialogStackState).toBeUndefined()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

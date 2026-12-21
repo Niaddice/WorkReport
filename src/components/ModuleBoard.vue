@@ -462,6 +462,7 @@ function onGutterKeydown(event: KeyboardEvent, gutter: LayoutGutter) {
 
 // ===== 浮层最大化 =====
 let restoring = false
+let resolvePendingRestore: (() => void) | null = null
 let maximizeSource: WindowMotionRect | null = null
 let maximizeRevision = 0
 const maximizeMotion = createSurfaceMotion({
@@ -473,6 +474,10 @@ const maximizeMotion = createSurfaceMotion({
 })
 function stopMaximizeAnimation() {
   maximizeRevision++
+  restoring = false
+  const finish = resolvePendingRestore
+  resolvePendingRestore = null
+  finish?.()
   maximizeMotion.cancel(false)
 }
 async function maximizeModule(id: ModuleId) {
@@ -498,8 +503,18 @@ async function restoreMaximized(immediate = false) {
   else {
     restoring = true
     const revision = ++maximizeRevision
-    await new Promise<void>((done) => maximizeMotion.leave(panel, done))
-    if (revision !== maximizeRevision || maximized.value !== id) return
+    try {
+      await new Promise<void>((done) => {
+        resolvePendingRestore = done
+        maximizeMotion.leave(panel, () => {
+          if (resolvePendingRestore === done) resolvePendingRestore = null
+          done()
+        })
+      })
+      if (revision !== maximizeRevision || maximized.value !== id) return
+    } finally {
+      if (revision === maximizeRevision) restoring = false
+    }
   }
   maximized.value = null
   restoring = false
@@ -524,6 +539,9 @@ watch(
 function onWindowBlur() {
   cancelDrag()
   cancelGutterDrag()
+}
+function onVisibilityChange() {
+  if (document.hidden) onWindowBlur()
 }
 function onWindowKeydown(event: KeyboardEvent) {
   if (board.value?.closest('[inert]')) return
@@ -596,6 +614,7 @@ onMounted(() => {
   window.addEventListener('pointerup', onPointerUp)
   window.addEventListener('pointercancel', onPointerCancel)
   window.addEventListener('blur', onWindowBlur)
+  document.addEventListener('visibilitychange', onVisibilityChange)
   window.addEventListener('keydown', onWindowKeydown, true)
 })
 onBeforeUnmount(() => {
@@ -605,6 +624,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('pointerup', onPointerUp)
   window.removeEventListener('pointercancel', onPointerCancel)
   window.removeEventListener('blur', onWindowBlur)
+  document.removeEventListener('visibilitychange', onVisibilityChange)
   window.removeEventListener('keydown', onWindowKeydown, true)
   stopMaximizeAnimation()
   maximizeMotion.dispose()

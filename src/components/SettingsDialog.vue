@@ -74,6 +74,10 @@ function afterLeave() {
   if (props.visible) return
   finishLeavingDialogStackEntry(stackId)
 }
+function onLeaveCancelled() {
+  motion.cancel()
+  if (!props.visible) afterLeave()
+}
 
 function requestClose(target: 'settings' | 'close' = 'settings') {
   if (!props.visible || props.busy) return
@@ -103,7 +107,10 @@ watch(
         !props.visible &&
         getDialogStackCount() === 0 &&
         returnFocus?.isConnected &&
-        (focused === document.body || (focused && panel.value?.contains(focused)))
+        (!focused ||
+          focused === document.body ||
+          focused === document.documentElement ||
+          Boolean(panel.value?.contains(focused)))
       )
         returnFocus.focus({ preventScroll: true })
     }
@@ -127,7 +134,7 @@ defineExpose({ activate: () => activateDialogStackEntry(stackId) })
     @leave="leave"
     @after-leave="afterLeave"
     @enter-cancelled="motion.cancel()"
-    @leave-cancelled="motion.cancel()"
+    @leave-cancelled="onLeaveCancelled"
   >
     <div v-show="visible" ref="layer" class="settings-dialog-layer" :inert="!visible">
       <div ref="backdrop" class="settings-dialog-backdrop" aria-hidden="true" @click.self="requestClose()"></div>

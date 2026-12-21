@@ -101,6 +101,8 @@ watch(summaryResult, () => summaryOutput.clearExport())
 const page = ref<'home' | 'settings'>('home')
 const startupPending = ref(nativeApp)
 const requestingAi = ref(false)
+const summaryPreparing = ref(false)
+let summaryRequestRevision = 0
 const excelBusy = computed(() => excelGeneratingContent.value || excelPreparing.value || excelExporting.value)
 const summarySelectionDates = ref<string[]>([])
 const settingsDialog = ref<InstanceType<typeof SettingsDialog>>()
@@ -333,6 +335,7 @@ async function prepareForUpdate(): Promise<boolean> {
     settingsLeaveBusy.value ||
     databaseBusy.value ||
     requestingAi.value ||
+    summaryPreparing.value ||
     ai.summaryGenerating.value ||
     summaryOutput.exporting.value ||
     excelBusy.value ||
@@ -850,12 +853,14 @@ function onHistoryKeydown(event: KeyboardEvent) {
   performHistory(action)
 }
 async function requestSummary(dates: string[]) {
-  if (requestingAi.value || busy.value || excelBusy.value) return
+  if (busy.value || excelBusy.value) return
   const selectionRevision = rangeRevision
-  requestingAi.value = true
+  const requestRevision = ++summaryRequestRevision
+  summaryPreparing.value = true
   try {
     if (!(await journal.flush())) return
-    if (page.value !== 'home' || selectionRevision !== rangeRevision) return
+    if (page.value !== 'home' || selectionRevision !== rangeRevision || requestRevision !== summaryRequestRevision)
+      return
     const selected = entries.value
       .filter((entry) => dates.includes(entry.date))
       .sort((left, right) => left.date.localeCompare(right.date))
@@ -864,7 +869,8 @@ async function requestSummary(dates: string[]) {
       return
     }
     const documents = await Promise.all(selected.map((entry) => api.read(entry.date, entry.format)))
-    if (page.value !== 'home' || selectionRevision !== rangeRevision) return
+    if (page.value !== 'home' || selectionRevision !== rangeRevision || requestRevision !== summaryRequestRevision)
+      return
     if (!documents.some((document) => document.content.trim())) {
       closeSummary()
       return
@@ -880,9 +886,10 @@ async function requestSummary(dates: string[]) {
       dates,
     )
   } catch (cause) {
-    if (page.value === 'home' && selectionRevision === rangeRevision) journal.reportError(cause)
+    if (page.value === 'home' && selectionRevision === rangeRevision && requestRevision === summaryRequestRevision)
+      journal.reportError(cause)
   } finally {
-    requestingAi.value = false
+    if (requestRevision === summaryRequestRevision) summaryPreparing.value = false
   }
 }
 function closeSummary() {

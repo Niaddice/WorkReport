@@ -145,7 +145,7 @@ describe('journal history routing', () => {
     }
   })
 
-  it('restores the editor focus and selection after returning to the app triggers a refresh', async () => {
+  it('keeps the editor editable, focused, and unclobbered during a focus-triggered background refresh', async () => {
     const { wrapper, input } = await mountHistoryApp()
     try {
       wrapper.getComponent(JournalEditor).vm.$emit('save')
@@ -171,8 +171,10 @@ describe('journal history routing', () => {
       const selection = { start: input.element.selectionStart, end: input.element.selectionEnd }
       window.dispatchEvent(new Event('focus'))
       await flushPromises()
-      expect(input.element.disabled).toBe(true)
-      input.element.blur()
+      // 切回应用时的后台刷新不再禁用输入框，避免打断点击或输入。
+      expect(input.element.disabled).toBe(false)
+      expect(document.activeElement === input.element).toBe(true)
+      expect({ start: input.element.selectionStart, end: input.element.selectionEnd }).toEqual(selection)
       deferReads = false
       finishReads.forEach((finish) => finish())
       await flushPromises()
@@ -180,6 +182,30 @@ describe('journal history routing', () => {
       expect(input.element.disabled).toBe(false)
       expect(document.activeElement === input.element).toBe(true)
       expect({ start: input.element.selectionStart, end: input.element.selectionEnd }).toEqual(selection)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('does not loop-disable the editor when an empty date is open alongside the summary module', async () => {
+    const { wrapper, input } = await mountHistoryApp()
+    try {
+      const date = dayjs().subtract(1, 'day').format('YYYYMMDD')
+      const invoke = ipcInvoke.getMockImplementation()!
+      let readCalls = 0
+      ipcInvoke.mockImplementation((command, args) => {
+        if (command === 'read_entry') readCalls++
+        return invoke(command, args)
+      })
+      const targetCell = wrapper.findAll('.day-cell').find((cell) => cell.text().includes(String(dayjs(date).date())))
+      if (targetCell) {
+        await targetCell.trigger('click')
+        await flushPromises()
+        await new Promise((resolve) => setTimeout(resolve, 40))
+        await flushPromises()
+      }
+      expect(input.element.disabled).toBe(false)
+      expect(readCalls).toBeLessThan(5)
     } finally {
       wrapper.unmount()
     }

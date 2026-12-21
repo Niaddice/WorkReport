@@ -37,6 +37,8 @@ const ACCORDION_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)'
 const entries: ManagedEntry[] = []
 const reveals = new WeakMap<HTMLElement, Animation>()
 const leavingEntries = new Map<string, ManagedEntry>()
+const leavingTimers = new Map<string, ReturnType<typeof setTimeout>>()
+const LEAVING_FALLBACK_TIMEOUT = ACCORDION_EXPAND_DURATION + 320
 let activeId: string | null = null
 let backdrop: HTMLDivElement | null = null
 let keydownBound = false
@@ -241,6 +243,11 @@ function ensureBackdrop(doc: Document): HTMLDivElement {
   el.setAttribute('aria-hidden', 'true')
   el.addEventListener('click', (event) => {
     if (event.target !== el) return
+    if (entries.length === 0) {
+      for (const id of [...leavingEntries.keys()]) clearLeavingEntry(id)
+      syncStackLayout(false)
+      return
+    }
     getActiveEntry()?.onBackdropClick?.()
   })
   doc.body.appendChild(el)
@@ -433,16 +440,26 @@ function syncKeydownListener() {
   }
 }
 
+function isEntryDetached(entry: ManagedEntry): boolean {
+  const el = entry.getElement()
+  if (!el) return true
+  if ('isConnected' in el && el.isConnected === false) return true
+  return false
+}
+
 function pruneDisconnectedEntries() {
   for (let i = entries.length - 1; i >= 0; i -= 1) {
-    const el = entries[i]?.getElement()
-    if (el && 'isConnected' in el && el.isConnected === false) {
+    const entry = entries[i]
+    if (entry && isEntryDetached(entry)) {
       const [removed] = entries.splice(i, 1)
       if (removed) {
         if (activeId === removed.id) activeId = null
         clearElementStackAttrs(removed)
       }
     }
+  }
+  for (const [id, entry] of [...leavingEntries.entries()]) {
+    if (isEntryDetached(entry)) clearLeavingEntry(id)
   }
 }
 
@@ -474,8 +491,8 @@ function syncStackLayout(animate = true) {
   }
 
   // 设置层恢复单窗布局时立即自带遮罩。原生弹窗需要等退出动画结束后
-  // 才能重新 showModal，在此之前由共享遮罩持续提供背景模糊。
-  const needsBackdrop = stacked || (leavingEntries.size > 0 && entries[0]?.kind !== 'layer')
+  // 才能重新 showModal，在此之前由共享遮罩持续提供背景模糊；所有弹窗关闭后必须隐藏共享遮罩。
+  const needsBackdrop = stacked || (leavingEntries.size > 0 && entries[0]?.kind === 'native')
   if (needsBackdrop && typeof document !== 'undefined') {
     ensureBackdrop(document).classList.add('is-visible')
   }
@@ -622,6 +639,15 @@ export function beginLeavingDialogStackEntry(id: string) {
   }
   if (wasStacked && removed) {
     leavingEntries.set(id, removed)
+    const prevTimer = leavingTimers.get(id)
+    if (prevTimer !== undefined) clearTimeout(prevTimer)
+    // 后台切出或过渡被取消时可能漏掉 afterLeave，保底超时清理避免遮罩滞留。
+    leavingTimers.set(
+      id,
+      setTimeout(() => {
+        finishLeavingDialogStackEntry(id)
+      }, LEAVING_FALLBACK_TIMEOUT),
+    )
     // 保留收缩条和原来的侧边定位，退出动画结束后再一起清理。
     cancelEntryAnimations(removed)
     const outer = removed.getElement()
@@ -637,6 +663,11 @@ export function beginLeavingDialogStackEntry(id: string) {
 }
 
 function clearLeavingEntry(id: string) {
+  const timer = leavingTimers.get(id)
+  if (timer !== undefined) {
+    clearTimeout(timer)
+    leavingTimers.delete(id)
+  }
   const entry = leavingEntries.get(id)
   if (!entry) return false
   leavingEntries.delete(id)

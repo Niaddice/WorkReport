@@ -563,4 +563,48 @@ describe('database journal save lifecycle', () => {
     expect(journal.canRedo.value).toBe(false)
     journal.dispose()
   })
+
+  it('refreshes silently without setting busy or clobbering edits made while IPC is in flight', async () => {
+    const journal = await setup()
+    let resolveRead!: (value: Document) => void
+    let notifyReadStarted!: () => void
+    const readStarted = new Promise<void>((resolve) => {
+      notifyReadStarted = resolve
+    })
+    vi.mocked(api.read).mockImplementation(
+      () =>
+        new Promise<Document>((resolve) => {
+          resolveRead = resolve
+          notifyReadStarted()
+        }),
+    )
+
+    const refreshTask = journal.refresh()
+    await readStarted
+    expect(journal.busy.value).toBe(false)
+
+    journal.edit('切回应用后立刻输入的正文')
+    resolveRead({ ...original, content: '旧版本正文', revision: 'stale' })
+    await refreshTask
+
+    expect(journal.busy.value).toBe(false)
+    expect(journal.draft.value).toBe('切回应用后立刻输入的正文')
+    expect(journal.dirty.value).toBe(true)
+    journal.dispose()
+  })
+
+  it('keeps autosave working when a background focus refresh fails transiently', async () => {
+    const journal = await setup()
+    vi.mocked(api.list).mockRejectedValueOnce(new Error('temporary wakeup error'))
+    vi.mocked(api.save).mockImplementation(async (date, content) => ({ ...original, date, content, revision: 'r3' }))
+
+    await journal.refresh()
+    expect(journal.error.value).toBe('')
+    expect(journal.busy.value).toBe(false)
+
+    journal.edit('恢复后继续编辑')
+    await vi.advanceTimersByTimeAsync(650)
+    expect(api.save).toHaveBeenCalledWith(original.date, '恢复后继续编辑', original.revision, 'txt', true)
+    journal.dispose()
+  })
 })

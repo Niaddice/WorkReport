@@ -183,10 +183,17 @@ function afterLeave() {
   if (
     getDialogStackCount() === 0 &&
     returnFocus?.isConnected &&
-    (focused === document.body || (focused && panel.value?.contains(focused)))
+    (!focused ||
+      focused === document.body ||
+      focused === document.documentElement ||
+      Boolean(panel.value?.contains(focused)))
   )
     returnFocus.focus({ preventScroll: true })
   returnFocus = null
+}
+function onLeaveCancelled() {
+  motion.cancel()
+  if (!props.visible) afterLeave()
 }
 
 const {
@@ -467,7 +474,7 @@ defineExpose({
     @leave="leave"
     @after-leave="afterLeave"
     @enter-cancelled="motion.cancel()"
-    @leave-cancelled="motion.cancel()"
+    @leave-cancelled="onLeaveCancelled"
   >
     <div v-show="visible" ref="layer" class="module-settings-layer" :inert="!visible">
       <div ref="backdrop" class="module-settings-backdrop" aria-hidden="true"></div>

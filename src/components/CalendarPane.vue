@@ -116,12 +116,16 @@ function startDrag(date: string, event: PointerEvent) {
   dragAnchor.value = date
   dragCurrent.value = date
   window.addEventListener('pointerup', finishDrag)
+  window.addEventListener('pointercancel', finishDrag)
+  window.addEventListener('blur', finishDrag)
 }
 function moveDrag(date: string) {
   if (dragging.value && !isOutsideDate(date)) dragCurrent.value = date
 }
 function finishDrag() {
   window.removeEventListener('pointerup', finishDrag)
+  window.removeEventListener('pointercancel', finishDrag)
+  window.removeEventListener('blur', finishDrag)
   if (!dragging.value) return
   const start = dragAnchor.value
   const end = dragCurrent.value
@@ -167,6 +171,8 @@ defineExpose({ clearRange: clearSelection })
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onGlobalKeyDown)
   window.removeEventListener('pointerup', finishDrag)
+  window.removeEventListener('pointercancel', finishDrag)
+  window.removeEventListener('blur', finishDrag)
   clearTimeout(suppressTimer)
 })
 watch(

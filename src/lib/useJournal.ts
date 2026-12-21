@@ -32,6 +32,7 @@ export function useJournal(options: { beforeFlush?: () => Promise<boolean> } = {
   let lastHistoryAt = 0
   let timer: ReturnType<typeof setTimeout> | undefined
   let pendingSave: Promise<boolean> | null = null
+  let pendingRefresh: Promise<void> | null = null
   let pendingHistory = false
   let previewRevision = 0
   const pendingPreviews = new Map<string, object>()
@@ -340,9 +341,83 @@ export function useJournal(options: { beforeFlush?: () => Promise<boolean> } = {
     }
   }
 
+  function entriesEqual(left: Entry[], right: Entry[]): boolean {
+    if (left.length !== right.length) return false
+    return left.every(
+      (entry, index) =>
+        entry.date === right[index]?.date &&
+        entry.filename === right[index]?.filename &&
+        entry.format === right[index]?.format,
+    )
+  }
+
+  /** 窗口重新获得焦点时的静默后台刷新：不切换 busy，避免禁用编辑框或打断输入。 */
   async function refresh() {
-    if (busy.value || !ready.value) return
-    if (await flush()) await reload(true)
+    if (busy.value || saving.value || appendingGit.value || !ready.value) return
+    if (pendingRefresh) return pendingRefresh
+    const task = (async () => {
+      if (!(await flush())) return
+      if (busy.value || saving.value || appendingGit.value || !ready.value || dirty.value) return
+      const targetDate = selectedDate.value
+      const snapshotDraft = draft.value
+      const snapshotFormat = document.value?.format
+      const stillCurrent = () =>
+        ready.value &&
+        !busy.value &&
+        !saving.value &&
+        !appendingGit.value &&
+        !dirty.value &&
+        selectedDate.value === targetDate &&
+        draft.value === snapshotDraft
+      try {
+        const nextEntries = (await api.list()).map(asText)
+        if (!stillCurrent()) return
+        const indexChanged = !entriesEqual(entries.value, nextEntries)
+        if (indexChanged) {
+          clearPreviews()
+          entries.value = nextEntries
+        }
+        const entry =
+          nextEntries.find((item) => item.date === targetDate && item.format === snapshotFormat) ??
+          nextEntries.find((item) => item.date === targetDate)
+        if (entry) {
+          const value = asText(await api.read(targetDate, 'txt'))
+          if (!stillCurrent()) return
+          const contentUnchanged =
+            !isNewDraft.value &&
+            document.value?.date === value.date &&
+            document.value.format === value.format &&
+            document.value.content === value.content &&
+            draft.value === value.content
+          if (contentUnchanged) {
+            if (document.value?.revision !== value.revision) {
+              document.value = value
+            }
+          } else {
+            if (!indexChanged) invalidatePreview(targetDate)
+            applyDocument(value, false)
+          }
+        } else {
+          const unchangedDraft =
+            isNewDraft.value &&
+            document.value?.date === targetDate &&
+            document.value.format === 'txt' &&
+            draft.value === ''
+          if (!unchangedDraft) {
+            if (!indexChanged) invalidatePreview(targetDate)
+            applyDraft(targetDate)
+          }
+        }
+      } catch {
+        // 后台失焦/切回刷新失败不应阻断编辑或停用自动保存。
+      }
+    })()
+    pendingRefresh = task
+    try {
+      await task
+    } finally {
+      if (pendingRefresh === task) pendingRefresh = null
+    }
   }
 
   async function appendGitReports(

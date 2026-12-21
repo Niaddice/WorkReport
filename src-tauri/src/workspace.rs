@@ -12,7 +12,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
-        Mutex,
+        Arc, Mutex,
     },
 };
 use tempfile::NamedTempFile;
@@ -131,7 +131,7 @@ pub struct AppStore {
     database_settings: DatabaseSettings,
     database_pool: Option<Database>,
     database_error: Option<String>,
-    last_auto_icloud_backup_ms: AtomicU64,
+    last_auto_icloud_backup_ms: Arc<AtomicU64>,
     summary_index_cache: Mutex<Option<Vec<database::SummaryIndexEntry>>>,
 }
 
@@ -414,7 +414,7 @@ impl AppStore {
             database_settings,
             database_pool,
             database_error,
-            last_auto_icloud_backup_ms: AtomicU64::new(0),
+            last_auto_icloud_backup_ms: Arc::new(AtomicU64::new(0)),
             summary_index_cache: Mutex::new(None),
         })
     }
@@ -1197,6 +1197,39 @@ impl AppStore {
         }
     }
 
+    fn spawn_icloud_backup(
+        &self,
+        database: Database,
+        ensure_dir: bool,
+        check_interval: bool,
+        now: u64,
+    ) -> bool {
+        let Ok(handle) = tokio::runtime::Handle::try_current() else {
+            return false;
+        };
+        let directory = self.database_settings.icloud_backup_directory.clone();
+        let retention = self.database_settings.icloud_retention_count;
+        let last_backup = Arc::clone(&self.last_auto_icloud_backup_ms);
+        last_backup.store(now, Ordering::Relaxed);
+        handle.spawn_blocking(move || {
+            let Ok(dir) = icloud_backup::resolve_backup_dir(&directory, ensure_dir) else {
+                return;
+            };
+            if check_interval {
+                if let Some(latest) = icloud_backup::newest_backup_timestamp(&dir) {
+                    if now.saturating_sub(latest) < AUTO_ICLOUD_BACKUP_INTERVAL_MILLIS {
+                        last_backup.store(latest, Ordering::Relaxed);
+                        return;
+                    }
+                }
+            }
+            if let Ok(result) = icloud_backup::backup_sqlite_to_dir(&database, &dir, retention) {
+                last_backup.store(result.entry.created_at.max(now), Ordering::Relaxed);
+            }
+        });
+        true
+    }
+
     pub fn trigger_icloud_backup_now(&self) {
         self.last_auto_icloud_backup_ms.store(0, Ordering::Relaxed);
         if self.database_settings.engine != Engine::Sqlite
@@ -1206,16 +1239,19 @@ impl AppStore {
         }
         match self.database_settings.cloud_backup_provider {
             CloudProvider::Icloud => {
+                let Ok(database) = self.connected_database() else {
+                    return;
+                };
+                let now = now_millis();
+                if self.spawn_icloud_backup(database.clone(), true, false, now) {
+                    return;
+                }
                 let Ok(dir) = icloud_backup::resolve_backup_dir(
                     &self.database_settings.icloud_backup_directory,
                     true,
                 ) else {
                     return;
                 };
-                let Ok(database) = self.connected_database() else {
-                    return;
-                };
-                let now = now_millis();
                 if let Ok(result) = icloud_backup::backup_sqlite_to_dir(
                     &database,
                     &dir,
@@ -1250,6 +1286,12 @@ impl AppStore {
         }
         match self.database_settings.cloud_backup_provider {
             CloudProvider::Icloud => {
+                let Ok(database) = self.connected_database() else {
+                    return;
+                };
+                if self.spawn_icloud_backup(database.clone(), false, true, now) {
+                    return;
+                }
                 let Ok(dir) = icloud_backup::resolve_backup_dir(
                     &self.database_settings.icloud_backup_directory,
                     false,
@@ -1262,9 +1304,6 @@ impl AppStore {
                         return;
                     }
                 }
-                let Ok(database) = self.connected_database() else {
-                    return;
-                };
                 if let Ok(result) = icloud_backup::backup_sqlite_to_dir(
                     &database,
                     &dir,

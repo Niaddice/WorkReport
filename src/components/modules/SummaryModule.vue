@@ -41,6 +41,7 @@ const { loading: outputLoading, exporting: outputExporting } = summaryOutput
 const preparing = ref(false)
 const prepareError = ref('')
 let prepareToken = 0
+let lastPreparedSignature = ''
 
 /** 已保存的总结列表（包含选中日期或与选中范围有交集）。 */
 const savedSummaries = ref<SummaryRecord[]>([])
@@ -89,6 +90,16 @@ const scopeBounds = computed<{ minDate: string; maxDate: string } | null>(() => 
 })
 
 const scopeKey = computed(() => scopeDates.value.join(','))
+const scopeEntrySignature = computed(() => {
+  const scopeSet = new Set(scopeDates.value)
+  const matched = (journal.entries?.value ?? [])
+    .filter((entry) => scopeSet.has(entry.date))
+    .map((entry) => `${entry.date}:${entry.format}`)
+    .sort()
+    .join(',')
+  const savedStamp = journal.savedAt?.value?.getTime() ?? 0
+  return `${scopeKey.value}\0${matched}\0${savedStamp}`
+})
 const summaryScopeKey = computed(() => summaryScopeDates.value.join(','))
 const prepared = computed(() => summaryVisible.value && summaryScopeKey.value === scopeKey.value)
 const aiConfigured = computed(() => !!defaultProvider.value)
@@ -678,6 +689,8 @@ async function prepareContent() {
   if (preparing.value || disabled.value || summaryGenerating.value) return
   const token = ++prepareToken
   const requestedSource = scopeKey.value
+  const requestedSignature = scopeEntrySignature.value
+  lastPreparedSignature = requestedSignature
   preparing.value = true
   prepareError.value = ''
   try {
@@ -688,21 +701,26 @@ async function prepareContent() {
   } finally {
     if (token === prepareToken) {
       preparing.value = false
-      // 框选在读取期间发生变化时，补读最新范围，避免沿用上一段日期的状态。
-      if (requestedSource !== scopeKey.value && !prepared.value) void prepareContent()
+      // 框选或日报条目在读取期间发生变化时，补读最新范围，避免沿用上一段日期的状态。
+      if ((requestedSource !== scopeKey.value || requestedSignature !== scopeEntrySignature.value) && !prepared.value) {
+        void prepareContent()
+      }
     }
   }
 }
 
-// 打开模块或日历选择变化时自动准备原文；用户不再需要点击“准备总结”。
+// 打开模块、日历选择或当前范围日报保存变化时自动准备原文；对无日报的日期只检查一次，避免空日反复触发。
 watch(
-  [scopeKey, summaryScopeKey, summaryVisible, () => summaryGenerating.value, () => disabled.value],
+  [scopeEntrySignature, summaryScopeKey, summaryVisible, () => summaryGenerating.value, () => disabled.value],
   () => {
     if (prepared.value) {
       prepareError.value = ''
       preparing.value = false
+      lastPreparedSignature = scopeEntrySignature.value
       return
     }
+    if (disabled.value || summaryGenerating.value || preparing.value) return
+    if (lastPreparedSignature === scopeEntrySignature.value) return
     void prepareContent()
   },
   { immediate: true },

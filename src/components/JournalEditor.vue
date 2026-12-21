@@ -300,6 +300,28 @@ function onTextHistory(event: KeyboardEvent) {
   if (action === 'undo' && props.canUndo) emit('undo')
   if (action === 'redo' && props.canRedo) emit('redo')
 }
+function canRestoreEditorFocus(input: HTMLElement): boolean {
+  const active = document.activeElement
+  if (!active || active === document.body || active === document.documentElement || active === input) return true
+  const ownPanel = input.closest('.module-panel')
+  return Boolean(ownPanel && active === ownPanel)
+}
+function onEditorBodyPointerDown(event: PointerEvent) {
+  if (props.disabled || event.button !== 0) return
+  if (event.target !== editorBody.value) return
+  const input = textarea.value
+  if (input && !input.disabled && document.activeElement !== input) {
+    event.preventDefault()
+    input.focus({ preventScroll: true })
+  }
+}
+function onTextareaClick() {
+  if (props.disabled) return
+  const input = textarea.value
+  if (input && !input.disabled && document.activeElement !== input) {
+    input.focus({ preventScroll: true })
+  }
+}
 let suspendedFocus: {
   input: HTMLElement
   source: string
@@ -318,7 +340,7 @@ watch(
           ? [textarea.value.selectionStart, textarea.value.selectionEnd, textarea.value.selectionDirection]
           : null,
       }
-    } else if (document.activeElement !== document.body || suspendedFocus?.input !== input) {
+    } else if (!input || !canRestoreEditorFocus(input) || suspendedFocus?.input !== input) {
       suspendedFocus = null
     }
     closePopovers()
@@ -334,7 +356,7 @@ watch(
     // Restore the text selection only if no other control took focus during refresh.
     const { input, source, selection } = snapshot
     if (source !== scrollKey.value || !input.isConnected) return
-    if (document.activeElement !== document.body && document.activeElement !== input) return
+    if (!canRestoreEditorFocus(input)) return
     if (textarea.value === input && input instanceof HTMLTextAreaElement) {
       const top = input.scrollTop
       input.focus({ preventScroll: true })
@@ -671,7 +693,7 @@ useRegisterPanelTools(() => {
     <div class="editor-state-stage">
       <Transition name="editor-state">
         <div v-if="document" key="document" class="editor-content">
-          <div ref="editorBody" class="editor-body">
+          <div ref="editorBody" class="editor-body" @pointerdown="onEditorBodyPointerDown">
             <textarea
               :key="scrollKey"
               ref="textarea"
@@ -681,6 +703,7 @@ useRegisterPanelTools(() => {
               spellcheck="false"
               :aria-label="filePath ? '文件文本内容' : '日报文本内容'"
               :placeholder="filePath ? '编辑文件内容…' : '写下今天的工作…'"
+              @click="onTextareaClick"
               @input="onInput"
               @keydown="onTextKeydown"
               @select="updateSelectedTextState"
